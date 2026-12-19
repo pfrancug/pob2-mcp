@@ -214,7 +214,10 @@ def test_evaluate_many_verifies_the_best_with_a_full_calculation(monkeypatch):
     assert "0 to 25" in server.evaluate_many([{"allocate": [1]}], verify=26)["error"]
 
 
-def test_evaluate_many_rejects_bad_trials():
+def test_evaluate_many_rejects_bad_trials(monkeypatch):
+    fake = _fake_bridge(lambda c, p: {})  # no live PoB needed
+    fake.read = lambda self: "<PathOfBuilding2/>"
+    monkeypatch.setattr(server, "Bridge", fake)
     assert "unknown key" in server.evaluate_many([{"alocate": [1]}])["error"]
     assert "changes nothing" in server.evaluate_many([{"name": "x"}])["error"]
     assert "at least one" in server.evaluate_many([])["error"]
