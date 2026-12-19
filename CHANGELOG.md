@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-19
+
 ### Added
 
 - PoBLink.exe updates itself: it checks GitHub for a new release on launch and every few hours, shows it in the window, and on **Update** downloads it, checks its size and checksum, restarts into it and re-applies the hooks. Checking can be switched off; installing without a click is a separate opt-in.
@@ -82,7 +84,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Version guard and automatic re-injection after a Path of Building update.
 - Release workflow building a standalone Windows executable.
 
-[Unreleased]: https://github.com/pfrancug/poblink-mcp/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/pfrancug/poblink-mcp/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/pfrancug/poblink-mcp/compare/v0.3.0...v0.3.1
+[0.3.0]: https://github.com/pfrancug/poblink-mcp/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/pfrancug/poblink-mcp/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/pfrancug/poblink-mcp/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/pfrancug/poblink-mcp/releases/tag/v0.1.0
