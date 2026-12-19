@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `diff_builds`: what differs between two builds in plain terms (items, passives with names, gems per socket group, configuration). `compare_builds` now includes it next to the numbers.
 - `rank_items` (what each equipped item is worth), `rank_item_mods` (what each mod on one item is worth) and `rank_allocated` (what each allocated passive is worth, least valuable first), each re-checked with PoB's full calculation.
 - `evaluate_many` trials can empty an item slot (`remove_item`). A `deallocate` trial now also removes the passives that would lose their connection to the tree, the way PoB does, lists them in `orphaned`, and refuses a passive that is not allocated.
+- Goals and limits for `evaluate_many` and every `rank_*` tool: rank by a weighted score over several stats (`goals`, e.g. damage and EHP together) and keep conditions such as resistances capped, life above a value or EHP dropping at most 5% (`limits`).
 
 ## [0.2.0] - 2026-12-19
 

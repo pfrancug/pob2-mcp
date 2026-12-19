@@ -34,6 +34,7 @@ from .exceptions import PoB2Error
 from .itemtext import pob_item_mods, pob_item_title, pob_item_without
 from .live import Bridge, BridgeCommandError, LiveError, LiveSession, backup_build_file
 from .live_validate import resolve_gem
+from .objective import Objective
 from .pob_calc import PoBCalcError, PoBUnavailable, calculate
 from .pob_whatif import WhatIf
 
@@ -676,9 +677,11 @@ def _config_settings(config: Optional[Dict[str, Any]]) -> Dict[str, Any]:
 
 
 def _evaluate(trials: List[Dict[str, Any]], fields: Optional[List[str]], config: Optional[Dict[str, Any]],
-              verify: int = 0, score: Any = None, max_trials: int = MAX_TRIALS) -> Dict[str, Any]:
+              verify: int = 0, score: Any = None, max_trials: int = MAX_TRIALS,
+              objective: Optional[Objective] = None) -> Dict[str, Any]:
     """Run trials with PoB's fast calculator; re-check the `verify` best by `score(index, stats)`
-    (None = not a candidate) with PoB's full calculation. Rows keep the trials' order."""
+    (None = not a candidate) with PoB's full calculation. Rows keep the trials' order.
+    With an active `objective`, each row also gets its `score` and the limits it `breaks`."""
     if not trials:
         raise ValueError("give at least one trial")
     if len(trials) > max_trials:
@@ -686,6 +689,10 @@ def _evaluate(trials: List[Dict[str, Any]], fields: Optional[List[str]], config:
     if verify < 0 or verify > MAX_VERIFY:
         raise ValueError(f"verify is 0 to {MAX_VERIFY} (each re-check takes about 0.5 s)")
     keys = list(fields) if fields else list(HEADLINE)
+    if objective is not None and not objective.active:
+        objective = None
+    if objective is not None:
+        keys = objective.keys(keys)
     settings = _config_settings(config)
     verification: Optional[Dict[str, Any]] = None
     with Bridge(timeout=120.0) as bridge:
@@ -698,6 +705,8 @@ def _evaluate(trials: List[Dict[str, Any]], fields: Optional[List[str]], config:
                 raise ValueError(f"trial {i}: {exc}") from exc
         with WhatIf(xml, fields=keys, bridge=bridge, config=settings or None) as wi:
             base = dict(wi.base)
+            if objective is not None:
+                objective.check(base)
             gap = {k: v for k, v in (getattr(wi, "baseline_gap", None) or {}).items() if k in keys}
             results = wi.eval(lua_trials, dedupe=True)
             if verify:
@@ -725,10 +734,13 @@ def _evaluate(trials: List[Dict[str, Any]], fields: Optional[List[str]], config:
                 row["same_as"] = result["same_as"]
             if result.get("orphaned"):
                 row["orphaned"] = result["orphaned"]
+            _judge(row, stats, base, objective)
         else:
             row.update(ok=False, error=result.get("error", "PoB could not calculate this trial"))
         rows.append(row)
     answer: Dict[str, Any] = {"source": "Path of Building", "base": base, "trials": len(trials), "rows": rows}
+    if objective is not None:
+        answer["objective"] = objective.summary(base)
     if gap:
         answer["baseline_gap"] = {"note": "PoB's first calculation of the freshly loaded build differed from its "
                                           "second; every figure here uses the second.",
@@ -751,6 +763,8 @@ def _evaluate(trials: List[Dict[str, Any]], fields: Optional[List[str]], config:
                 entry["differences"] = diff
                 entry["change"] = {k: {"after": v, "change": v - full_base[k]} for k, v in full.items()
                                    if k in full_base and v != full_base[k]}
+                if objective is not None and all(k in full_base for k in objective.keys([])):
+                    _judge(entry, full, full_base, objective)
             row["verified"] = entry
         answer["verification"] = {"checked": len(verification["checks"]), "mismatched": mismatched,
                                   "base_matches": not base_diff, "seconds": verification["seconds"],
@@ -761,10 +775,25 @@ def _evaluate(trials: List[Dict[str, Any]], fields: Optional[List[str]], config:
     return answer
 
 
+def _judge(entry: Dict[str, Any], stats: Dict[str, Any], base: Dict[str, Any],
+           objective: Optional[Objective]) -> None:
+    """Score a result and list the limits it breaks (only when goals or limits were given)."""
+    if objective is None:
+        return
+    if objective.weighted:
+        entry["score"] = objective.score(stats, base)
+    if objective.limits:
+        broken = objective.breaks(stats, base)
+        entry["meets_limits"] = not broken
+        if broken:
+            entry["breaks"] = broken
+
+
 @mcp.tool()
 def evaluate_many(trials: List[Dict[str, Any]], fields: Optional[List[str]] = None,
                   config: Optional[Dict[str, Any]] = None, sort_by: str = "",
-                  limit: int = 0, verify: int = 0) -> Dict[str, Any]:
+                  limit: int = 0, verify: int = 0, goals: Optional[Dict[str, float]] = None,
+                  limits: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
     """Try many independent changes to the open build at once with PoB's fast calculator
     (the one behind its node power and gem sorting): about 5 ms per passive, 9 ms per gem
     swap. The open build is not changed; nothing is saved.
@@ -796,6 +825,16 @@ def evaluate_many(trials: List[Dict[str, Any]], fields: Optional[List[str]] = No
     `limit` keeps the first N after sorting (0 = all, at most 1000 trials per call).
     `verify` re-checks the first N trials (best first with sort_by) with PoB's full
     calculation on a fresh copy of the build, about 0.5 s each (0 = off, at most 25).
+    `goals` ranks by several stats at once instead of sort_by: {"CombinedDPS": 1,
+    "TotalEHP": 0.5} scores each trial as the sum of each stat's percent change times its
+    weight (negative weight: less is better); rows get `score`, best first.
+    `limits` are conditions a trial must keep, each one of
+      {"stat": "Life", "at_least": 4000}      (or "at_most"; the bound may be a stat name)
+      {"stat": "TotalEHP", "max_drop_percent": 5}   (or "max_drop": an amount)
+      {"capped": "elemental"}                 resistances at their cap ("all" adds chaos,
+                                              or a list such as ["Fire", "Cold"])
+    Rows get `meets_limits` and, when false, `breaks`; sorted rows that break a limit come
+    last. A limit the build already breaks only asks that a trial does not make it worse.
 
     Returns the current numbers (`base`) and, per trial, only the stats that differ from base
     (`change`: after and change). A trial PoB cannot calculate has `ok: false` and the reason.
@@ -804,19 +843,33 @@ def evaluate_many(trials: List[Dict[str, Any]], fields: Optional[List[str]] = No
     `verification` sums it up.
     """
     def run() -> Dict[str, Any]:
+        if sort_by and goals:
+            raise ValueError("give sort_by (one stat) or goals (several), not both")
+        objective = Objective.parse(sort_by or None, goals, limits)
+
         def score(i: int, stats: Dict[str, Any], base: Dict[str, Any]) -> Optional[float]:
+            if objective.limits and objective.breaks(stats, base):
+                return None
+            if goals:
+                return objective.score(stats, base)
             if sort_by:
                 value = stats.get(sort_by)
                 return value if isinstance(value, (int, float)) else None
             return -i
-        answer = _evaluate(trials, fields, config, verify=verify, score=score)
+        answer = _evaluate(trials, fields, config, verify=verify, score=score, objective=objective)
         rows = answer.pop("rows")
         for row in rows:
             row.pop("stats", None)
-        if sort_by:
-            def key(row: Dict[str, Any]) -> float:
-                after = row.get("change", {}).get(sort_by, {}).get("after", answer["base"].get(sort_by))
-                return after if row.get("ok") and isinstance(after, (int, float)) else float("-inf")
+        if sort_by or goals:
+            def key(row: Dict[str, Any]) -> Tuple[bool, float]:
+                if not row.get("ok"):
+                    return (False, float("-inf"))
+                if goals:
+                    value = row.get("score")
+                else:
+                    value = row.get("change", {}).get(sort_by, {}).get("after", answer["base"].get(sort_by))
+                return (row.get("meets_limits", True),
+                        value if isinstance(value, (int, float)) else float("-inf"))
             rows.sort(key=key, reverse=True)
         if limit and limit > 0:
             rows = rows[:limit]
@@ -824,9 +877,11 @@ def evaluate_many(trials: List[Dict[str, Any]], fields: Optional[List[str]] = No
     return _safe(run)
 
 
-def _rank_rows(results: Dict[str, Any], metric: str) -> Dict[str, Any]:
+def _rank_rows(results: Dict[str, Any], metric: str, objective: Optional[Objective] = None) -> Dict[str, Any]:
     """Check the metric is one PoB reports for this build, and give each re-checked row
-    whose full numbers differ its full `gain`."""
+    whose full numbers differ its full `gain` (with goals, _evaluate gave it a `score`)."""
+    if objective is not None and objective.weighted:
+        return results
     if metric not in results["base"]:
         raise ValueError(f"PoB has no stat {metric} for this build; try CombinedDPS, TotalEHP, Life or EnergyShield")
     for row in results["rows"]:
@@ -836,20 +891,65 @@ def _rank_rows(results: Dict[str, Any], metric: str) -> Dict[str, Any]:
     return results
 
 
-def _changed_score(metric: str):
-    """Rank score for verification: the metric's value, only for trials that change something."""
+def _objective_value(objective: Objective, stats: Dict[str, Any], base: Dict[str, Any],
+                     skip_broken: bool = True) -> Optional[float]:
+    """A trial's ranking value for verification: the metric's change, or the goals' weighted
+    score; None when it cannot be judged or (with skip_broken) breaks a limit."""
+    if not objective.weighted and objective.metric not in base:
+        return None
+    if objective.weighted and any(s not in base for s in objective.goals):
+        return None
+    if skip_broken and objective.limits and objective.breaks(stats, base):
+        return None
+    value = objective.score(stats, base)
+    return value if math.isfinite(value) else None
+
+
+def _changed_score(objective: Objective):
+    """Rank score for verification: the objective's value, only for trials that change something."""
     def score(i: int, stats: Dict[str, Any], base: Dict[str, Any]) -> Optional[float]:
         if not any(k in base and v != base[k] for k, v in stats.items()):
             return None
-        value = stats.get(metric)
-        return value if isinstance(value, (int, float)) else None
+        return _objective_value(objective, stats, base)
     return score
+
+
+def _row_value(row: Dict[str, Any], objective: Objective) -> float:
+    """What a measured row is ranked by: the goals' `score`, or the metric's change."""
+    if not row.get("ok"):
+        return float("-inf")
+    if objective.weighted:
+        return row.get("score", float("-inf"))
+    return _gain(row, objective.metric)
+
+
+def _judged(entry: Dict[str, Any], row: Dict[str, Any]) -> Dict[str, Any]:
+    """Copy a row's goals score and limit check into an answer row."""
+    for key in ("score", "meets_limits", "breaks"):
+        if key in row:
+            entry[key] = row[key]
+    return entry
 
 
 def _with_verified(entry: Dict[str, Any], row: Dict[str, Any]) -> Dict[str, Any]:
     if "verified" in row:
         entry["verified"] = row["verified"]
     return entry
+
+
+def _better_first(field: str):
+    """Sort key, use with reverse=True: rows that keep the limits first, then by `field`."""
+    return lambda r: (r.get("meets_limits", True), r.get(field, float("-inf")))
+
+
+def _head(metric: str, objective: Objective, answer: Dict[str, Any]) -> Dict[str, Any]:
+    """The answer's opening keys: the metric, or (with goals or limits) the objective."""
+    out: Dict[str, Any] = {"source": "Path of Building"}
+    if not objective.weighted:
+        out["metric"] = metric
+    if "objective" in answer:
+        out["objective"] = answer["objective"]
+    return out
 
 
 def _verify_count(verify: int, limit: int) -> int:
@@ -883,7 +983,9 @@ def _reachable(bridge: Bridge, kinds: List[str], max_path_cost: int) -> Tuple[Li
 @mcp.tool()
 def rank_passives(metric: str = "CombinedDPS", max_path_cost: int = 3, types: Optional[List[str]] = None,
                   fields: Optional[List[str]] = None, config: Optional[Dict[str, Any]] = None,
-                  rank_by: str = "gain", limit: int = 15, verify: int = 5) -> Dict[str, Any]:
+                  rank_by: str = "gain", limit: int = 15, verify: int = 5,
+                  goals: Optional[Dict[str, float]] = None,
+                  limits: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
     """Which unallocated passives help most: every reachable one within `max_path_cost`
     points, measured on its own with its whole path, against the open build as it is now.
 
@@ -895,8 +997,12 @@ def rank_passives(metric: str = "CombinedDPS", max_path_cost: int = 3, types: Op
     an `allocate` change), the metric's change, and every other reported stat that moved.
     A key stat can drop for a node with downsides; those rows show it as a negative change.
     verify: the best N are re-checked with PoB's full calculation (see evaluate_many).
+    goals / limits: rank by several stats and keep conditions, as evaluate_many (goals
+    replace metric; rows get `score` and, per_point, `score_per_point`; rows that break a
+    limit come last with `breaks`).
     """
     def run() -> Dict[str, Any]:
+        objective = Objective.parse(metric, goals, limits)
         if max_path_cost < 1:
             raise ValueError("max_path_cost must be at least 1")
         if rank_by not in ("gain", "per_point"):
@@ -911,16 +1017,16 @@ def rank_passives(metric: str = "CombinedDPS", max_path_cost: int = 3, types: Op
         if not candidates:
             return {"source": "Path of Building", "metric": metric, "candidates": 0, "results": []}
         paths = [[step["id"] for step in path] for path in found]
-        keys = list(dict.fromkeys([metric] + list(fields or HEADLINE)))
+        keys = objective.keys(fields or HEADLINE)
         trials = [{"name": n["name"], "allocate": p} for n, p in zip(candidates, paths) if p]
 
         def score(i: int, stats: Dict[str, Any], base: Dict[str, Any]) -> Optional[float]:
-            value = stats.get(metric)
-            if not isinstance(value, (int, float)) or metric not in base:
+            value = _objective_value(objective, stats, base)
+            if value is None:
                 return None
-            return (value - base[metric]) / len(trials[i]["allocate"]) if rank_by == "per_point" else value
+            return value / len(trials[i]["allocate"]) if rank_by == "per_point" else value
         answer = _rank_rows(_evaluate(trials, keys, config, verify=_verify_count(verify, limit), score=score,
-                                      max_trials=MAX_RANK_TRIALS), metric)
+                                      max_trials=MAX_RANK_TRIALS, objective=objective), metric, objective)
         base = answer["base"]
         by_name = {}
         for node, path in zip(candidates, paths):
@@ -931,7 +1037,11 @@ def rank_passives(metric: str = "CombinedDPS", max_path_cost: int = 3, types: Op
             out: Dict[str, Any] = {"node": node["id"], "name": node["name"], "type": node["type"],
                                    "points": len(path), "stats": node.get("stats"),
                                    "allocate": path, "ok": row.get("ok", False)}
-            if row.get("ok"):
+            if row.get("ok") and objective.weighted:
+                out["score"] = row["score"]
+                out["score_per_point"] = round(row["score"] / len(path), 4)
+                out["changes"] = dict(row["change"])
+            elif row.get("ok"):
                 gain = _gain(row, metric)
                 out["gain"] = gain
                 out["gain_percent"] = _percent(gain, base[metric])
@@ -939,10 +1049,11 @@ def rank_passives(metric: str = "CombinedDPS", max_path_cost: int = 3, types: Op
                 out["changes"] = {k: v for k, v in row["change"].items()}
             else:
                 out["error"] = row.get("error")
-            rows.append(_with_verified(out, row))
-        rows.sort(key=lambda r: r.get("per_point" if rank_by == "per_point" else "gain", float("-inf")),
-                  reverse=True)
-        result = {"source": "Path of Building", "metric": metric, "rank_by": rank_by, "base": base,
+            rows.append(_with_verified(_judged(out, row), row))
+        field = {("gain", False): "gain", ("per_point", False): "per_point",
+                 ("gain", True): "score", ("per_point", True): "score_per_point"}[rank_by, objective.weighted]
+        rows.sort(key=_better_first(field), reverse=True)
+        result = {**_head(metric, objective, answer), "rank_by": rank_by, "base": base,
                   "candidates": len(trials), "results": rows[:limit] if limit > 0 else rows}
         if "verification" in answer:
             result["verification"] = answer["verification"]
@@ -953,7 +1064,8 @@ def rank_passives(metric: str = "CombinedDPS", max_path_cost: int = 3, types: Op
 @mcp.tool()
 def rank_supports(group: int, metric: str = "CombinedDPS", fields: Optional[List[str]] = None,
                   config: Optional[Dict[str, Any]] = None, query: str = "", limit: int = 15,
-                  verify: int = 5) -> Dict[str, Any]:
+                  verify: int = 5, goals: Optional[Dict[str, float]] = None,
+                  limits: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
     """Which support gem helps most when added to a socket group (1-based, as get_build
     lists them): every support PoB knows is tried on its own, one past the group's last slot,
     against the open build as it is now. Supports that change nothing (they do not fit the
@@ -964,8 +1076,10 @@ def rank_supports(group: int, metric: str = "CombinedDPS", fields: Optional[List
     This ranks additions, not replacements: the group's slots are not freed (use
     evaluate_many with a `gems` change for a swap).
     verify: the best N are re-checked with PoB's full calculation (see evaluate_many).
+    goals / limits: as evaluate_many (goals replace metric; rows that break a limit come last).
     """
     def run() -> Dict[str, Any]:
+        objective = Objective.parse(metric, goals, limits)
         groups = live_gems.read_skill_groups(Build.loads(_open_xml()))
         active = next((s for s in groups["skill_sets"] if s.get("active")), None)
         found = next((g for g in (active or {}).get("groups", []) if g["index"] == group), None)
@@ -978,23 +1092,27 @@ def rank_supports(group: int, metric: str = "CombinedDPS", fields: Optional[List
         if not supports:
             return {"source": "Path of Building", "metric": metric, "group": group, "candidates": 0, "results": []}
         slot = found["gem_count"] + 1
-        keys = list(dict.fromkeys([metric] + list(fields or HEADLINE)))
+        keys = objective.keys(fields or HEADLINE)
         trials = [{"name": g["name"], "gems": [{"group": group, "slot": slot, "gem": g["name"]}]} for g in supports]
         answer = _rank_rows(_evaluate(trials, keys, config, verify=_verify_count(verify, limit),
-                                      score=_changed_score(metric), max_trials=MAX_RANK_TRIALS), metric)
+                                      score=_changed_score(objective), max_trials=MAX_RANK_TRIALS,
+                                      objective=objective), metric, objective)
         base = answer["base"]
         rows, failed = [], 0
         for row in answer["rows"]:
             if not row.get("ok"):
                 failed += 1
                 continue
-            gain = _gain(row, metric)
             if not row["change"]:
                 continue
-            rows.append(_with_verified({"support": row["name"], "gain": gain,
-                                        "gain_percent": _percent(gain, base[metric]), "changes": row["change"]}, row))
-        rows.sort(key=lambda r: r["gain"], reverse=True)
-        out = {"source": "Path of Building", "metric": metric, "group": group, "base": base,
+            entry: Dict[str, Any] = {"support": row["name"]}
+            if not objective.weighted:
+                gain = _gain(row, metric)
+                entry.update(gain=gain, gain_percent=_percent(gain, base[metric]))
+            entry["changes"] = row["change"]
+            rows.append(_with_verified(_judged(entry, row), row))
+        rows.sort(key=_better_first("score" if objective.weighted else "gain"), reverse=True)
+        out = {**_head(metric, objective, answer), "group": group, "base": base,
                "candidates": len(trials), "that_change_something": len(rows),
                "results": rows[:limit] if limit > 0 else rows}
         if failed:
@@ -1008,7 +1126,9 @@ def rank_supports(group: int, metric: str = "CombinedDPS", fields: Optional[List
 @mcp.tool()
 def rank_anoints(metric: str = "CombinedDPS", slot: str = "Amulet", query: str = "",
                  nodes: Optional[List[Any]] = None, fields: Optional[List[str]] = None,
-                 config: Optional[Dict[str, Any]] = None, limit: int = 15, verify: int = 5) -> Dict[str, Any]:
+                 config: Optional[Dict[str, Any]] = None, limit: int = 15, verify: int = 5,
+                 goals: Optional[Dict[str, float]] = None,
+                 limits: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
     """Which anoint helps most: the item in `slot` (default Amulet) is anointed with each
     candidate notable in turn, replacing its current anoint, and measured against the open
     build as it is now. Nothing is changed or saved.
@@ -1021,8 +1141,10 @@ def rank_anoints(metric: str = "CombinedDPS", slot: str = "Amulet", query: str =
     by name or stat text ("life", "cold"). nodes: measure only these notables (names or
     ids). fields / config: as evaluate_many. Anoints that change nothing are left out.
     verify: the best N are re-checked with PoB's full calculation (see evaluate_many).
+    goals / limits: as evaluate_many (goals replace metric; rows that break a limit come last).
     """
     def run() -> Dict[str, Any]:
+        objective = Objective.parse(metric, goals, limits)
         with Bridge(timeout=60.0) as bridge:
             info = bridge.request("look_anoints", slot=slot, query=query)
             item = info.get("item")
@@ -1049,7 +1171,7 @@ def rank_anoints(metric: str = "CombinedDPS", slot: str = "Amulet", query: str =
                 found = bridge.request("look_passives", query=query, type="Notable", unallocated=True,
                                        ascendancy=False, limit=5000, rank=True)
                 candidates = [n for n in found.get("passives", []) if str(n["name"]).lower() not in current]
-        out: Dict[str, Any] = {"source": "Path of Building", "metric": metric, "slot": slot,
+        out: Dict[str, Any] = {"source": "Path of Building", "slot": slot,
                                "item": item.get("name"), "current_anoints": item.get("anoints") or [],
                                "tree": info.get("tree"), "anoint_list": has_list}
         if not has_list and not nodes:
@@ -1057,11 +1179,13 @@ def rank_anoints(metric: str = "CombinedDPS", slot: str = "Amulet", query: str =
                            "offers none), so every unallocated notable was measured; check in game that a "
                            "pick can be anointed")
         if not candidates:
-            return {**out, "candidates": 0, "results": []}
-        keys = list(dict.fromkeys([metric] + list(fields or HEADLINE)))
+            return {"source": "Path of Building", "metric": metric, **out, "candidates": 0, "results": []}
+        keys = objective.keys(fields or HEADLINE)
         trials = [{"name": n["name"], "anoint": {"node": n["id"], "slot": slot}} for n in candidates]
         answer = _rank_rows(_evaluate(trials, keys, config, verify=_verify_count(verify, limit),
-                                      score=_changed_score(metric), max_trials=MAX_RANK_TRIALS), metric)
+                                      score=_changed_score(objective), max_trials=MAX_RANK_TRIALS,
+                                      objective=objective), metric, objective)
+        out = {**_head(metric, objective, answer), **out}
         base = answer["base"]
         by_name = {n["name"]: n for n in candidates}
         rows, failed = [], []
@@ -1072,14 +1196,15 @@ def rank_anoints(metric: str = "CombinedDPS", slot: str = "Amulet", query: str =
             if not row["change"]:
                 continue
             node = by_name[row["name"]]
-            gain = _gain(row, metric)
-            entry: Dict[str, Any] = {"node": node["id"], "name": node["name"], "stats": node.get("stats"),
-                                     "gain": gain, "gain_percent": _percent(gain, base[metric]),
-                                     "changes": row["change"]}
+            entry: Dict[str, Any] = {"node": node["id"], "name": node["name"], "stats": node.get("stats")}
+            if not objective.weighted:
+                gain = _gain(row, metric)
+                entry.update(gain=gain, gain_percent=_percent(gain, base[metric]))
+            entry["changes"] = row["change"]
             if node.get("recipe"):
                 entry["recipe"] = node["recipe"]
-            rows.append(_with_verified(entry, row))
-        rows.sort(key=lambda r: r["gain"], reverse=True)
+            rows.append(_with_verified(_judged(entry, row), row))
+        rows.sort(key=_better_first("score" if objective.weighted else "gain"), reverse=True)
         out.update(base=base, candidates=len(trials), that_change_something=len(rows),
                    results=rows[:limit] if limit > 0 else rows)
         if failed:
@@ -1090,11 +1215,14 @@ def rank_anoints(metric: str = "CombinedDPS", slot: str = "Amulet", query: str =
     return _safe(run)
 
 
-def _worth_rows(answer: Dict[str, Any], metric: str, describe: Callable[[int, Dict[str, Any]], Dict[str, Any]]
-                ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+def _worth_rows(answer: Dict[str, Any], metric: str, describe: Callable[[int, Dict[str, Any]], Dict[str, Any]],
+                objective: Optional[Objective] = None) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
     """Rows for the "what is it worth" tools: how much of `metric` the build loses without
     the thing (`worth`, positive when it helps; negative when removing it makes the build
-    better), and the other stats that moved. Rows PoB could not calculate go to `failed`."""
+    better), and the other stats that moved. Rows PoB could not calculate go to `failed`.
+    With goals, `worth` is the weighted score lost; with limits, a thing whose removal
+    breaks one is `needed_for_limits` (listing what breaks) and sorts first."""
+    objective = objective or Objective.parse(metric)
     base = answer["base"]
     rows, failed = [], []
     for position, row in enumerate(answer["rows"]):
@@ -1102,20 +1230,24 @@ def _worth_rows(answer: Dict[str, Any], metric: str, describe: Callable[[int, Di
         if not row.get("ok"):
             failed.append({**entry, "error": row.get("error")})
             continue
-        worth = -_gain(row, metric)
+        worth = -_row_value(row, objective) + 0.0  # no "-0.0"
         entry["worth"] = worth
-        entry["worth_percent"] = _percent(worth, base[metric])
+        if not objective.weighted:
+            entry["worth_percent"] = _percent(worth, base[metric])
+        if row.get("breaks"):
+            entry["needed_for_limits"] = True
+            entry["removing_breaks"] = row["breaks"]
         entry["without"] = row["change"]
         if row.get("orphaned"):
             entry["also_removed"] = row["orphaned"]
         rows.append(_with_verified(entry, row))
-    rows.sort(key=lambda r: r["worth"], reverse=True)
+    rows.sort(key=lambda r: (r.get("needed_for_limits", False), r["worth"]), reverse=True)
     return rows, failed
 
 
 def _worth_answer(answer: Dict[str, Any], metric: str, head: Dict[str, Any], rows: List[Dict[str, Any]],
-                  failed: List[Dict[str, Any]], limit: int) -> Dict[str, Any]:
-    out = {"source": "Path of Building", "metric": metric, **head, "base": answer["base"],
+                  failed: List[Dict[str, Any]], limit: int, objective: Optional[Objective] = None) -> Dict[str, Any]:
+    out = {**_head(metric, objective or Objective.parse(metric), answer), **head, "base": answer["base"],
            "measured": len(answer["rows"]), "results": rows[:limit] if limit > 0 else rows}
     if failed:
         out["could_not_calculate"] = failed[:10]
@@ -1124,18 +1256,36 @@ def _worth_answer(answer: Dict[str, Any], metric: str, head: Dict[str, Any], row
     return out
 
 
-def _fix_verified_worth(rows: List[Dict[str, Any]], metric: str) -> None:
+def _worth_score(objective: Objective):
+    """Verification order for the worth tools: the biggest loss first (limits do not matter)."""
+    def score(i: int, stats: Dict[str, Any], base: Dict[str, Any]) -> Optional[float]:
+        value = _objective_value(objective, stats, base, skip_broken=False)
+        return None if value is None else -value
+    return score
+
+
+def _fix_verified_worth(rows: List[Dict[str, Any]], metric: str, objective: Optional[Objective] = None) -> None:
     """A re-checked row whose full numbers differ gets its worth from the full calculation."""
+    weighted = objective is not None and objective.weighted
     for row in rows:
         verified = row.get("verified")
         if verified and "change" in verified:
-            verified["worth"] = -verified["change"].get(metric, {}).get("change", 0)
+            if weighted:
+                if "score" in verified:
+                    verified["worth"] = -verified.pop("score")
+            else:
+                verified["worth"] = -verified["change"].get(metric, {}).get("change", 0)
+            if "meets_limits" in verified:
+                verified["needed_for_limits"] = not verified.pop("meets_limits")
+                if "breaks" in verified:
+                    verified["removing_breaks"] = verified.pop("breaks")
 
 
 @mcp.tool()
 def rank_items(metric: str = "CombinedDPS", slots: Optional[List[str]] = None,
                fields: Optional[List[str]] = None, config: Optional[Dict[str, Any]] = None,
-               limit: int = 0, verify: int = 5) -> Dict[str, Any]:
+               limit: int = 0, verify: int = 5, goals: Optional[Dict[str, float]] = None,
+               limits: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
     """What each equipped item is worth: the item in every slot (or in `slots`) is taken
     off on its own and PoB's numbers are compared with the build as it is now. `worth` is
     how much of `metric` the build loses without it (largest first; negative when the build
@@ -1146,8 +1296,12 @@ def rank_items(metric: str = "CombinedDPS", slots: Optional[List[str]] = None,
     "Ring 1"] (default: every slot that holds an item, jewels and flasks included).
     fields / config: as evaluate_many. verify: the biggest N are re-checked with PoB's full
     calculation (see evaluate_many). Use rank_item_mods for what each mod on one item is worth.
+    goals: as evaluate_many; `worth` is then the weighted score lost without the item.
+    limits: as evaluate_many; an item whose removal would break one is `needed_for_limits`
+    (with `removing_breaks`) and comes first.
     """
     def run() -> Dict[str, Any]:
+        objective = Objective.parse(metric, goals, limits)
         build = Build.loads(_open_xml())
         wanted = None
         if slots:
@@ -1166,36 +1320,35 @@ def rank_items(metric: str = "CombinedDPS", slots: Optional[List[str]] = None,
                 raise ValueError(f"no item in {', '.join(missing)}")
         if not found:
             return {"source": "Path of Building", "metric": metric, "measured": 0, "results": []}
-        keys = list(dict.fromkeys([metric] + list(fields or HEADLINE)))
+        keys = objective.keys(fields or HEADLINE)
         trials = [{"name": slot, "remove_item": slot} for slot, _ in found]
-
-        def score(i: int, stats: Dict[str, Any], base: Dict[str, Any]) -> Optional[float]:
-            value = stats.get(metric)
-            return base[metric] - value if isinstance(value, (int, float)) and metric in base else None
-        answer = _rank_rows(_evaluate(trials, keys, config, verify=_verify_count(verify, limit), score=score),
-                            metric)
+        answer = _rank_rows(_evaluate(trials, keys, config, verify=_verify_count(verify, limit),
+                                      score=_worth_score(objective), objective=objective), metric, objective)
 
         def describe(position: int, row: Dict[str, Any]) -> Dict[str, Any]:
             slot, raw = found[position]
             return {"slot": slot, "item": pob_item_title(raw) or None}
-        rows, failed = _worth_rows(answer, metric, describe)
-        _fix_verified_worth(rows, metric)
-        return _worth_answer(answer, metric, {}, rows, failed, limit)
+        rows, failed = _worth_rows(answer, metric, describe, objective)
+        _fix_verified_worth(rows, metric, objective)
+        return _worth_answer(answer, metric, {}, rows, failed, limit, objective)
     return _safe(run)
 
 
 @mcp.tool()
 def rank_item_mods(slot: str, metric: str = "CombinedDPS", fields: Optional[List[str]] = None,
-                   config: Optional[Dict[str, Any]] = None, verify: int = 5) -> Dict[str, Any]:
+                   config: Optional[Dict[str, Any]] = None, verify: int = 5,
+                   goals: Optional[Dict[str, float]] = None,
+                   limits: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
     """Which mods on one item matter: each implicit and explicit line of the item in `slot`
     (e.g. "Helmet", "Ring 2") is left off on its own and PoB's numbers are compared with the
     build as it is now. `worth` is how much of `metric` the build loses without that line
     (largest first; a line that changes nothing shows 0, so expensive mods that do little
     stand out), `without` every reported stat that moves. Nothing is changed or saved.
 
-    metric, fields, config and verify: as rank_items.
+    metric, fields, config, verify, goals and limits: as rank_items.
     """
     def run() -> Dict[str, Any]:
+        objective = Objective.parse(metric, goals, limits)
         item = Build.loads(_open_xml()).items.get_item(slot)
         if item is None:
             raise ValueError(f"no item in {slot}")
@@ -1203,29 +1356,28 @@ def rank_item_mods(slot: str, metric: str = "CombinedDPS", fields: Optional[List
         lines = pob_item_mods(raw)
         if not lines:
             raise ValueError(f"the item in {slot} has no modifiers to measure")
-        keys = list(dict.fromkeys([metric] + list(fields or HEADLINE)))
+        keys = objective.keys(fields or HEADLINE)
         trials, kept = [], []
         for kind, index, text in lines:
             trials.append({"name": text, "item": {"slot": slot, "text": pob_item_without(raw, index)}})
             kept.append((kind, text))
-
-        def score(i: int, stats: Dict[str, Any], base: Dict[str, Any]) -> Optional[float]:
-            value = stats.get(metric)
-            return base[metric] - value if isinstance(value, (int, float)) and metric in base else None
-        answer = _rank_rows(_evaluate(trials, keys, config, verify=verify, score=score), metric)
+        answer = _rank_rows(_evaluate(trials, keys, config, verify=verify, score=_worth_score(objective),
+                                      objective=objective), metric, objective)
 
         def describe(position: int, row: Dict[str, Any]) -> Dict[str, Any]:
             return {"mod": kept[position][1], "kind": kept[position][0]}
-        rows, failed = _worth_rows(answer, metric, describe)
-        _fix_verified_worth(rows, metric)
-        return _worth_answer(answer, metric, {"slot": slot, "item": pob_item_title(raw) or None}, rows, failed, 0)
+        rows, failed = _worth_rows(answer, metric, describe, objective)
+        _fix_verified_worth(rows, metric, objective)
+        return _worth_answer(answer, metric, {"slot": slot, "item": pob_item_title(raw) or None}, rows, failed, 0,
+                             objective)
     return _safe(run)
 
 
 @mcp.tool()
 def rank_allocated(metric: str = "CombinedDPS", types: Optional[List[str]] = None,
                    fields: Optional[List[str]] = None, config: Optional[Dict[str, Any]] = None,
-                   limit: int = 20, verify: int = 5) -> Dict[str, Any]:
+                   limit: int = 20, verify: int = 5, goals: Optional[Dict[str, float]] = None,
+                   limits: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
     """What each allocated passive is worth, to find wasted points: every allocated
     passive (Notable, Keystone and Normal by default) is removed on its own, together with
     any passives that would lose their connection to the tree (`also_removed`), and PoB's
@@ -1236,8 +1388,12 @@ def rank_allocated(metric: str = "CombinedDPS", types: Optional[List[str]] = Non
 
     types: any of Notable, Keystone, Normal (default all three). metric, fields, config and
     verify: as rank_items (verify re-checks the least valuable N, the likely waste).
+    goals: as rank_items. limits: a passive whose removal would break one (e.g. it holds
+    your resistances at the cap) is `needed_for_limits` and goes last, so the passives
+    first in the list are the ones you can take out without breaking anything.
     """
     def run() -> Dict[str, Any]:
+        objective = Objective.parse(metric, goals, limits)
         known = {"notable": "Notable", "keystone": "Keystone", "normal": "Normal"}
         wanted = [t.strip().lower() for t in (types or list(known))]
         bad = [t for t in wanted if t not in known]
@@ -1249,22 +1405,21 @@ def rank_allocated(metric: str = "CombinedDPS", types: Optional[List[str]] = Non
         nodes = [n for n in reply.get("passives", []) if n.get("allocated") and n.get("type") in kinds]
         if not nodes:
             return {"source": "Path of Building", "metric": metric, "measured": 0, "results": []}
-        keys = list(dict.fromkeys([metric] + list(fields or HEADLINE)))
+        keys = objective.keys(fields or HEADLINE)
         trials = [{"name": str(n["name"]), "deallocate": [n["id"]]} for n in nodes]
 
         def score(i: int, stats: Dict[str, Any], base: Dict[str, Any]) -> Optional[float]:
-            value = stats.get(metric)
-            return value - base[metric] if isinstance(value, (int, float)) and metric in base else None
+            return _objective_value(objective, stats, base)
         answer = _rank_rows(_evaluate(trials, keys, config, verify=_verify_count(verify, limit), score=score,
-                                      max_trials=MAX_RANK_TRIALS), metric)
+                                      max_trials=MAX_RANK_TRIALS, objective=objective), metric, objective)
 
         def describe(position: int, row: Dict[str, Any]) -> Dict[str, Any]:
             node = nodes[position]
             return {"node": node["id"], "name": node["name"], "type": node["type"], "stats": node.get("stats")}
-        rows, failed = _worth_rows(answer, metric, describe)
-        rows.sort(key=lambda r: r["worth"])
-        _fix_verified_worth(rows, metric)
-        return _worth_answer(answer, metric, {"order": "least valuable first"}, rows, failed, limit)
+        rows, failed = _worth_rows(answer, metric, describe, objective)
+        rows.sort(key=lambda r: (r.get("needed_for_limits", False), r["worth"]))
+        _fix_verified_worth(rows, metric, objective)
+        return _worth_answer(answer, metric, {"order": "least valuable first"}, rows, failed, limit, objective)
     return _safe(run)
 
 
