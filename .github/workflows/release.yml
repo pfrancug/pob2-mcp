@@ -14,9 +14,9 @@ jobs:
   release:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
 
@@ -48,7 +48,7 @@ jobs:
           --add-data "lua;lua"
           --collect-submodules poblink_mcp
           --collect-submodules mcp.server --collect-submodules uvicorn --collect-all pystray
-          packaging/poblink_mcp_exe.py
+          packaging/poblink_exe.py
 
       - name: Publish the release
         env:
