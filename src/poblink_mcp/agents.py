@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -115,3 +116,116 @@ def create_desktop_shortcut() -> Dict[str, Any]:
     if result.returncode != 0:
         return {"ok": False, "message": f"could not create the shortcut: {result.stderr.strip()[:200]}"}
     return {"ok": True, "message": "\"PoBLink\" shortcut is on your desktop"}
+
+
+# --- "Add to Claude" ---------------------------------------------------------------
+# claude.ai's web connectors run on Anthropic's servers and cannot reach 127.0.0.1, so
+# PoBLink is registered with the Claude apps on this computer instead.
+
+SERVER_NAME = "poblink"
+_LEGACY_NAMES = ("pob",)  # entries written by earlier versions under another name
+
+
+def _find_claude_cli() -> Optional[Path]:
+    """The Claude Code command line, on PATH or where its installers put it."""
+    import glob
+    import shutil
+
+    found = shutil.which("claude")
+    if found:
+        return Path(found)
+    home = Path.home()
+    local = Path(os.environ.get("LOCALAPPDATA", home / "AppData" / "Local"))
+    roaming = Path(os.environ.get("APPDATA", home / "AppData" / "Roaming"))
+    for candidate in (home / ".local" / "bin" / "claude.exe", roaming / "npm" / "claude.cmd"):
+        if candidate.exists():
+            return candidate
+    # the copy bundled with the Claude desktop app (newest first)
+    bundled = glob.glob(str(local / "Claude-Data" / "*" / "claude-code" / "*" / "*" / "claude.exe"))
+    bundled += glob.glob(str(local / "AnthropicClaude" / "**" / "claude.exe"), recursive=True)
+    if bundled:
+        return Path(max(bundled, key=os.path.getmtime))
+    return None
+
+
+def _add_to_claude_code(url: str) -> Dict[str, Any]:
+    cli = _find_claude_cli()
+    if cli is not None:
+        def run(*args: str) -> subprocess.CompletedProcess:
+            return subprocess.run([str(cli), "mcp", *args], capture_output=True, text=True,
+                                  timeout=60, creationflags=NO_WINDOW, stdin=subprocess.DEVNULL)
+        run("remove", "--scope", "user", SERVER_NAME)  # replace an older entry, if any
+        done = run("add", "--scope", "user", "--transport", "http", SERVER_NAME, url)
+        if done.returncode == 0:
+            return {"ok": True, "message": "Claude Code: added (new sessions can use it)"}
+        return {"ok": False, "message": "Claude Code: " + (done.stderr or done.stdout or "could not add").strip()[:200]}
+    config = Path.home() / ".claude.json"
+    if not config.exists():
+        return {"ok": None, "message": "Claude Code: not installed"}
+    try:
+        _update_json(config, lambda data: data.setdefault("mcpServers", {}).__setitem__(
+            SERVER_NAME, {"type": "http", "url": url}))
+    except Exception as exc:  # noqa: BLE001 - shown to the user
+        return {"ok": False, "message": f"Claude Code: could not update its settings ({exc})"}
+    return {"ok": True, "message": "Claude Code: added (new sessions can use it)"}
+
+
+def _desktop_configs() -> list:
+    """Claude Desktop's config files (regular and Microsoft Store installs)."""
+    import glob
+
+    home = Path.home()
+    roaming = Path(os.environ.get("APPDATA", home / "AppData" / "Roaming"))
+    local = Path(os.environ.get("LOCALAPPDATA", home / "AppData" / "Local"))
+    folders = [roaming / "Claude"]
+    folders += [Path(p) for p in glob.glob(str(local / "Packages" / "Claude_*" / "LocalCache" / "Roaming" / "Claude"))]
+    return [folder / "claude_desktop_config.json" for folder in folders if folder.is_dir()]
+
+
+def _add_to_claude_desktop() -> Dict[str, Any]:
+    configs = _desktop_configs()
+    if not configs:
+        return {"ok": None, "message": "Claude Desktop: not installed"}
+    command = self_command("serve")
+    if not FROZEN:  # the Desktop app reads stdio, so use python.exe, not pythonw
+        command[0] = str(python_exe(windowed=False))
+    entry = {"command": command[0], "args": command[1:]}
+
+    def change(data: Dict[str, Any]) -> None:
+        servers = data.setdefault("mcpServers", {})
+        for old in _LEGACY_NAMES:  # earlier versions' entry, which no longer starts
+            if "pob_mcp" in json.dumps(servers.get(old, "")):
+                servers.pop(old)
+        servers[SERVER_NAME] = entry
+
+    try:
+        for config in configs:
+            _update_json(config, change)
+    except Exception as exc:  # noqa: BLE001 - shown to the user
+        return {"ok": False, "message": f"Claude Desktop: could not update its settings ({exc})"}
+    return {"ok": True, "message": "Claude Desktop: added (quit and reopen Claude to load it)"}
+
+
+def _update_json(path: Path, change) -> None:
+    """Change a JSON settings file in place, keeping a .bak copy of the previous one."""
+    data: Dict[str, Any] = {}
+    if path.exists() and path.stat().st_size:
+        text = path.read_text(encoding="utf-8")
+        data = json.loads(text)
+        path.with_name(path.name + ".poblink.bak").write_text(text, encoding="utf-8")
+    change(data)
+    tmp = path.with_name(path.name + ".poblink.tmp")
+    tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def add_to_claude(url: str = LINK_URL) -> Dict[str, Any]:
+    """Register PoBLink with Claude Code and Claude Desktop on this computer."""
+    results = [_add_to_claude_code(url), _add_to_claude_desktop()]
+    added = [r for r in results if r["ok"]]
+    failed = [r for r in results if r["ok"] is False]
+    if not added and not failed:
+        message = "No Claude app found on this computer (Claude Code or Claude Desktop)."
+    else:
+        message = "\n".join(r["message"] for r in results)
+    return {"ok": bool(added) and not failed, "message": message, "results": results}

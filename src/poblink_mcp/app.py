@@ -101,7 +101,9 @@ class App:
         entry.grid(row=3, column=0, columnspan=2, sticky="we", pady=(2, 2))
         ttk.Button(frame, text="Copy", command=self.copy_link).grid(row=3, column=2, sticky="e", padx=(8, 0))
         self.link_note = ttk.Label(frame, text="", foreground=GREY)
-        self.link_note.grid(row=4, column=0, columnspan=3, sticky="w", pady=(0, 10))
+        self.link_note.grid(row=4, column=0, columnspan=2, sticky="w", pady=(0, 10))
+        ttk.Button(frame, text="Add to Claude", command=lambda: self.run(self.add_to_claude)).grid(
+            row=4, column=2, sticky="e", padx=(8, 0), pady=(0, 10))
 
         # controls
         ttk.Label(frame, text="Controls", font=("Segoe UI", 10, "bold")).grid(row=5, column=0, sticky="w")
@@ -182,6 +184,11 @@ class App:
         self.root.clipboard_clear()
         self.root.clipboard_append(self.link.url)
         self.message.config(text="Link copied.", foreground="")
+
+    def add_to_claude(self) -> Dict[str, Any]:
+        result = agents.add_to_claude(self.link.url)
+        return {"message": result["message"] + "\nclaude.ai in the browser cannot use local links; "
+                "use the Claude app or Claude Code."}
 
     def switch_bridge(self) -> Dict[str, Any]:
         with Bridge(timeout=5) as bridge:

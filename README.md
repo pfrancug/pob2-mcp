@@ -33,9 +33,11 @@ You need Windows and [Path of Building Community (PoE2)](https://github.com/Path
 
 1. Download **PoBLink.exe** from the [latest release](../../releases/latest) and run it.
    In the window, click **Inject** to connect Path of Building (PoB restarts once).
-2. Click **Copy** next to the MCP link.
-3. Paste the link into your agent as an MCP server (any agent that accepts an MCP link
-   or URL, such as Claude, Cursor or VS Code).
+2. Using Claude Code or the Claude Desktop app? Click **Add to Claude** and you're done
+   (reopen Claude Desktop once).
+3. Any other agent: click **Copy** next to the MCP link and paste it into your agent as
+   an MCP server. The link is local, so it works with agents running on your computer,
+   not with web connectors such as claude.ai in the browser.
 
 That's it. The dot in the window turns green when Path of Building is connected. The
 link works while PoBLink is running: closing the window keeps it in the tray, and

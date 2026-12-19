@@ -82,3 +82,29 @@ def test_rate_limit_wait_reads_pobs_message(monkeypatch):
 
 def test_character_tools_are_registered():
     assert {"character_login", "list_characters", "import_character"} <= _tool_names()
+
+
+def test_add_to_claude_writes_desktop_config(tmp_path, monkeypatch):
+    import json
+    from poblink_mcp import agents
+
+    desktop = tmp_path / "Roaming" / "Claude"
+    desktop.mkdir(parents=True)
+    config = desktop / "claude_desktop_config.json"
+    config.write_text(json.dumps({"mcpServers": {
+        "pob": {"command": "python.exe", "args": ["-m", "pob_mcp", "serve"]},
+        "other": {"command": "x"}}, "keep": 1}), encoding="utf-8")
+    monkeypatch.setenv("APPDATA", str(tmp_path / "Roaming"))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "Local"))
+    monkeypatch.setattr(agents.Path, "home", classmethod(lambda cls: tmp_path))
+    monkeypatch.setattr(agents, "_find_claude_cli", lambda: None)
+
+    result = agents.add_to_claude("http://127.0.0.1:49572/mcp")
+
+    data = json.loads(config.read_text(encoding="utf-8"))
+    assert data["keep"] == 1 and "other" in data["mcpServers"]
+    assert "pob" not in data["mcpServers"]
+    assert data["mcpServers"]["poblink"]["args"][-1] == "serve"
+    assert (desktop / "claude_desktop_config.json.poblink.bak").exists()
+    assert "Claude Desktop: added" in result["message"]
+    assert "Claude Code: not installed" in result["message"]

@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-19
+
+### Added
+
+- "Add to Claude" button under the MCP link: registers PoBLink with Claude Code and the
+  Claude Desktop app on this computer (claude.ai in the browser cannot reach local links).
+
 ## [0.1.0] - 2026-12-19
 
 ### Added
@@ -31,5 +38,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Version guard and automatic re-injection after a Path of Building update.
 - Release workflow building a standalone Windows executable.
 
-[Unreleased]: https://github.com/pfrancug/poblink-mcp/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/pfrancug/poblink-mcp/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/pfrancug/poblink-mcp/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/pfrancug/poblink-mcp/releases/tag/v0.1.0
