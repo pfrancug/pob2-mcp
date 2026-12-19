@@ -2462,6 +2462,212 @@ def compare_builds(a: str, b: str = "open", fields: Optional[List[str]] = None,
 
 
 # ---------------------------------------------------------------------------
+# leveling plans and party play
+# ---------------------------------------------------------------------------
+
+LEVELING_SECONDS = 180
+
+
+def _named(ids: List[int], names: Dict[int, str]) -> List[Dict[str, Any]]:
+    return [{"id": n, "name": names.get(n, "")} for n in ids]
+
+
+@mcp.tool()
+def leveling_plan(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]] = None,
+                  checkpoints: Optional[List[int]] = None, gems: bool = True, items: bool = True,
+                  fields: Optional[List[str]] = None, max_seconds: int = LEVELING_SECONDS) -> Dict[str, Any]:
+    """A leveling plan for the open build: the order to take its passives in, the character
+    level PoB says each step needs, and PoB's numbers at earlier levels. Works on hidden
+    copies; the open build is not changed.
+
+    The order: the finished tree is taken apart in a hidden copy, each time removing the
+    branch (an end passive and the travel passives only it needs) that loses least per
+    point by `metric` (or weighted `goals`, as evaluate_many), measured with PoB's fast
+    calculator. Read backwards, that is the order to allocate: the branch worth most per
+    point first, each from the tree outwards, so every step keeps the tree connected. It
+    is measured at the build's own level with its own gear and gems. Class start,
+    ascendancy and weapon-set passives are not ordered; they stay as in the build.
+
+    The levels: the steps are taken in that order in the hidden copy and, after each,
+    PoB's own "Required Level" for that many points (its top bar: quest points per act and
+    extra points included) is read.
+
+    checkpoints: character levels to show (default 10, 20, ... 90; those below the build's
+      level are used, plus the build's level). Each is PoB's full calculation of a fresh
+      copy at that level, with the passives not reached by then taken out, and:
+    gems: true (default) puts each gem at the highest of its levels (up to the build's
+      own) whose requirement the character meets, and switches off a gem whose level 1
+      needs more. items: true (default) takes off items that need a higher level (with no
+      weapon a weapon skill shows no damage); false keeps the build's gear.
+    fields: stats per checkpoint (default the get_stats headline list).
+    max_seconds: time for ordering the passives (30 to 600).
+
+    Returns `order` (each step: passives, required_level, points_used and what that branch
+    was worth per point when it was measured), `checkpoints` (level, steps and passives
+    by then, the passives new since the last checkpoint, PoB's stats, gems lowered or
+    switched off, items taken off), `gems` (the level each gem can first be used at, and
+    the level its build level needs) and `items` (each item's level requirement).
+    """
+    def run() -> Dict[str, Any]:
+        import time
+
+        from . import level_plan
+
+        if not 30 <= max_seconds <= 600:
+            raise ValueError("max_seconds is 30 to 600")
+        objective = Objective.parse(metric, goals, None)
+        keys = objective.keys(fields or HEADLINE)
+        deadline = time.monotonic() + max_seconds
+        xml = _open_xml()
+        with WhatIf(xml, fields=keys, timeout=180) as wi:
+            objective.check(wi.base)
+            tree = wi.links()
+            names = {n["id"]: n["name"] for n in tree["nodes"]}
+            links = {n["id"]: n["links"] for n in tree["nodes"]}
+            fixed = [n["id"] for n in tree["nodes"] if n["fixed"]]
+            orderable = {n["id"] for n in tree["nodes"] if not n["fixed"]}
+            if not orderable:
+                raise ValueError("the open build has no passives to order")
+            build_level = int(tree.get("level") or 1)
+            levels = level_plan.checkpoint_levels(checkpoints, build_level)
+            removed, trials, anchored = level_plan.peel(wi, objective, links, orderable, set(links), deadline)
+            units = list(reversed(removed))
+            steps = [list(reversed(u["nodes"])) for u in units]
+            walk = wi.steps(steps)
+            bridge = wi.bridge
+            required = list(walk.get("levels") or [])
+            used = list(walk.get("points_used") or [])
+            order = []
+            for i, (unit, nodes) in enumerate(zip(units, steps)):
+                order.append({"step": i + 1, "passives": _named(nodes, names),
+                              "required_level": required[i] if i < len(required) else None,
+                              "points_used": used[i] if i < len(used) else None,
+                              ("gain_per_point" if not objective.weighted else "score_per_point"):
+                                  round(unit["per_point"], 4) + 0.0})
+            rows = []
+            taken = 0
+            for level in levels:
+                count = len(steps) if level >= build_level else level_plan.steps_by_level(required, level)
+                have = {n for s in steps[:count] for n in s}
+                remove = sorted(orderable - have - set(anchored))
+                check = bridge.request("lvl_check", xml=xml, level=level, remove=remove, gems=gems,
+                                       items=items, fields=keys, timeout=120)
+                new = [n for s in steps[taken:count] for n in s]
+                rows.append({"level": level, "steps": count, "points_used": check.get("points_used"),
+                             "new_passives": _named(new, names),
+                             "stats": _pick(check.get("stats") or {}, keys),
+                             "gems_lowered": check.get("gems_lowered") or [],
+                             "gems_off": check.get("gems_off") or [],
+                             "items_off": check.get("items_off") or []})
+                if any(str(i.get("slot")) in ("Weapon 1", "Weapon 2") for i in rows[-1]["items_off"]):
+                    rows[-1]["note"] = ("the build's weapon needs a higher level, so it is off here and a "
+                                        "weapon skill shows little or no damage; items=false keeps the gear")
+                taken = max(taken, count)
+        kept = [{"id": n, "name": names.get(n, "")} for n in fixed]
+        notes = ["The order is measured at the build's own level with its own gear and gems; "
+                 "a checkpoint shows PoB's numbers for that order at that level.",
+                 "Class start, ascendancy and weapon-set passives stay as in the build at every checkpoint.",
+                 "Gem levels follow PoB's level requirements; how the game hands out gems is not modelled."]
+        if anchored:
+            notes.append("Some passives are needed by passives that stay (e.g. the path to a weapon-set passive); "
+                         "they are taken first, before step 1: " + ", ".join(names.get(n, str(n)) for n in anchored))
+        if items:
+            notes.append("Items that need a higher level are taken off at each checkpoint; pass items=false to keep "
+                         "the build's gear.")
+        return {"source": "Path of Building", **objective.summary(wi.base),
+                "build_level": build_level, "start_required_level": walk.get("start"),
+                "kept": kept, "taken_first": _named(anchored, names), "order": order, "checkpoints": rows,
+                "gems": tree.get("gems") or [], "items": tree.get("items") or [], "trials": trials,
+                "notes": notes}
+    return _safe(run)
+
+
+def _any_build_xml(ref: str) -> str:
+    """XML of "open", a build in PoB's build folder, or a build code or link."""
+    text = (ref or "").strip()
+    if not text:
+        raise ValueError("give a build: \"open\", a path in PoB's build folder, or a build code or link")
+    if text == "open":
+        return _open_xml()
+    if text.lower().startswith(("http://", "https://")) or (len(text) > 200 and " " not in text):
+        return _request("code_decode", code=_code_from(text))["xml"]
+    return _library_file(text)
+
+
+@mcp.tool()
+def party_export(build: str = "open") -> Dict[str, Any]:
+    """What a build gives its party, as PoB exports a support character ("Export Support"
+    in the Import/Export tab): its auras with their effect, curses and marks, warcries,
+    link skills, conditions and modifiers it puts on the enemy, and the stats party
+    members see. Nothing is changed.
+
+    build: "open" (default), a path in PoB's build folder, or a build code or link.
+    Returns `buffs` (kind, name, effect_percent: PoB's effect multiplier as a percent),
+    `curse_limit` and `sections`, the text PoB writes for each part, which party_apply
+    puts into another build's Party tab.
+    """
+    def run() -> Dict[str, Any]:
+        reply = _request("party_export", timeout=60, xml=_any_build_xml(build))
+        return {"source": "Path of Building", "build": build, "buffs": reply.get("buffs") or [],
+                "curse_limit": reply.get("curse_limit"), "sections": reply.get("sections") or []}
+    return _safe(run)
+
+
+@mcp.tool()
+def party_apply(support: str = "", apply: bool = False, clear: bool = False,
+                fields: Optional[List[str]] = None) -> Dict[str, Any]:
+    """Put a support build into the open build's Party tab and show what it changes, with
+    PoB's numbers before and after (its full calculation, Party tab effects included).
+
+    support: the support build: a path in PoB's build folder, or a build code or link.
+    What it gives is read as party_export does and replaces whatever the Party tab
+    imported before (like PoB's Party tab import with "All" and Append off).
+    clear: true empties the Party tab instead (support is then not needed).
+    apply: false (default) only measures, on a hidden copy. true puts it into the open
+    build in PoB (not saved), with one undo_edit step.
+    fields: stats to show (default the get_stats headline list).
+    """
+    def run() -> Dict[str, Any]:
+        from . import party
+
+        if not clear and not support:
+            raise ValueError("give support (a build path, code or link), or clear=true")
+        sections: List[Dict[str, str]] = []
+        buffs: List[Any] = []
+        if not clear:
+            reply = _request("party_export", timeout=60, xml=_any_build_xml(support))
+            sections = [s for s in (reply.get("sections") or []) if s.get("name") in party.SECTIONS]
+            buffs = reply.get("buffs") or []
+        original = _open_xml()
+        build = Build.loads(original)
+        change = party.set_imported(build, sections)
+        before = _calc(original, fields)["stats"]
+        after = _calc(build.to_xml(), fields)["stats"]
+        out: Dict[str, Any] = {"source": "Path of Building", "support": None if clear else support,
+                               "buffs": buffs, **change, "stats": _delta(before, after)}
+        if apply:
+            _guard()
+            with LiveSession() as session:
+                current = session.read_xml()
+                live = Build.loads(current)
+                party.set_imported(live, sections)
+                info = session.info()
+                try:
+                    session.push(live, save=False)
+                except Exception:
+                    _rollback(session, current)
+                    raise
+                step = undo.push(current, file=info.file, name=info.name,
+                                 changes=[{"party": change["party_after"], "support": out["support"]}])
+            out["applied"] = True
+            out["undo"] = f"undo_edit restores the Party tab as it was (step {step})"
+        else:
+            out["applied"] = False
+        return out
+    return _safe(run)
+
+
+# ---------------------------------------------------------------------------
 # game data (read live from PoB's own tables; nothing is stored here)
 # ---------------------------------------------------------------------------
 

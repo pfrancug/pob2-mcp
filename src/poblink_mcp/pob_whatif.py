@@ -124,6 +124,17 @@ class WhatIf:
         """PoB's numbers for every socket group and each of its stat sets (e.g. a herald's explosion)."""
         return self._call("wi_groups", session=self.id, fields=self.fields).get("groups") or []
 
+    def links(self) -> dict[str, Any]:
+        """The session's allocated passives with their allocated neighbours (`nodes`: id, name,
+        type, links, fixed for class start / ascendancy / weapon-set passives), and the
+        build's `gems` and `items` with PoB's level requirements."""
+        return self._call("wi_links", session=self.id)
+
+    def steps(self, steps: Sequence[Sequence[int]]) -> dict[str, Any]:
+        """Allocate each step's passives in order; after each, PoB's required character
+        level for the tree so far (`levels`; `start` before the first step)."""
+        return self._call("wi_steps", session=self.id, steps=[list(s) for s in steps])
+
     def export(self) -> str:
         return self._call("wi_export", session=self.id)["xml"]
 

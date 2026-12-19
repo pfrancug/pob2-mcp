@@ -68,8 +68,8 @@ connected. You can switch off the check, or let updates install without a click.
 
 ## Tools
 
-60 tools in groups: control, build library, open build, compare, rankings, tree and build optimisers, build report, goals and
-gaps, checks, sets, config, character import, build codes and game data, plus ready-made
+65 tools in groups: control, build library, open build, compare, rankings, tree and build optimisers, build report, leveling
+plan, party play, goals and gaps, checks, sets, config, character import, build codes and game data, plus ready-made
 workflow prompts. The full list: [docs/tools.md](docs/tools.md).
 
 ## Licence

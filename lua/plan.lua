@@ -1,0 +1,235 @@
+-- PoBLink leveling plans and party play --------------------------------------
+-- Data for leveling_plan and the Party tab tools, read from PoB's own objects on
+-- hidden builds (what-if sessions or fresh hidden copies). Nothing on screen and
+-- nothing of PoB's code is changed; every number is PoB's own.
+--
+-- Loaded by bridge.lua:  dofile(".../lua/plan.lua")(handlers, shared)
+-- Commands: wi_links | wi_steps | lvl_check | party_export
+------------------------------------------------------------------------------
+
+return function(handlers, shared)
+
+local session, pick, restore, buildMode, calculator, gemLevel =
+  shared.session, shared.pick, shared.restore, shared.buildMode, shared.calculator, shared.gemLevel
+
+-- A node the plan never orders: the class start, ascendancy passives and weapon-set
+-- passives (paid from their own points) stay as they are in the build.
+local function fixedNode(node)
+  return node.type == "ClassStart" or node.type == "AscendClassStart" or node.ascendancyName ~= nil
+      or (node.allocMode or 0) ~= 0
+end
+
+-- Gems of every socket group with PoB's level requirements: the character level at
+-- which the gem can be used at level 1, and at the level the build has it.
+local function gemList(bm)
+  local out = {}
+  for g, group in ipairs(bm.skillsTab.socketGroupList or {}) do
+    for k, gem in ipairs(group.gemList or {}) do
+      local ge = gem.gemData and gem.gemData.grantedEffect
+      if ge and ge.levels then
+        local lvl = tonumber(gem.level) or 1
+        local first = ge.levels[1] and ge.levels[1].levelRequirement or 0
+        local atLevel = ge.levels[lvl] and ge.levels[lvl].levelRequirement or nil
+        out[#out + 1] = { group = g, slot = k, name = gem.nameSpec or gem.gemData.name, level = lvl,
+                          support = ge.support and true or false, enabled = gem.enabled ~= false,
+                          group_enabled = group.enabled ~= false,
+                          usable_from = first, build_level_from = atLevel }
+      end
+    end
+  end
+  return out
+end
+
+local function itemList(bm)
+  local out = {}
+  local runes = bm.itemsTab.runeSlots or {}
+  for name, slot in pairs(bm.itemsTab.slots or {}) do
+    local item = not runes[name] and bm.itemsTab.items[slot.selItemId]
+    if item then
+      out[#out + 1] = { slot = name, name = item.name, level = item.requirements and item.requirements.level or 0 }
+    end
+  end
+  table.sort(out, function(a, b) return a.slot < b.slot end)
+  return out
+end
+
+-- The session's allocated passives with their allocated neighbours (PoB's node.linked),
+-- for ordering the tree, plus the build's gems and items with their level requirements.
+function handlers.wi_links(req)
+  local sess = session(req)
+  local bm = sess.bm
+  local nodes = {}
+  for id, node in pairs(bm.spec.allocNodes) do
+    if type(node) == "table" and node.id then
+      local links = {}
+      for _, other in ipairs(node.linked or {}) do
+        if other.alloc then links[#links + 1] = other.id end
+      end
+      table.sort(links)
+      nodes[#nodes + 1] = { id = node.id, name = node.dn or node.name, type = node.type,
+                            fixed = fixedNode(node), ascendancy = node.ascendancyName ~= nil,
+                            weapon_set = (node.allocMode or 0) ~= 0, links = links }
+    end
+  end
+  table.sort(nodes, function(a, b) return a.id < b.id end)
+  return { nodes = nodes, level = bm.characterLevel, gems = gemList(bm), items = itemList(bm),
+           class = bm.spec.curClassName, ascendancy = bm.spec.curAscendClassName }
+end
+
+-- The character level PoB's top bar asks for the tree as it is now ("Required Level",
+-- Build.lua EstimatePlayerProgress: points used, quest points per act, extra points).
+-- PoB sets that level itself when its level is in auto mode; the caller puts the
+-- level back.
+local function requiredLevel(bm)
+  bm.characterLevelAutoMode = true
+  local ok, err = pcall(bm.EstimatePlayerProgress, bm)
+  if not ok then error("PoB could not work out the required level: " .. tostring(err), 0) end
+  return bm.characterLevel
+end
+
+-- steps: { {ids}, ... } allocated in order in the session (each node next to the tree
+-- already allocated); after each step, PoB's required level for the tree so far.
+-- `start` (optional) is the required level before the first step.
+function handlers.wi_steps(req)
+  local sess = session(req)
+  local visible = buildMode()
+  local bm = sess.bm
+  local spec = bm.spec
+  local auto, level = bm.characterLevelAutoMode, bm.characterLevel
+  local levels, used = {}, {}
+  local ok, err = pcall(function()
+    levels.start = requiredLevel(bm)
+    for i, ids in ipairs(req.steps or {}) do
+      for _, id in ipairs(ids) do
+        local node = spec.nodes[tonumber(id)]
+        if not node then error("PoB's tree has no node " .. tostring(id), 0) end
+        if not node.alloc then spec:AllocNode(node) end
+      end
+      levels[i] = requiredLevel(bm)
+      used[i] = (spec:CountAllocNodes())
+    end
+  end)
+  bm.characterLevelAutoMode, bm.characterLevel = auto, level
+  pcall(function() bm.controls.characterLevel:SetText(level) end)
+  bm.configTab:BuildModList()
+  bm.calcsTab:BuildOutput()
+  calculator(sess)
+  restore(visible)
+  if not ok then error(err, 0) end
+  local start = levels.start
+  levels.start = nil
+  return { start = start, levels = levels, points_used = used }
+end
+
+-- PoB's full calculation of the build at an earlier character level: a fresh hidden
+-- copy of `xml` with the level set, the passives in `remove` taken out, each gem at the
+-- highest of its levels (up to the build's own) whose requirement the level meets (a gem
+-- whose level 1 needs more is switched off) and items that need a higher level taken off.
+function handlers.lvl_check(req)
+  if type(req.xml) ~= "string" or #req.xml < 20 then error("xml parameter missing") end
+  local L = tonumber(req.level)
+  if not L or L < 1 or L > 100 then error("level must be 1 to 100", 0) end
+  local visible = buildMode()
+  local bm = LoadModule("Modules/Build")
+  local okInit, initErr = pcall(bm.Init, bm, false, "poblink-level", req.xml)
+  if not okInit then restore(visible) error("PoB could not load this build: " .. tostring(initErr), 0) end
+  local lowered, disabled, removedItems = {}, {}, {}
+  local ok, err = pcall(function()
+    local spec = bm.spec
+    for _, id in ipairs(req.remove or {}) do
+      local node = spec.nodes[tonumber(id)]
+      if node and node.alloc then spec:DeallocNode(node) end
+    end
+    bm.characterLevel = L
+    bm.characterLevelAutoMode = false
+    pcall(function() bm.controls.characterLevel:SetText(L) end)
+    if req.gems ~= false then
+      for g, group in ipairs(bm.skillsTab.socketGroupList or {}) do
+        for k, gem in ipairs(group.gemList or {}) do
+          local ge = gem.gemData and gem.gemData.grantedEffect
+          if ge and ge.levels and gem.enabled ~= false then
+            local first = ge.levels[1] and ge.levels[1].levelRequirement or 0
+            local name = gem.nameSpec or gem.gemData.name
+            if first > L then
+              gem.enabled = false
+              disabled[#disabled + 1] = { group = g, slot = k, name = name, usable_from = first }
+            else
+              local was = tonumber(gem.level) or 1
+              local now = gemLevel(bm, gem.gemData, was)
+              if now < was then
+                gem.level = now
+                lowered[#lowered + 1] = { group = g, slot = k, name = name, from = was, to = now }
+              end
+            end
+          end
+        end
+      end
+    end
+    if req.items ~= false then
+      local runes = bm.itemsTab.runeSlots or {}
+      for name, slot in pairs(bm.itemsTab.slots or {}) do
+        local item = not runes[name] and bm.itemsTab.items[slot.selItemId]
+        local need = item and item.requirements and item.requirements.level or 0
+        if item and need > L then
+          slot:SetSelItemId(0)
+          removedItems[#removedItems + 1] = { slot = name, name = item.name, level = need }
+        end
+      end
+      bm.itemsTab:PopulateSlots()
+      table.sort(removedItems, function(a, b) return a.slot < b.slot end)
+    end
+    bm.configTab:BuildModList()
+    for _, group in ipairs(bm.skillsTab.socketGroupList or {}) do
+      pcall(function() bm.skillsTab:ProcessSocketGroup(group) end)
+    end
+    bm.calcsTab:BuildOutput()
+  end)
+  restore(visible)
+  if not ok then error(err, 0) end
+  local used = bm.spec:CountAllocNodes()
+  return { stats = pick(bm.calcsTab.mainOutput, req.fields), level = bm.characterLevel, points_used = used,
+           gems_lowered = lowered, gems_off = disabled, items_off = removedItems }
+end
+
+-- What a build gives its party, as PoB exports a support character ("Export Support" in
+-- the Import/Export tab): a hidden copy is calculated with exporting switched on and each
+-- section is read with PartyTab:exportBuffs, the text PoB writes into the build file and
+-- another build's Party tab imports.
+local SECTIONS = {
+  { "PlayerMods", "PartyMemberStats" }, { "Aura", "Aura" }, { "Curse", "Curse" },
+  { "Warcry", "Warcry Skills" }, { "Link", "Link Skills" },
+  { "EnemyConditions", "EnemyConditions" }, { "EnemyMods", "EnemyMods" },
+}
+
+function handlers.party_export(req)
+  if type(req.xml) ~= "string" or #req.xml < 20 then error("xml parameter missing") end
+  local visible = buildMode()
+  local bm = LoadModule("Modules/Build")
+  local okInit, initErr = pcall(bm.Init, bm, false, "poblink-party", req.xml)
+  if not okInit then restore(visible) error("PoB could not load this build: " .. tostring(initErr), 0) end
+  local sections, buffs, curseLimit = {}, {}, nil
+  local ok, err = pcall(function()
+    bm.partyTab.enableExportBuffs = true
+    bm.calcsTab:BuildOutput()
+    local exports = bm.partyTab.buffExports or {}
+    curseLimit = tonumber(exports.CurseLimit)
+    for _, kind in ipairs({ "Aura", "Curse", "Warcry", "Link" }) do
+      for name, buff in pairs(exports[kind] or {}) do
+        if type(buff) == "table" and name ~= "extraAura" and name ~= "otherEffects" and buff.effectMult then
+          buffs[#buffs + 1] = { kind = kind, name = name, effect_percent = buff.effectMult * 100,
+                                mark = buff.isMark or nil, modifiers = buff.modList and #buff.modList or 0 }
+        end
+      end
+    end
+    table.sort(buffs, function(a, b) return a.kind == b.kind and a.name < b.name or a.kind < b.kind end)
+    for _, s in ipairs(SECTIONS) do
+      local text = bm.partyTab:exportBuffs(s[1])
+      if text and text ~= "" then sections[#sections + 1] = { name = s[2], text = text } end
+    end
+  end)
+  restore(visible)
+  if not ok then error(err, 0) end
+  return { sections = sections, buffs = buffs, curse_limit = curseLimit }
+end
+
+end

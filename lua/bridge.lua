@@ -11,7 +11,8 @@
 --           wi_apply | wi_check | wi_groups | wi_export | wi_close | reload | enable |
 --           disable | quit | lib_list | lib_open | lib_new | lib_save_as |
 --           lib_move | lib_delete | lib_new_folder | lib_delete_folder |
---           look_* / code_* (lua/lookup.lua) | char_* (lua/character.lua)
+--           look_* / code_* (lua/lookup.lua) | char_* (lua/character.lua) |
+--           wi_links | wi_steps | lvl_check | party_export (lua/plan.lua)
 --
 -- Loaded by the hook `poblink inject` adds to Modules/Main.lua:
 --   pcall(dofile, "C:/.../lua/bridge.lua")
@@ -26,7 +27,7 @@
 local M = {
   host = "127.0.0.1",
   port = 49571,
-  version = "1.25",
+  version = "1.26",
   clients = {},
   enabled = true,
   projectDir = "",
@@ -1465,13 +1466,17 @@ function handlers.disable()
 end
 
 -- More commands live next to this file: lua/lookup.lua (look_*, code_*: game
--- data and build codes) and lua/character.lua (char_*: PoB's character import).
+-- data and build codes), lua/character.lua (char_*: PoB's character import) and
+-- lua/plan.lua (wi_links, wi_steps, lvl_check, party_export: leveling plans and
+-- party play), which uses the what-if helpers below.
+M.shared = { session = wiSession, pick = pickFields, restore = restoreVisible, buildMode = buildMode,
+             calculator = wiCalculator, gemLevel = wiGemLevel }
 do
   local errors = {}
-  for _, name in ipairs({ "lookup.lua", "character.lua" }) do
+  for _, name in ipairs({ "lookup.lua", "character.lua", "plan.lua" }) do
     local loaded, add = pcall(dofile, M.luaDir .. name)
     if loaded and type(add) == "function" then
-      add(handlers)
+      add(handlers, M.shared)
     else
       errors[#errors + 1] = name .. ": " .. tostring(add)
     end

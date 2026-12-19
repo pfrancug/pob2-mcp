@@ -235,6 +235,39 @@ searched, and why) and `stopped_early` when the time ran out. A level 66 build w
 socket groups takes about 2 minutes for three candidates. Apply a result with
 `edit_build`, then `get_stats` to confirm; `undo_edit` puts it back.
 
+## Leveling plan (the open build is not touched)
+
+| Tool | Does |
+|---|---|
+| `leveling_plan(metric="CombinedDPS", goals=None, checkpoints=None, gems=true, items=true, fields=None, max_seconds=180)` | The order to take the open build's passives in while leveling, the character level PoB says each step needs, and PoB's numbers at earlier levels. Class start, ascendancy and weapon-set passives are not ordered; they stay as in the build. `metric` or weighted `goals` (as in the ranking tools) decide what a passive is worth. `checkpoints` are the character levels to show (default 10, 20, ... 90; those below the build's level, plus its level). `gems=true` puts each gem at the highest of its levels (up to the build's own) the character can use at a checkpoint and switches off a gem whose level 1 needs more; `items=true` takes off items that need a higher level (without a weapon a weapon skill shows little or no damage, and the checkpoint says so); `items=false` keeps the build's gear. `fields` are the stats per checkpoint. |
+
+How the order is found: in a hidden copy the finished tree is taken apart, each time
+removing the branch that loses least per point (an end passive and the travel passives
+only it needs, whole or cut short), measured with PoB's fast calculator at the build's own
+level with its own gear and gems. Read backwards, that is the order to allocate: the
+branch worth most per point first, each from the tree outwards, so every step keeps the
+tree connected. Passives that cost a point but give the metric nothing still appear when
+something worth more lies behind them. The steps are then taken in that order and, after
+each, PoB's own "Required Level" for that many points is read (the one in its top bar,
+with quest points per act and extra points). A checkpoint gets every step whose required
+level it meets and is PoB's full calculation of a fresh copy at that level.
+
+Returns `order` (each step: `passives`, `required_level`, `points_used` and
+`gain_per_point`, or `score_per_point` with goals, as measured when the branch was taken
+out), `checkpoints` (`level`, `steps`, `points_used`, `new_passives` since the last
+checkpoint, `stats`, `gems_lowered`, `gems_off`, `items_off` and a `note` when the weapon
+is off), `gems` (per gem: `usable_from`, the level its level 1 needs, and
+`build_level_from`, the level its build level needs), `items` (each item's level
+requirement), `kept` (passives not ordered), `taken_first` (passives that passives which
+stay depend on, taken before step 1) and `notes`. A level 66 build takes about 30 s.
+
+## Party play (support builds and the Party tab)
+
+| Tool | Does |
+|---|---|
+| `party_export(build="open")` | What a build gives its party, as PoB exports a support character ("Export Support" in the Import/Export tab): `buffs` (each aura, curse, mark, warcry and link skill with PoB's effect as a percent), `curse_limit`, and `sections`, the text PoB writes for each part (party member stats, auras, curses, warcries, link skills, enemy conditions and enemy modifiers). `build` is "open", a path in PoB's build folder, or a build code or link. Nothing is changed. |
+| `party_apply(support="", apply=false, clear=false, fields=None)` | Puts a support build into the open build's Party tab and shows PoB's numbers before and after (its full calculation, Party tab effects included). `support` is a path in PoB's build folder, or a build code or link; what it gives replaces whatever the Party tab imported before, like PoB's Party tab import with "All" and Append off. `clear=true` empties the Party tab instead. `apply=false` (default) only measures on a hidden copy; `apply=true` puts it into the open build (not saved) with one `undo_edit` step. Returns `buffs`, `party_before` and `party_after` (the Party tab's sections) and `stats`. |
+
 ## Goals and gaps (the open build is not touched)
 
 | Tool | Does |

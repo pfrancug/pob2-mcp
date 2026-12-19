@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `find_spectres` and `spectre_info`: search PoB's own spectre and beast library (category, area, skill, recommended ones) and read one entry with its resistances, reservation costs and skills.
+- `leveling_plan`: the order to take the open build's passives in while leveling (the branch worth most per point first, every step connected), the character level PoB's top bar asks for each step, PoB's full numbers at checkpoint levels with gems and items limited to what the character can use there, and when each gem and item becomes usable.
+- `party_export` and `party_apply`: what a support build gives its party, as PoB's "Export Support" writes it (auras with their effect, curses, warcries, link skills, enemy conditions and modifiers), and that support put into the open build's Party tab with PoB's numbers before and after (measured on a hidden copy, or applied with one `undo_edit` step).
 - `optimize_tree` and `optimize_build` take `apply` (a result rank, 1 = the best): that result goes into the open build at once, as `edit_build` would, with PoB's numbers before and after and one `undo_edit` step; nothing is saved.
 
 ## [0.4.0] - 2026-12-19

@@ -41,7 +41,9 @@ file that is never committed and never mentioned in other docs.
   that yields between trials after `M.sliceMs` per frame, with PoB's calc caches swapped for
   its own while it runs, so PoB keeps drawing and the build on screen needs no recalc. It loads `lua/lookup.lua` (`look_*` game-data searches over PoB's loaded
   tables, `look_config`, `code_*` build codes and PoB's build-site list) and
-  `lua/character.lua` (`char_*`: drives PoB's Import tab). Result keys `id`/`ok` come
+  `lua/character.lua` (`char_*`: drives PoB's Import tab) and `lua/plan.lua` (`wi_links`, `wi_steps`:
+  a session's allocated tree and PoB's Required Level per step via `EstimatePlayerProgress`;
+  `lvl_check`: full calc at an earlier level; `party_export`: PoB's Export Support text). Result keys `id`/`ok` come
   back as `result_id`/`result_ok`. Status and log: `.state/bridge-status.txt`, `.state/bridge.log`.
 * **Plugin** (`lua/plugin/main.lua`): the "PoBLink" button in PoB's build tab (status,
   on/off, build summary).
@@ -60,7 +62,9 @@ file that is never committed and never mentioned in other docs.
   (`optimize_tree`'s search: greedy steps and respec swaps in a what-if session, then the
   change list checked with PoB's full calculation); `build_opt.py` (`optimize_build`: candidates
   measured once and shortlisted, then gem and item swaps in a what-if session alternating with
-  `tree_opt` passive phases, full-calc check and trim; later runs ban earlier runs' biggest swap); the
+  `tree_opt` passive phases, full-calc check and trim; later runs ban earlier runs' biggest swap);
+  `level_plan.py` (`leveling_plan`: peel the finished tree by least loss per point, reverse it);
+  `party.py` (the Party tab's `<ImportedBuffs>` text, written verbatim); the
   byte-faithful file layer `xmlio.py`, `parser.py`, `models.py`, `api.py`, `itemtext.py`,
   `validation.py`, `diff.py`, `build_diff.py` (`diff_builds`) (PoB's `"nil"` values mean "not set").
 
