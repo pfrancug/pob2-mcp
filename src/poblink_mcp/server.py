@@ -2910,6 +2910,159 @@ def audit_config(limit: int = 80) -> Dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
+# advisor: one call, existing tools, PoB's numbers only
+# ---------------------------------------------------------------------------
+
+
+def _num(value: Any) -> str:
+    """A PoB number for reading: no trailing zeros, at most 2 decimals."""
+    if not isinstance(value, (int, float)):
+        return str(value)
+    return f"{value:,.2f}".rstrip("0").rstrip(".") if abs(value) < 1000 else f"{value:,.0f}"
+
+
+def _moves(changes: Optional[Dict[str, Any]], skip: str = "", limit: int = 3, sign: int = 1) -> str:
+    """'TotalEHP +115, Life -20': the biggest stat moves PoB reported (`sign` -1 reads a
+    removal as what the removed thing gives)."""
+    rows = [(k, sign * v.get("change")) for k, v in (changes or {}).items()
+            if k != skip and isinstance(v, dict) and isinstance(v.get("change"), (int, float)) and v["change"]]
+    rows.sort(key=lambda r: -abs(r[1]))
+    return ", ".join(f"{k} {'+' if c > 0 else '-'}{_num(abs(c))}" for k, c in rows[:limit])
+
+
+def _advice_gaps(out: Dict[str, Any]) -> List[Dict[str, Any]]:
+    gaps = []
+    for gap in out.get("gaps", []):
+        row: Dict[str, Any] = {"gap": gap["gap"], "problem": gap["problem"]}
+        modifier = gap.get("modifier") or {}
+        if modifier.get("reachable") and modifier.get("line"):
+            row["fix_with_gear"] = modifier["line"]
+            moves = _moves(modifier.get("other_changes"))
+            row["why"] = (f"PoB shows this as a problem; closing it with that modifier also moves {moves}"
+                          if moves else "PoB shows this as a problem; closing it moves no other headline stat")
+        else:
+            row["why"] = "PoB shows this as a problem"
+        passives = gap.get("passives") or []
+        if passives:
+            best = passives[0]
+            row["fix_with_passives"] = {"name": best.get("name"), "points": best.get("points"),
+                                        "allocate": best.get("allocate"), "after": best.get("after"),
+                                        "closes": best.get("closes")}
+            moves = _moves(best.get("other_changes"))
+            if moves:
+                row["fix_with_passives"]["also_moves"] = moves
+        gaps.append(row)
+    return gaps
+
+
+def _advice_goals(metric: str) -> Dict[str, float]:
+    """What 'weakest' means in the advisor: damage and survivability weigh the same."""
+    return {metric: 1.0, "TotalEHP": 1.0} if metric != "TotalEHP" else {"TotalEHP": 1.0}
+
+
+def _advice_why(row: Dict[str, Any], what: str) -> str:
+    """PoB's own account of a ranked row: what the build loses without it."""
+    loss = _moves(row.get("without"), sign=1)
+    behind = len(row.get("also_removed") or [])
+    tail = f" (with the {behind} passives behind it)" if behind else ""
+    if loss:
+        return f"PoB: without {what}{tail} the build changes by {loss}"
+    return f"PoB: removing {what}{tail} changes none of the reported stats"
+
+
+def _advice_items(top: int, metric: str, config: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    goals = _advice_goals(metric)
+    ranked = rank_items(config=config, verify=0, goals=goals)
+    if "error" in ranked:
+        return ranked
+    weakest = [r["slot"] for r in ranked.get("results", [])[::-1][:top]]
+    if not weakest:
+        return {"weakest": []}
+    checked = rank_items(slots=weakest, config=config, verify=len(weakest), goals=goals)
+    if "error" in checked:
+        return checked
+    rows = []
+    for r in sorted(checked["results"], key=lambda r: r["worth"]):
+        verified = r.get("verified") or {}
+        rows.append({"slot": r["slot"], "item": r.get("item"), "worth": verified.get("worth", r["worth"]),
+                     "why": _advice_why(r, "it"),
+                     "checked_with_full_calculation": bool(verified.get("ok") and verified.get("matches"))})
+    return {"weakest": rows}
+
+
+def _advice_passives(top: int, metric: str, config: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    ranked = rank_allocated(config=config, limit=top, verify=top, goals=_advice_goals(metric))
+    if "error" in ranked:
+        return ranked
+    rows = []
+    for r in ranked.get("results", []):
+        verified = r.get("verified") or {}
+        row: Dict[str, Any] = {"name": r["name"], "node": r["node"], "type": r["type"], "stats": r.get("stats"),
+                               "worth": verified.get("worth", r["worth"]), "why": _advice_why(r, "it"),
+                               "checked_with_full_calculation": bool(verified.get("ok") and verified.get("matches"))}
+        if r.get("also_removed"):
+            row["also_removed"] = len(r["also_removed"])
+        rows.append(row)
+    return {"least_valuable": rows}
+
+
+@mcp.tool()
+def analyze_build(metric: str = "CombinedDPS", top: int = 3, config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """One-call report on the open build, made only of PoB's own numbers (it runs
+    build_warnings, fix_gaps, rank_items, rank_allocated and evaluate_scenarios and
+    condenses them; nothing is changed or saved):
+
+    * `warnings`: PoB's red-badge lines and what is below its cap or over-reserved.
+    * `gaps`: each problem with what closes it (the smallest modifier an item or rune must
+      add, and the best unallocated passive path), each with `why`.
+    * `weakest_items`: the `top` equipped items worth least, each re-checked with PoB's full
+      calculation, with `why` (what the build loses without it).
+    * `wasted_passives`: the `top` allocated passives worth least, with `why`; one that
+      changes none of PoB's stats is a wasted point. `worth` for both is the weighted percent
+      score of `metric` and TotalEHP lost without the thing (equal weights).
+    * `scenarios`: `metric` and TotalEHP against PoB's mapping, boss, pinnacle and uber enemies.
+
+    A part PoB could not answer shows under `could_not_answer` with the reason. About 20 to 40 s.
+    Apply a fix with edit_build; measure alternatives with compare_options or optimize_build.
+    """
+    def run() -> Dict[str, Any]:
+        if top < 1:
+            raise ValueError("top is 1 or more")
+        started = datetime.now()
+        answer: Dict[str, Any] = {"source": "Path of Building", "metric": metric}
+        failed: Dict[str, str] = {}
+
+        def part(name: str, call, build) -> None:
+            try:
+                reply = call()
+            except Exception as exc:  # noqa: BLE001 - one part failing must not drop the others
+                failed[name] = f"{type(exc).__name__}: {exc}"
+                return
+            if isinstance(reply, dict) and "error" in reply:
+                failed[name] = reply["error"]
+                return
+            answer.update(build(reply))
+
+        part("warnings", build_warnings, lambda r: {"warnings": {
+            "pob_lines": r.get("warnings", []), "attention": r.get("attention", [])}})
+        part("gaps", lambda: fix_gaps(config=config), lambda r: {"gaps": _advice_gaps(r)})
+        part("weakest_items", lambda: _advice_items(top, metric, config), lambda r: {
+            "weakest_items": r["weakest"]})
+        part("wasted_passives", lambda: _advice_passives(top, metric, config),
+             lambda r: {"wasted_passives": r["least_valuable"]})
+
+        def scenarios(reply: Dict[str, Any]) -> Dict[str, Any]:
+            return {"scenarios": {name: {k: row["stats"][k] for k in (metric, "TotalEHP") if k in row["stats"]}
+                                  for name, row in reply["scenarios"].items()}}
+        part("scenarios", lambda: evaluate_scenarios(fields=list(dict.fromkeys([metric, "TotalEHP"]))), scenarios)
+        if failed:
+            answer["could_not_answer"] = failed
+        answer["seconds"] = round((datetime.now() - started).total_seconds(), 1)
+        return answer
+    return _safe(run)
+
+
+# ---------------------------------------------------------------------------
 # sets (passive trees, item sets, skill sets, config sets, loadouts)
 # ---------------------------------------------------------------------------
 

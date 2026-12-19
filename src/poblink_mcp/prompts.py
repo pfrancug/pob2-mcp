@@ -16,6 +16,8 @@ Look at the build open in Path of Building and tell me where it stands. Do not c
    the enemy and the options it was measured with.
 4. evaluate_scenarios: how the damage and survivability hold up against a mapping enemy,
    a boss, a pinnacle and an uber boss.
+5. analyze_build: one report of the gaps and what closes them, the weakest items, the
+   least valuable passives and the numbers per enemy, each with PoB's reason.
 
 Report PoB's numbers as they are (never estimate one), say which settings they depend on,
 and name the two or three weakest points: a resistance below its cap, an over-reserved pool,

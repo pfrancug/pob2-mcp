@@ -683,3 +683,37 @@ def test_rank_allocated_lists_the_least_valuable_first(monkeypatch):
     server.rank_allocated(types=["Notable"])
     assert [t["name"] for t in sent["trials"]] == ["Big"]
     assert "unknown passive type" in server.rank_allocated(types=["Wheel"])["error"]
+
+
+def test_analyze_build_condenses_pobs_answers_and_survives_a_failed_part(monkeypatch):
+    monkeypatch.setattr(server, "build_warnings", lambda: {"warnings": ["w"], "attention": ["Fire is low"]})
+    monkeypatch.setattr(server, "fix_gaps", lambda config=None: {"gaps": [{
+        "gap": "fire", "problem": "Fire is low",
+        "modifier": {"reachable": True, "line": "+6% to Fire Resistance",
+                     "other_changes": {"TotalEHP": {"after": 5, "change": 115.0}}},
+        "passives": [{"name": "P", "points": 2, "allocate": [1, 2], "after": {"FireResist": 74}, "closes": False,
+                      "other_changes": {}}]}]})
+    calls = []
+
+    def fake_items(metric="CombinedDPS", slots=None, config=None, verify=5, goals=None, **kw):
+        calls.append((slots, goals))
+        rows = [{"slot": "A", "item": "a", "worth": 50.0, "without": {"CombinedDPS": {"change": -9.0}}},
+                {"slot": "B", "item": "b", "worth": 0, "without": {}}]
+        rows = [r for r in rows if slots is None or r["slot"] in slots]
+        return {"base": {}, "results": rows}
+
+    monkeypatch.setattr(server, "rank_items", fake_items)
+    monkeypatch.setattr(server, "rank_allocated", lambda **kw: {"error": "PoB is busy"})
+    monkeypatch.setattr(server, "evaluate_scenarios", lambda fields=None: {"scenarios": {
+        "mapping": {"stats": {"CombinedDPS": 10, "TotalEHP": 20, "Life": 1}}}})
+    out = server.analyze_build(top=1)
+    assert out["warnings"]["attention"] == ["Fire is low"]
+    gap = out["gaps"][0]
+    assert gap["fix_with_gear"] == "+6% to Fire Resistance" and "TotalEHP +115" in gap["why"]
+    assert gap["fix_with_passives"]["allocate"] == [1, 2]
+    assert [r["slot"] for r in out["weakest_items"]] == ["B"]
+    assert "none of the reported stats" in out["weakest_items"][0]["why"]
+    assert calls[1][0] == ["B"] and calls[0][1] == {"CombinedDPS": 1.0, "TotalEHP": 1.0}
+    assert out["scenarios"] == {"mapping": {"CombinedDPS": 10, "TotalEHP": 20}}
+    assert out["could_not_answer"] == {"wasted_passives": "PoB is busy"}
+    assert "error" in server.analyze_build(top=0)
