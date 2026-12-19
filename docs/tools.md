@@ -86,6 +86,7 @@ by PoB's own gem data.
 | `gems` | `[{"group": 1, "slot": 2, "gem": "Spark", "level": 18}]`: put that gem in the socket group slot (1-based; one past the end adds; `"gem": null` removes). `level` is optional. |
 | `new_groups` | `[["Spark", "Added Cold Damage"]]`: add socket groups made of these gems; `gems` in the same trial can address them as the next group numbers. |
 | `item` | `{"slot": "Helmet", "text": "<item text>"}`: replace the item in that slot. |
+| `anoint` | A notable's name or node id, or `{"node": ..., "slot": "Amulet"}`: anoint the item in that slot (default Amulet) with that notable, replacing its current anoint, the way PoB's Anoint button does. Not together with `item`. |
 
 `fields` are PoB stat names (default: the `get_stats` headline list). `config` is
 `{"var": value}` Configuration options used for the measurement only (checked like
@@ -104,6 +105,7 @@ is, by PoB's fast calculator. Nothing is changed or saved.
 |---|---|
 | `rank_passives(metric="CombinedDPS", max_path_cost=3, types=None, fields=None, config=None, rank_by="gain", limit=15)` | Unallocated passives within `max_path_cost` points, each measured with its whole path. `types` are any of Notable, Keystone, Normal (default Notable and Keystone). `rank_by` is `gain` (largest change) or `per_point` (change per point spent). Each row: node, type, points, `allocate` (the path ids, ready for an `allocate` change), the metric's `gain` and `gain_percent`, and every reported stat that moved. At most 400 candidates per call; lower `max_path_cost` or narrow `types` if there are more. |
 | `rank_supports(group, metric="CombinedDPS", fields=None, config=None, query="", limit=15)` | Every support gem PoB knows, added on its own to a socket group (1-based, as `get_build` lists them), best first. Supports that change nothing (they do not fit the skill) are left out. `query` narrows by name or tag. This ranks additions; for a swap use `evaluate_many` with a `gems` change. |
+| `rank_anoints(metric="CombinedDPS", slot="Amulet", query="", nodes=None, fields=None, config=None, limit=15)` | Anoints the item in `slot` with each candidate notable in turn (replacing its current anoint) and ranks them, best first. Candidates are the notables PoB's own Anoint button offers, minus allocated ones and the current anoint; each row has the notable, its stats, the emotions it needs (`recipe`, when PoB knows them), `gain`, `gain_percent` and the other stats that moved. When PoB has no anoint list for the build's passive tree version (PoB 0.26 has none for tree 1.0), every unallocated notable is a candidate and the answer says so (`anoint_list: false`, plus a `note`): check in game that a pick can be anointed. `query` narrows by name or stat text (`"life"`, `"cold"`); `nodes` measures only the notables you name (names or ids). At most 400 candidates per call. Anoints that change nothing are left out. |
 
 `metric` is any PoB stat name (`CombinedDPS`, `TotalEHP`, `Life`, `EnergyShield`, ...).
 `fields` and `config` work as in `evaluate_many`.

@@ -244,3 +244,64 @@ def test_rank_supports_adds_each_support_and_drops_no_ops(monkeypatch):
     assert [r["support"] for r in out["results"]] == ["Ballistics", "Brutality I"]
     assert out["results"][0]["gain_percent"] == 25.0 and out["that_change_something"] == 2
     assert "no socket group 5" in server.rank_supports(group=5)["error"]
+
+
+def _anoint_replies(has_list, item=None):
+    item = item if item is not None else {"name": "Gem Charm", "anointable": True, "anoints": ["Old"]}
+    listed = [{"id": 1, "name": "Alpha", "stats": ["a"], "recipe": ["Ire", "Guilt"]},
+              {"id": 2, "name": "Beta", "stats": ["b"], "recipe": ["Fear"]}]
+    notables = [{"id": 1, "name": "Alpha"}, {"id": 2, "name": "Beta"}, {"id": 3, "name": "Old"}]
+
+    def replies(command, params):
+        if command == "look_anoints":
+            return {"tree": "0_5" if has_list else "1_0", "has_list": has_list, "item": item,
+                    "candidates": listed if has_list else []}
+        return {"passives": notables}
+    return replies
+
+
+def test_rank_anoints_uses_pobs_list_and_drops_no_ops(monkeypatch):
+    sent = {}
+
+    def fake_evaluate(trials, fields=None, config=None, **kw):
+        sent["trials"] = trials
+        return {"base": {"CombinedDPS": 100.0}, "results": [
+            {"index": 1, "name": "Alpha", "ok": True, "change": {"CombinedDPS": {"after": 110.0, "change": 10.0}}},
+            {"index": 2, "name": "Beta", "ok": True, "change": {}}]}
+
+    monkeypatch.setattr(server, "Bridge", _fake_bridge(_anoint_replies(True)))
+    monkeypatch.setattr(server, "evaluate_many", fake_evaluate)
+    out = server.rank_anoints()
+    assert sent["trials"][0] == {"name": "Alpha", "anoint": {"node": 1, "slot": "Amulet"}}
+    assert out["anoint_list"] is True and "note" not in out
+    assert [r["name"] for r in out["results"]] == ["Alpha"] and out["results"][0]["recipe"] == ["Ire", "Guilt"]
+    assert out["current_anoints"] == ["Old"] and out["that_change_something"] == 1
+
+
+def test_rank_anoints_without_pob_list_measures_notables_and_says_so(monkeypatch):
+    sent = {}
+
+    def fake_evaluate(trials, fields=None, config=None, **kw):
+        sent["trials"] = trials
+        return {"base": {"CombinedDPS": 100.0}, "results": []}
+
+    monkeypatch.setattr(server, "Bridge", _fake_bridge(_anoint_replies(False)))
+    monkeypatch.setattr(server, "evaluate_many", fake_evaluate)
+    out = server.rank_anoints()
+    assert [t["name"] for t in sent["trials"]] == ["Alpha", "Beta"]  # the current anoint is skipped
+    assert out["anoint_list"] is False and "no anoint list" in out["note"]
+    picked = server.rank_anoints(nodes=["beta", 1])
+    assert picked["candidates"] == 2 and [t["name"] for t in sent["trials"]] == ["Beta", "Alpha"]
+    assert "no notable Nope" in server.rank_anoints(nodes=["Nope"])["error"]
+
+
+def test_rank_anoints_needs_an_anointable_item(monkeypatch):
+    monkeypatch.setattr(server, "Bridge", _fake_bridge(_anoint_replies(True, item={})))
+    assert "no item in Amulet" in server.rank_anoints()["error"]
+    monkeypatch.setattr(server, "Bridge", _fake_bridge(_anoint_replies(True, item={"name": "Ring", "anointable": False})))
+    assert "cannot be anointed" in server.rank_anoints()["error"]
+
+
+def test_lua_trial_anoint_shapes():
+    assert server._lua_trial(None, 1, {"anoint": "Alpha"}) == {"anoint": {"slot": "Amulet", "node": "Alpha"}}
+    assert server._lua_trial(None, 1, {"anoint": {"node": "12", "slot": "Ring 1"}}) == {"anoint": {"slot": "Ring 1", "node": 12}}

@@ -7,7 +7,7 @@
 -- Loaded by bridge.lua, which passes its handler table in:
 --   dofile(".../lua/lookup.lua")(handlers)
 -- Commands: look_gems | look_gem | look_uniques | look_mods | look_passives |
---           look_path | look_config | code_encode | code_decode | code_site
+--           look_path | look_anoints | look_config | code_encode | code_decode | code_site
 ------------------------------------------------------------------------------
 
 return function(handlers)
@@ -363,6 +363,43 @@ function handlers.look_path(req)
            points_needed = live.pathDist, path = path }
 end
 
+-- Anoint candidates for an item slot of the open build. PoB's own Anoint popup
+-- (NotableDBControl) offers the notables that have an emotion recipe in the
+-- tree data; has_list is false when the build's tree version carries none.
+function handlers.look_anoints(req)
+  local bm = buildMode()
+  if not (bm and bm.spec and bm.itemsTab) then error("no build is open in PoB", 0) end
+  local slotName = req.slot or "Amulet"
+  local slot = bm.itemsTab.slots[slotName]
+  if not slot then error("PoB has no item slot called '" .. tostring(slotName) .. "'", 0) end
+  local item = bm.itemsTab.items[slot.selItemId]
+  local out = { slot = slotName, tree = bm.spec.treeVersion, has_list = false, candidates = {} }
+  if item then
+    local anoints = {}
+    for _, mod in ipairs(item.enchantModLines or {}) do
+      local name = tostring(mod.line or ""):match("^Allocates (.+)$")
+      if name then anoints[#anoints + 1] = name end
+    end
+    out.item = { name = item.name, anointable = (item.canBeAnointed or (item.base and item.base.type == "Amulet")) and true or false,
+                 anoints = anoints, enchants = #(item.enchantModLines or {}) }
+  end
+  local current = {}
+  for _, name in ipairs(out.item and out.item.anoints or {}) do current[lower(name)] = true end
+  local spec = bm.spec
+  for _, id in ipairs(sortedKeys(spec.tree.nodes)) do
+    local node = spec.tree.nodes[id]
+    if type(node) == "table" and node.recipe and #node.recipe >= 1 then
+      out.has_list = true
+      local live = spec.nodes[id]
+      if not (live and live.alloc) and not current[lower(node.dn)]
+          and matches(req.query, node.dn, table.concat(node.sd or {}, "\n")) then
+        out.candidates[#out.candidates + 1] = { id = node.id, name = node.dn, stats = node.sd, recipe = node.recipe }
+      end
+    end
+  end
+  return out
+end
+
 
 -- -------------------------------------------------------------- config ----
 
@@ -445,7 +482,7 @@ function handlers.code_encode(req)
     return { code = toCode(req.xml) }
   end
   local bm = buildMode()
-  if not bm or not bm.SaveDB then error("no build is open in PoB") end
+  if not bm or not bm.SaveDB then error("no build is open in PoB", 0) end
   return { code = toCode(bm:SaveDB("code")), name = bm.buildName }
 end
 

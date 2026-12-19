@@ -26,7 +26,7 @@
 local M = {
   host = "127.0.0.1",
   port = 49571,
-  version = "1.17",
+  version = "1.18",
   clients = {},
   enabled = true,
   projectDir = "",
@@ -746,6 +746,36 @@ local function wiItem(text)
   return item
 end
 
+-- The item in `slotName` anointed with `nodeRef` (id or name) in enchant slot `index`,
+-- built the way PoB's ItemsTab:anointItem does: copy, replace that enchant line with
+-- "Allocates <node>", re-parse. The original item is not touched.
+local function wiAnointItem(bm, slotName, nodeRef, index)
+  local slot = bm.itemsTab.slots[slotName or "Amulet"]
+  if not slot then error("PoB has no item slot called '" .. tostring(slotName) .. "'", 0) end
+  local current = bm.itemsTab.items[slot.selItemId]
+  if not current then error("there is no item in " .. tostring(slotName) .. " to anoint", 0) end
+  if not (current.canBeAnointed or (current.base and current.base.type == "Amulet")) then
+    error(tostring(current.name) .. " cannot be anointed", 0)
+  end
+  local nodes = bm.spec.tree.nodes
+  local node = nodes[tonumber(nodeRef) or -1]
+  if not node then
+    local want = tostring(nodeRef):lower()
+    for _, n in pairs(nodes) do
+      if type(n) == "table" and n.type == "Notable" and tostring(n.dn):lower() == want then node = n break end
+    end
+  end
+  if not node then error("PoB's tree has no notable " .. tostring(nodeRef), 0) end
+  local item = new("Item"):Item(current:BuildRaw())
+  item.id = current.id
+  index = math.max(1, tonumber(index) or 1)
+  if #item.enchantModLines >= index then table.remove(item.enchantModLines, index) end
+  table.insert(item.enchantModLines, math.min(index, #item.enchantModLines + 1),
+               { enchant = true, line = "Allocates " .. node.dn })
+  item:BuildAndParseRaw()
+  return item
+end
+
 function handlers.wi_open(req)
   if type(req.xml) ~= "string" or #req.xml < 20 then error("xml parameter missing") end
   local visible = buildMode()
@@ -783,7 +813,8 @@ function handlers.wi_open(req)
 end
 
 -- trials: list of { add = {ids}, remove = {ids}, attributes = {[id] = name},
---                   gems = {{group, slot, id}}, item = {slot, text} }
+--                   gems = {{group, slot, id}}, item = {slot, text},
+--                   anoint = {slot, node, index} }
 -- req.dedupe: single-node trials with the same PoB node key are calculated once
 function handlers.wi_eval(req)
   local sess = wiSession(req)
@@ -794,7 +825,7 @@ function handlers.wi_eval(req)
   for i, trial in ipairs(req.trials or {}) do
     local dedupeKey
     if req.dedupe and type(trial.add) == "table" and #trial.add == 1 and not trial.remove
-       and not trial.item and not trial.gems and not trial.groups and not trial.attributes then
+       and not trial.item and not trial.anoint and not trial.gems and not trial.groups and not trial.attributes then
       local node = bm.spec.nodes[tonumber(trial.add[1])]
       if node and not node.alloc then dedupeKey = wiNodeKey(bm, node) end
     end
@@ -806,6 +837,9 @@ function handlers.wi_eval(req)
       if trial.item then
         override.repSlotName = trial.item.slot
         override.repItem = wiItem(trial.item.text)
+      elseif trial.anoint then
+        override.repSlotName = trial.anoint.slot or "Amulet"
+        override.repItem = wiAnointItem(bm, override.repSlotName, trial.anoint.node, trial.anoint.index)
       end
       local undo, touched = {}, {}
       -- new groups first (they are appended), so gem changes may address them by index

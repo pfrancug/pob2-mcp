@@ -532,7 +532,7 @@ def compare_options(options: Dict[str, List[Dict[str, Any]]], fields: Optional[L
 
 #: most trials one evaluate_many call accepts (each is sent to PoB in slices of 25)
 MAX_TRIALS = 1000
-_TRIAL_KEYS = {"name", "allocate", "deallocate", "attributes", "gems", "new_groups", "item"}
+_TRIAL_KEYS = {"name", "allocate", "deallocate", "attributes", "gems", "new_groups", "item", "anoint"}
 _ATTRIBUTES = {"strength": "Strength", "dexterity": "Dexterity", "intelligence": "Intelligence",
                "str": "Strength", "dex": "Dexterity", "int": "Intelligence"}
 
@@ -575,8 +575,19 @@ def _lua_trial(bridge: Bridge, index: int, trial: Dict[str, Any]) -> Dict[str, A
         if not isinstance(item, dict) or not item.get("slot") or not item.get("text"):
             raise ValueError(f"trial {index}: item needs slot and text")
         out["item"] = {"slot": str(item["slot"]), "text": _item_text(item["text"])}
+    if trial.get("anoint") not in (None, ""):
+        if "item" in out:
+            raise ValueError(f"trial {index}: give item or anoint, not both")
+        anoint = trial["anoint"]
+        if not isinstance(anoint, dict):
+            anoint = {"node": anoint}
+        if anoint.get("node") in (None, ""):
+            raise ValueError(f"trial {index}: anoint needs a notable (name or node id)")
+        node = anoint["node"]
+        out["anoint"] = {"slot": str(anoint.get("slot") or "Amulet"),
+                         "node": int(node) if str(node).isdigit() else str(node)}
     if not out:
-        raise ValueError(f"trial {index} changes nothing; give allocate, deallocate, gems, new_groups or item")
+        raise ValueError(f"trial {index} changes nothing; give allocate, deallocate, gems, new_groups, item or anoint")
     return out
 
 
@@ -600,6 +611,8 @@ def evaluate_many(trials: List[Dict[str, Any]], fields: Optional[List[str]] = No
       new_groups   [["Spark", "Added Cold Damage"]]: add socket groups; later trials in the
                    same list address them as the next group number
       item         {"slot": "Helmet", "text": "<item text>"}: replace the item in that slot
+      anoint       "Notable name" or node id, or {"node": ..., "slot": "Amulet"}: anoint the
+                   item in that slot (default Amulet) with the notable, replacing its anoint
     `fields` are PoB stat names (default: the get_stats headline list). `config` is
     {"var": value} Configuration options for the measurement only (e.g. {"enemyIsBoss":
     "None"}), checked like set_config. `sort_by` orders trials best first by that stat (PoB's value, so a trial that
@@ -799,6 +812,94 @@ def rank_supports(group: int, metric: str = "CombinedDPS", fields: Optional[List
                "results": rows[:limit] if limit > 0 else rows}
         if failed:
             out["could_not_calculate"] = failed
+        return out
+    return _safe(run)
+
+
+#: most anoint candidates one rank_anoints call will measure (each is an item swap, ~17 ms)
+MAX_RANK_ANOINTS = 400
+
+
+@mcp.tool()
+def rank_anoints(metric: str = "CombinedDPS", slot: str = "Amulet", query: str = "",
+                 nodes: Optional[List[Any]] = None, fields: Optional[List[str]] = None,
+                 config: Optional[Dict[str, Any]] = None, limit: int = 15) -> Dict[str, Any]:
+    """Which anoint helps most: the item in `slot` (default Amulet) is anointed with each
+    candidate notable in turn, replacing its current anoint, and measured against the open
+    build as it is now. Nothing is changed or saved.
+
+    Candidates are the notables PoB's own Anoint button offers (those with an emotion
+    recipe), minus allocated ones and the current anoint. When PoB has no anoint list for
+    the build's tree version, every unallocated notable is a candidate and the answer says
+    so (`anoint_list: false`): check in game that a pick can be anointed.
+    metric: a PoB stat ("CombinedDPS", "TotalEHP", "Life", ...). query narrows candidates
+    by name or stat text ("life", "cold"). nodes: measure only these notables (names or
+    ids). fields / config: as evaluate_many. Anoints that change nothing are left out.
+    """
+    def run() -> Dict[str, Any]:
+        with Bridge(timeout=60.0) as bridge:
+            info = bridge.request("look_anoints", slot=slot, query=query)
+            item = info.get("item")
+            if not item:
+                raise ValueError(f"there is no item in {slot}; an anoint needs one")
+            if not item.get("anointable"):
+                raise ValueError(f"{item.get('name') or 'the item in ' + slot} cannot be anointed")
+            current = {str(a).lower() for a in (item.get("anoints") or [])}
+            has_list = bool(info.get("has_list"))
+            if nodes:
+                notables = bridge.request("look_passives", type="Notable", limit=5000, rank=True).get("passives", [])
+                index = {str(n["id"]): n for n in notables}
+                index.update({str(n["name"]).lower(): n for n in notables if not n.get("ascendancy")})
+                candidates = []
+                for ref in nodes:
+                    hit = index.get(str(ref).strip().lower())
+                    if not hit:
+                        raise ValueError(f"PoB's tree has no notable {ref}")
+                    candidates.append(hit)
+                candidates = list({n["id"]: n for n in candidates}.values())
+            elif has_list:
+                candidates = list(info.get("candidates") or [])
+            else:
+                found = bridge.request("look_passives", query=query, type="Notable", unallocated=True,
+                                       ascendancy=False, limit=5000, rank=True)
+                candidates = [n for n in found.get("passives", []) if str(n["name"]).lower() not in current]
+        out: Dict[str, Any] = {"source": "Path of Building", "metric": metric, "slot": slot,
+                               "item": item.get("name"), "current_anoints": item.get("anoints") or [],
+                               "tree": info.get("tree"), "anoint_list": has_list}
+        if not has_list and not nodes:
+            out["note"] = (f"PoB has no anoint list for passive tree {info.get('tree')} (its own Anoint button "
+                           "offers none), so every unallocated notable was measured; check in game that a "
+                           "pick can be anointed")
+        if not candidates:
+            return {**out, "candidates": 0, "results": []}
+        if len(candidates) > MAX_RANK_ANOINTS:
+            raise ValueError(f"{len(candidates)} notables are candidates; narrow them with query (\"life\", "
+                             f"\"cold\") or nodes (at most {MAX_RANK_ANOINTS} per call)")
+        keys = list(dict.fromkeys([metric] + list(fields or HEADLINE)))
+        trials = [{"name": n["name"], "anoint": {"node": n["id"], "slot": slot}} for n in candidates]
+        answer = _rank_rows(evaluate_many(trials, fields=keys, config=config), metric)
+        base = answer["base"]
+        by_name = {n["name"]: n for n in candidates}
+        rows, failed = [], []
+        for row in answer["results"]:
+            if not row.get("ok"):
+                failed.append({"name": row["name"], "error": row.get("error")})
+                continue
+            if not row["change"]:
+                continue
+            node = by_name[row["name"]]
+            gain = _gain(row, metric)
+            entry: Dict[str, Any] = {"node": node["id"], "name": node["name"], "stats": node.get("stats"),
+                                     "gain": gain, "gain_percent": _percent(gain, base[metric]),
+                                     "changes": row["change"]}
+            if node.get("recipe"):
+                entry["recipe"] = node["recipe"]
+            rows.append(entry)
+        rows.sort(key=lambda r: r["gain"], reverse=True)
+        out.update(base=base, candidates=len(trials), that_change_something=len(rows),
+                   results=rows[:limit] if limit > 0 else rows)
+        if failed:
+            out["could_not_calculate"] = failed[:10]
         return out
     return _safe(run)
 
