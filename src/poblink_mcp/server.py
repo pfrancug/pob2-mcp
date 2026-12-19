@@ -29,6 +29,7 @@ from mcp.server.mcpserver import MCPServer
 
 from . import control, live_edit, live_gems, prompts, undo
 from .api import Build
+from .build_diff import describe_diff
 from .exceptions import PoB2Error
 from .live import Bridge, BridgeCommandError, LiveError, LiveSession, backup_build_file
 from .live_validate import resolve_gem
@@ -1516,13 +1517,53 @@ def _gap_passives(bridge: Bridge, wi: WhatIf, kinds: Dict[str, Dict[str, Any]], 
                 top["verified"]["differences"] = diff
 
 
+def _passive_names() -> Dict[int, Dict[str, Any]]:
+    """Node id -> name and type from PoB's tree; empty when PoB cannot say."""
+    try:
+        reply = _request("look_passives", limit=5000, rank=True)
+        return {int(n["id"]): n for n in reply.get("passives", [])}
+    except Exception:  # noqa: BLE001 - names are a nicety, the ids still stand
+        return {}
+
+
+def _differences(xml_a: str, xml_b: str) -> Dict[str, Any]:
+    return describe_diff(Build.loads(xml_a), Build.loads(xml_b), _passive_names())
+
+
+def _build_xml(ref: str) -> str:
+    return _open_xml() if ref == "open" else _library_file(ref)
+
+
 @mcp.tool()
-def compare_builds(a: str, b: str = "open", fields: Optional[List[str]] = None) -> Dict[str, Any]:
-    """PoB's numbers for two builds side by side. Each is a path in PoB's build folder, or "open"."""
+def diff_builds(a: str, b: str = "open") -> Dict[str, Any]:
+    """What differs between two builds, in plain terms: gear, passives, gems, configuration.
+
+    a, b: a path in PoB's build folder, or "open" for the build open in PoB. Nothing is
+    changed. Shows items per slot (name and modifier lines only on one side), allocated
+    passives only in a or only in b (with names), gem differences per socket group, and
+    Configuration differences. For the numbers, use compare_builds.
+    """
     def run() -> Dict[str, Any]:
-        first = _calc(_open_xml() if a == "open" else _library_file(a), fields)
-        second = _calc(_open_xml() if b == "open" else _library_file(b), fields)
-        return {"source": "Path of Building", "a": a, "b": b, "stats": _delta(first["stats"], second["stats"])}
+        return {"source": "Path of Building", "a": a, "b": b,
+                **_differences(_build_xml(a), _build_xml(b))}
+    return _safe(run)
+
+
+@mcp.tool()
+def compare_builds(a: str, b: str = "open", fields: Optional[List[str]] = None,
+                   differences: bool = True) -> Dict[str, Any]:
+    """PoB's numbers for two builds side by side, and what differs between them.
+
+    Each is a path in PoB's build folder, or "open". differences=false leaves out the
+    gear, passive, gem and configuration differences (see diff_builds).
+    """
+    def run() -> Dict[str, Any]:
+        xml_a, xml_b = _build_xml(a), _build_xml(b)
+        first, second = _calc(xml_a, fields), _calc(xml_b, fields)
+        out = {"source": "Path of Building", "a": a, "b": b, "stats": _delta(first["stats"], second["stats"])}
+        if differences:
+            out["differences"] = _differences(xml_a, xml_b)
+        return out
     return _safe(run)
 
 

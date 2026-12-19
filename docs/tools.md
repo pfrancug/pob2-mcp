@@ -73,7 +73,8 @@ by PoB's own gem data.
 |---|---|
 | `compare_changes(changes, fields=None)` | PoB calculates a hidden copy of the open build with the changes applied; returns before, after, change and change in percent per stat. |
 | `compare_options(options, fields=None, sort_by="")` | Several alternatives at once, `{"name": [changes], ...}`; each calculated on a hidden copy, best first by `sort_by`. |
-| `compare_builds(a, b="open", fields=None)` | Two builds side by side; each is a library path or `"open"`. |
+| `compare_builds(a, b="open", fields=None, differences=true)` | Two builds side by side; each is a library path or `"open"`. PoB's numbers per stat, plus what differs between them (the `diff_builds` answer; `differences=false` leaves it out). |
+| `diff_builds(a, b="open")` | What differs between two builds in plain terms, without calculating: class, level and main skill, items per slot (name, base and modifier lines only in one of them), allocated passives only in `a` or only in `b` (with names), gem differences per socket group (groups are paired by the gems they share; added, removed, level, quality, enabled), and Configuration differences. Empty sections are left out; `identical` says when nothing differs. Nothing is changed. |
 | `evaluate_many(trials, fields=None, config=None, sort_by="", limit=0, verify=0)` | Many independent changes to the open build in one call, using PoB's fast calculator (about 5 ms per passive, 9 ms per gem swap). Each trial is measured on its own against the build as it is; nothing is changed or saved. Up to 1000 trials. PoB works through them a few milliseconds per frame, so its window keeps responding while they run. |
 
 `evaluate_many` trials. Each needs at least one change:

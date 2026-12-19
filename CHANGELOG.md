@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `get_stats` returns each skill group's own numbers (damage, speed, hit chance, costs) under `skills`.
+- `diff_builds`: what differs between two builds in plain terms (items, passives with names, gems per socket group, configuration). `compare_builds` now includes it next to the numbers.
 
 ## [0.2.0] - 2026-12-19
 
