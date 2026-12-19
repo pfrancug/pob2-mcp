@@ -23,7 +23,7 @@ from __future__ import annotations
 import math
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 from mcp.server.mcpserver import MCPServer
 
@@ -41,8 +41,9 @@ PoB is not reachable, call pob_status, then pob_inject / pob_start as it advises
 Edits change the build open in PoB but are not written to disk until save_build
 or save_build_as. Deleting builds or folders needs confirm=true: ask the user first.
 A good order for changing a build: inspect (get_build, get_stats, build_warnings,
-audit_config), compare on a hidden copy (compare_options, evaluate_many, rank_*), apply
-the winner (edit_build), verify (get_stats again), undo_edit if it got worse."""
+audit_config), compare on a hidden copy (compare_options, evaluate_many, rank_*,
+solve_for, fix_gaps), apply the winner (edit_build), verify (get_stats again), undo_edit
+if it got worse."""
 
 mcp = MCPServer(name="poblink", instructions=INSTRUCTIONS)
 prompts.register(mcp)
@@ -538,7 +539,7 @@ def compare_options(options: Dict[str, List[Dict[str, Any]]], fields: Optional[L
 MAX_TRIALS = 1000
 #: most candidates one rank_* call measures (PoB's lookups return at most 5000)
 MAX_RANK_TRIALS = 5000
-_TRIAL_KEYS = {"name", "allocate", "deallocate", "attributes", "gems", "new_groups", "item", "anoint"}
+_TRIAL_KEYS = {"name", "allocate", "deallocate", "attributes", "gems", "new_groups", "item", "anoint", "mods"}
 _ATTRIBUTES = {"strength": "Strength", "dexterity": "Dexterity", "intelligence": "Intelligence",
                "str": "Strength", "dex": "Dexterity", "int": "Intelligence"}
 
@@ -592,8 +593,16 @@ def _lua_trial(bridge: Bridge, index: int, trial: Dict[str, Any]) -> Dict[str, A
         node = anoint["node"]
         out["anoint"] = {"slot": str(anoint.get("slot") or "Amulet"),
                          "node": int(node) if str(node).isdigit() else str(node)}
+    if trial.get("mods"):
+        mods = trial["mods"]
+        if isinstance(mods, str):
+            mods = [mods]
+        if not isinstance(mods, list) or not all(isinstance(m, str) and m.strip() for m in mods):
+            raise ValueError(f"trial {index}: mods is a list of modifier lines, e.g. [\"+20% to Fire Resistance\"]")
+        out["mods"] = [m.strip() for m in mods]
     if not out:
-        raise ValueError(f"trial {index} changes nothing; give allocate, deallocate, gems, new_groups, item or anoint")
+        raise ValueError(f"trial {index} changes nothing; give allocate, deallocate, gems, new_groups, item, "
+                         "anoint or mods")
     return out
 
 
@@ -623,6 +632,18 @@ def _verify_note(checked: int, mismatched: int, base_ok: bool) -> str:
             + ". Trust the full numbers (`verified`)")
 
 
+def _config_settings(config: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Configuration options for a measurement only, checked against PoB's list like set_config."""
+    if not config:
+        return {}
+    known = _request("look_config", vars=list(config), limit=200)
+    options = {option["var"]: option for option in known.get("options", [])}
+    unknown = [var for var in config if var not in options]
+    if unknown:
+        raise ValueError(f"PoB has no config option {', '.join(unknown)}; use list_config to find the var")
+    return {var: _config_value(options[var], value) for var, value in config.items()}
+
+
 def _evaluate(trials: List[Dict[str, Any]], fields: Optional[List[str]], config: Optional[Dict[str, Any]],
               verify: int = 0, score: Any = None, max_trials: int = MAX_TRIALS) -> Dict[str, Any]:
     """Run trials with PoB's fast calculator; re-check the `verify` best by `score(index, stats)`
@@ -634,14 +655,7 @@ def _evaluate(trials: List[Dict[str, Any]], fields: Optional[List[str]], config:
     if verify < 0 or verify > MAX_VERIFY:
         raise ValueError(f"verify is 0 to {MAX_VERIFY} (each re-check takes about 0.5 s)")
     keys = list(fields) if fields else list(HEADLINE)
-    settings: Dict[str, Any] = {}
-    if config:
-        known = _request("look_config", vars=list(config), limit=200)
-        options = {option["var"]: option for option in known.get("options", [])}
-        unknown = [var for var in config if var not in options]
-        if unknown:
-            raise ValueError(f"PoB has no config option {', '.join(unknown)}; use list_config to find the var")
-        settings = {var: _config_value(options[var], value) for var, value in config.items()}
+    settings = _config_settings(config)
     verification: Optional[Dict[str, Any]] = None
     with Bridge(timeout=120.0) as bridge:
         xml = bridge.read()
@@ -736,6 +750,9 @@ def evaluate_many(trials: List[Dict[str, Any]], fields: Optional[List[str]] = No
       item         {"slot": "Helmet", "text": "<item text>"}: replace the item in that slot
       anoint       "Notable name" or node id, or {"node": ..., "slot": "Amulet"}: anoint the
                    item in that slot (default Amulet) with the notable, replacing its anoint
+      mods         ["+100 to maximum Life"]: add these modifier lines, as PoB's
+                   Configuration tab "Custom Modifiers" does (a line PoB does not
+                   understand is refused)
     `fields` are PoB stat names (default: the get_stats headline list). `config` is
     {"var": value} Configuration options for the measurement only (e.g. {"enemyIsBoss":
     "None"}), checked like set_config. `sort_by` orders trials best first by that stat (PoB's value, so a trial that
@@ -811,6 +828,22 @@ def _percent(change: float, base: float) -> Optional[float]:
     return round(change / abs(base) * 100, 2) if base else None
 
 
+def _reachable(bridge: Bridge, kinds: List[str], max_path_cost: int) -> Tuple[List[Dict[str, Any]],
+                                                                         List[List[Dict[str, Any]]]]:
+    """Unallocated passives of the given types within `max_path_cost` points of the open
+    build's tree, and each one's path (PoB's steps, the node itself last)."""
+    candidates: List[Dict[str, Any]] = []
+    for kind in dict.fromkeys(kinds):
+        reply = bridge.request("look_passives", type=kind, unallocated=True, limit=5000, rank=True)
+        candidates += [n for n in reply.get("passives", [])
+                       if n.get("points_needed") and n["points_needed"] <= max_path_cost]
+    candidates = list({n["id"]: n for n in candidates}.values())
+    if not candidates:
+        return [], []
+    found = bridge.request("look_path", nodes=[str(n["id"]) for n in candidates]).get("paths", [])
+    return candidates, [list(path.get("path") or []) for path in found]
+
+
 @mcp.tool()
 def rank_passives(metric: str = "CombinedDPS", max_path_cost: int = 3, types: Optional[List[str]] = None,
                   fields: Optional[List[str]] = None, config: Optional[Dict[str, Any]] = None,
@@ -837,17 +870,11 @@ def rank_passives(metric: str = "CombinedDPS", max_path_cost: int = 3, types: Op
         bad = [t for t in wanted if t not in known]
         if bad:
             raise ValueError(f"unknown passive type {', '.join(bad)}; use Notable, Keystone or Normal")
-        candidates: List[Dict[str, Any]] = []
         with Bridge(timeout=60.0) as bridge:
-            for kind in dict.fromkeys(known[t] for t in wanted):
-                reply = bridge.request("look_passives", type=kind, unallocated=True, limit=5000, rank=True)
-                candidates += [n for n in reply.get("passives", [])
-                               if n.get("points_needed") and n["points_needed"] <= max_path_cost]
-            candidates = list({n["id"]: n for n in candidates}.values())
-            if not candidates:
-                return {"source": "Path of Building", "metric": metric, "candidates": 0, "results": []}
-            found = bridge.request("look_path", nodes=[str(n["id"]) for n in candidates]).get("paths", [])
-            paths = [[step["id"] for step in (path.get("path") or [])] for path in found]
+            candidates, found = _reachable(bridge, [known[t] for t in wanted], max_path_cost)
+        if not candidates:
+            return {"source": "Path of Building", "metric": metric, "candidates": 0, "results": []}
+        paths = [[step["id"] for step in path] for path in found]
         keys = list(dict.fromkeys([metric] + list(fields or HEADLINE)))
         trials = [{"name": n["name"], "allocate": p} for n, p in zip(candidates, paths) if p]
 
@@ -1025,6 +1052,446 @@ def rank_anoints(metric: str = "CombinedDPS", slot: str = "Amulet", query: str =
             out["verification"] = answer["verification"]
         return out
     return _safe(run)
+
+
+# ---------------------------------------------------------------------------
+# solving for a goal: how much of a modifier, and fixing gaps
+# ---------------------------------------------------------------------------
+
+#: amounts the first round of a search tries; later rounds narrow between the two that
+#: bracket the answer (each round is one bridge request)
+_SOLVE_GRID = (1, 2, 3, 5, 8, 12, 20, 30, 50, 80, 120, 200, 300, 500, 800, 1200, 2000, 3000, 5000, 8000)
+#: amounts tried per narrowing round
+_SOLVE_ROUND = 9
+#: most extra full-calculation checks spent when the full and fast calculations disagree
+#: about an answer (each about 0.5 s)
+_SOLVE_FULL_BUDGET = 10
+MAX_SOLVE_AMOUNT = 100000
+
+Meets = Callable[[Dict[str, Any]], bool]
+
+
+def _modifier_template(modifier: str) -> str:
+    text = (modifier or "").strip()
+    if text.count("#") != 1:
+        raise ValueError('modifier needs exactly one "#" where the amount goes, e.g. "+#% to Fire Resistance", '
+                         '"+# to maximum Life" or "#% increased Spell Damage"')
+    return text
+
+
+def _mod_line(template: str, amount: int) -> str:
+    return template.replace("#", str(amount))
+
+
+def _search_amount(wi: WhatIf, template: str, meets: Meets, max_amount: int) -> Dict[str, Any]:
+    """Smallest whole amount from 1 to `max_amount` at which `meets` holds by PoB's fast
+    calculator: a coarse round over _SOLVE_GRID, then rounds that narrow between the last
+    amount that falls short and the first that is enough. `seen` has PoB's numbers for every
+    amount tried; `non_monotone` lists tried amounts above the answer that fall short again."""
+    seen: Dict[int, Dict[str, Any]] = {}
+
+    def probe(amounts: List[int]) -> None:
+        todo = [a for a in dict.fromkeys(amounts) if a not in seen]
+        if not todo:
+            return
+        rows = wi.eval([{"mods": [_mod_line(template, a)]} for a in todo])
+        for a, row in zip(todo, rows):
+            if not row.get("ok"):
+                raise ValueError(f'PoB could not calculate the build with "{_mod_line(template, a)}": '
+                                 f'{row.get("error", "no reason given")}')
+            seen[a] = row.get("out") or {}
+
+    grid = [a for a in _SOLVE_GRID if a < max_amount] + [max_amount]
+    probe(grid)
+    hi = next((a for a in grid if meets(seen[a])), None)
+    if hi is None:
+        return {"amount": None, "seen": seen, "non_monotone": []}
+    lo = max((a for a in grid if a < hi), default=0)
+    while hi - lo > 1:
+        step = (hi - lo) / (_SOLVE_ROUND + 1)
+        inner = sorted(a for a in {lo + max(1, round(step * k)) for k in range(1, _SOLVE_ROUND + 1)} if lo < a < hi)
+        probe(inner)
+        first = next((a for a in inner if meets(seen[a])), hi)
+        lo = max((a for a in inner if a < first), default=lo)
+        hi = first
+    if hi > 1:
+        probe([hi - 1])
+    return {"amount": hi, "seen": seen,
+            "non_monotone": sorted(a for a, stats in seen.items() if a > hi and not meets(stats))}
+
+
+def _confirm_amount(wi: WhatIf, template: str, meets: Meets, amount: int, max_amount: int) -> Dict[str, Any]:
+    """Re-check a search answer with PoB's full calculation (amount and amount - 1). When
+    the full calculation disagrees, search near it with the full calculation, at most
+    _SOLVE_FULL_BUDGET more checks. Returns the full calculation's answer."""
+    full: Dict[int, Dict[str, Any]] = {}
+
+    def check(amounts: List[int]) -> None:
+        todo = [a for a in dict.fromkeys(amounts) if a > 0 and a not in full]
+        full_base, rows = wi.check([{"mods": [_mod_line(template, a)]} for a in todo])
+        full[0] = full_base
+        for a, row in zip(todo, rows):
+            if not row.get("ok"):
+                raise ValueError(f'PoB\'s full calculation failed with "{_mod_line(template, a)}": '
+                                 f'{row.get("error", "no reason given")}')
+            full[a] = row.get("out") or {}
+
+    check([amount, amount - 1])
+    agrees = meets(full[amount]) and not meets(full[amount - 1])
+    lo: Optional[int] = None
+    hi: Optional[int] = None
+    budget = _SOLVE_FULL_BUDGET
+    if agrees:
+        lo, hi = amount - 1, amount
+    elif meets(full[0]):
+        lo, hi = None, 0
+    elif not meets(full[amount]):
+        lo, step = amount, max(1, amount)
+        while budget and hi is None and lo < max_amount:
+            a = min(max_amount, lo + step)
+            check([a])
+            budget -= 1
+            if meets(full[a]):
+                hi = a
+            else:
+                lo, step = a, step * 2
+    else:
+        hi, lo = amount - 1, None
+        while budget and lo is None:
+            a = hi // 2
+            if a > 0:
+                check([a])
+                budget -= 1
+            if meets(full[a]):
+                hi = a
+            else:
+                lo = a
+    while budget and lo is not None and hi is not None and hi - lo > 1:
+        a = (lo + hi) // 2
+        check([a])
+        budget -= 1
+        if meets(full[a]):
+            hi = a
+        else:
+            lo = a
+    out: Dict[str, Any] = {"matches": agrees}
+    if hi is None:
+        out["amount"] = None
+        out["note"] = (f'PoB\'s full calculation does not reach the goal at {_mod_line(template, amount)} '
+                       f'(the fast one does), nor up to {_mod_line(template, lo or amount)}')
+        return out
+    out["amount"] = hi
+    if not agrees:
+        out["stats"] = full[hi]
+        exact = lo is not None and hi - lo == 1
+        out["note"] = ("PoB's full and fast calculations disagree here; the full calculation's amount is "
+                       + ("the answer" if exact or hi == 0 else "enough, but a smaller one may be too")
+                       + " (trust the full numbers)")
+    return out
+
+
+def _solve(wi: WhatIf, template: str, meets: Meets, max_amount: int, verify: bool) -> Dict[str, Any]:
+    """The smallest amount of the modifier that meets the goal, PoB's numbers there and just
+    below, and (with verify) the full calculation's check of it."""
+    found = _search_amount(wi, template, meets, max_amount)
+    amount = found["amount"]
+    out: Dict[str, Any] = {"probes": len(found["seen"])}
+    if amount is None:
+        out.update(reachable=False, line=_mod_line(template, max_amount), at_max=found["seen"][max_amount])
+        return out
+    out.update(reachable=True, amount=amount, line=_mod_line(template, amount), stats=found["seen"][amount])
+    if amount > 1:
+        out["one_less"] = {"line": _mod_line(template, amount - 1), "stats": found["seen"][amount - 1]}
+    if found["non_monotone"]:
+        out["note"] = ("the goal is not met again at some larger amounts ("
+                       + ", ".join(str(a) for a in found["non_monotone"][:5])
+                       + "), so PoB's numbers do not rise steadily with this modifier")
+    if verify:
+        checked = _confirm_amount(wi, template, meets, amount, max_amount)
+        out["verified"] = checked
+        if not checked["matches"]:
+            out["fast_amount"] = amount
+            if checked.get("amount") is not None:
+                out.update(amount=checked["amount"], line=_mod_line(template, checked["amount"]),
+                           stats=checked.get("stats", out["stats"]))
+                out.pop("one_less", None)
+    return out
+
+
+def _gap_solve(solved: Dict[str, Any], keep: List[str], base: Dict[str, Any]) -> Dict[str, Any]:
+    """A _solve answer cut down for fix_gaps: the gap's own stats, plus the headline stats
+    the modifier moves (`other_changes`)."""
+    def cut(stats: Dict[str, Any]) -> Dict[str, Any]:
+        return {k: stats[k] for k in keep if k in stats}
+    out = dict(solved)
+    if "stats" in out:
+        stats = out["stats"]
+        out["other_changes"] = {k: {"after": v, "change": v - base[k]} for k, v in stats.items()
+                                if k in HEADLINE and k in base and v != base[k] and k not in keep}
+        out["stats"] = cut(stats)
+    if "one_less" in out:
+        out["one_less"] = {"line": out["one_less"]["line"], "stats": cut(out["one_less"]["stats"])}
+    if "at_max" in out:
+        out["at_max"] = cut(out["at_max"])
+    if "stats" in out.get("verified", {}):
+        out["verified"] = {**out["verified"], "stats": cut(out["verified"]["stats"])}
+    return out
+
+
+def _goal(metric: str, target: Union[float, int, str], at_most: bool) -> Meets:
+    def meets(stats: Dict[str, Any]) -> bool:
+        value = stats.get(metric)
+        bound = stats.get(target) if isinstance(target, str) else target
+        if not isinstance(value, (int, float)) or not isinstance(bound, (int, float)):
+            return False
+        return value <= bound if at_most else value >= bound
+    return meets
+
+
+@mcp.tool()
+def solve_for(metric: str, target: Union[float, str], modifier: str, at_most: bool = False,
+              max_amount: int = 10000, fields: Optional[List[str]] = None,
+              config: Optional[Dict[str, Any]] = None, verify: bool = True) -> Dict[str, Any]:
+    """How much of a modifier the open build needs to reach a goal: the smallest whole
+    amount of `modifier` at which PoB's `metric` reaches `target`. The modifier is added
+    like a line in PoB's Configuration tab "Custom Modifiers", on a hidden copy of the
+    build; the open build is not changed and nothing is saved.
+
+    metric: a PoB stat ("CombinedDPS", "TotalEHP", "Life", "FireResist", ...).
+    target: a number, or another PoB stat name to compare with at the same amount (e.g.
+    metric "Str", target "ReqStr": enough Strength for the build's requirements).
+    modifier: a modifier line with "#" where the amount goes, as PoB reads item and custom
+    modifiers: "+#% to Fire Resistance", "+# to maximum Life", "#% increased Spell Damage",
+    "+#% to all Elemental Resistances". PoB must understand the line, or the reason is given.
+    at_most: the goal is metric at most target (e.g. "ManaCost"), instead of at least.
+    max_amount: the largest amount tried (default 10000). fields / config: as evaluate_many.
+    verify: the answer (and one less) is re-checked with PoB's full calculation, and when
+    the two calculations disagree the full one decides (`fast_amount` then shows the other).
+
+    Returns `amount` and `line` (the modifier with the amount filled in), PoB's numbers at
+    that amount (`stats`) and at one less (`one_less`), and `base`. `already_met` when no
+    modifier is needed; `reachable: false` with PoB's numbers at `max_amount` when even
+    that is not enough. Amounts are whole numbers; a goal PoB's numbers do not reach
+    steadily (they fall again at a larger amount) is noted.
+    """
+    def run() -> Dict[str, Any]:
+        template = _modifier_template(modifier)
+        if not 1 <= max_amount <= MAX_SOLVE_AMOUNT:
+            raise ValueError(f"max_amount is 1 to {MAX_SOLVE_AMOUNT}")
+        keys = list(dict.fromkeys([metric] + ([target] if isinstance(target, str) else [])
+                                  + list(fields or HEADLINE)))
+        meets = _goal(metric, target, at_most)
+        settings = _config_settings(config)
+        with Bridge(timeout=120.0) as bridge:
+            with WhatIf(bridge.read(), fields=keys, bridge=bridge, config=settings or None) as wi:
+                base = dict(wi.base)
+                if metric not in base:
+                    raise ValueError(f"PoB has no stat {metric} for this build; try CombinedDPS, TotalEHP, Life "
+                                     "or FireResist")
+                if isinstance(target, str) and target not in base:
+                    raise ValueError(f"PoB has no stat {target} for this build to compare with")
+                answer: Dict[str, Any] = {
+                    "source": "Path of Building", "metric": metric, "target": target,
+                    "goal": f"{metric} {'at most' if at_most else 'at least'} {target}",
+                    "modifier": template, "base": base}
+                if meets(base):
+                    answer.update(already_met=True, amount=0,
+                                  note=f"PoB already shows {metric} {base[metric]}; no modifier is needed")
+                    return answer
+                started = datetime.now()
+                solved = _solve(wi, template, meets, max_amount, verify)
+        answer.update(already_met=False, **solved)
+        answer["seconds"] = round((datetime.now() - started).total_seconds(), 1)
+        if solved.get("reachable"):
+            answer["change"] = {k: {"after": v, "change": v - base[k]} for k, v in solved["stats"].items()
+                                if k in base and v != base[k]}
+        else:
+            answer["note"] = (f'even "{solved["line"]}" does not get {metric} to {target}: PoB shows '
+                              f'{solved["at_max"].get(metric)} there. Raise max_amount or try another modifier')
+        return _clean(answer)
+    return _safe(run)
+
+
+_RESIST_GAPS = ("Fire", "Cold", "Lightning", "Chaos")
+_ATTRIBUTE_GAPS = (("Strength", "Str"), ("Dexterity", "Dex"), ("Intelligence", "Int"))
+_POOL_GAPS = (("Spirit", "+# to Spirit"), ("Mana", "+# to maximum Mana"), ("Life", "+# to maximum Life"))
+
+
+def _gap_kinds() -> Dict[str, Dict[str, Any]]:
+    """What fix_gaps checks. Each kind: the PoB stats it reads, `meets` (no gap), `better`
+    (how a change moves it: the stat and whether higher is better), the modifier that
+    closes it, and a plain description of the problem from PoB's numbers."""
+    kinds: Dict[str, Dict[str, Any]] = {}
+    for element in _RESIST_GAPS:
+        missing, value = f"Missing{element}Resist", f"{element}Resist"
+        kinds[element.lower()] = {
+            "stats": [value, missing], "meets": _goal(missing, 0, True), "better": (missing, False),
+            "modifier": f"+#% to {element} Resistance", "element": element != "Chaos",
+            "problem": lambda s, e=element, v=value, m=missing: f"{e} resistance is {s.get(v)}%, {s.get(m)}% below its cap"}
+    for name, key in _ATTRIBUTE_GAPS:
+        kinds[name.lower()] = {
+            "stats": [key, "Req" + key], "meets": _goal(key, "Req" + key, False), "better": (key, True),
+            "modifier": f"+# to {name}", "attribute": name,
+            "problem": lambda s, n=name, k=key: f"{n} is {s.get(k)}, the build's gems and items need {s.get('Req' + k)}"}
+    for pool, lever in _POOL_GAPS:
+        unreserved = pool + "Unreserved"
+        kinds[pool.lower()] = {
+            "stats": [pool, unreserved], "meets": _goal(unreserved, 0, False), "better": (unreserved, True),
+            "modifier": lever,
+            "problem": lambda s, p=pool, u=unreserved: f"{p} is over-reserved (unreserved {s.get(u)})"}
+    return kinds
+
+
+@mcp.tool()
+def fix_gaps(gaps: Optional[List[str]] = None, max_path_cost: int = 3, passives: int = 3,
+             config: Optional[Dict[str, Any]] = None, verify: bool = True) -> Dict[str, Any]:
+    """What closes the open build's gaps: resistances below their cap, Strength, Dexterity
+    or Intelligence below what its gems and items need, and Spirit, Mana or Life pools
+    reserved past zero. For each gap PoB shows, it answers two ways, all measured by PoB
+    on a hidden copy (the open build is not changed and nothing is saved):
+
+    * `modifier`: the smallest amount of the matching modifier that closes it ("+#% to
+      Fire Resistance", "+# to Strength", "+# to Spirit", ...), found like solve_for: what
+      an item, rune or other source must add. `together` has "+#% to all Elemental
+      Resistances" / "+# to all Attributes" when two or more such gaps are open.
+    * `passives`: unallocated Normal and Notable passives within `max_path_cost` points
+      whose whole path helps most per point (attribute nodes set to the attribute
+      needed), how far each gets (`after`), whether it closes the gap (`closes`), and the
+      other headline stats it moves. `passives` caps the rows per gap.
+
+    gaps: which to check, any of fire, cold, lightning, chaos, strength, dexterity,
+    intelligence, spirit, mana, life (default all). config: as evaluate_many.
+    verify: each modifier answer and the best passive of each gap are re-checked with
+    PoB's full calculation (see solve_for and evaluate_many).
+    """
+    def run() -> Dict[str, Any]:
+        kinds = _gap_kinds()
+        wanted = [g.strip().lower() for g in (gaps or list(kinds))]
+        bad = [g for g in wanted if g not in kinds]
+        if bad:
+            raise ValueError(f"unknown gap {', '.join(bad)}; use {', '.join(kinds)}")
+        if max_path_cost < 0:
+            raise ValueError("max_path_cost is 0 (no passives) or more")
+        gap_stats = [s for g in wanted for s in kinds[g]["stats"]]
+        keys = list(dict.fromkeys(gap_stats + list(HEADLINE)))
+        settings = _config_settings(config)
+        started = datetime.now()
+        with Bridge(timeout=120.0) as bridge:
+            with WhatIf(bridge.read(), fields=keys, bridge=bridge, config=settings or None) as wi:
+                fast_base = dict(wi.base)
+                full_base, _ = wi.check([])
+                base = full_base or fast_base
+                found = [g for g in wanted if all(s in base for s in kinds[g]["stats"])
+                         and not kinds[g]["meets"](base)]
+                answer: Dict[str, Any] = {"source": "Path of Building",
+                                          "base": {k: base[k] for k in gap_stats if k in base}}
+                unread = [g for g in wanted if not all(s in base for s in kinds[g]["stats"])]
+                if unread:
+                    answer["not_reported"] = unread
+                differs = {k: {"fast": fast_base.get(k), "full": base.get(k)} for k in gap_stats
+                           if k in base and not _same(fast_base.get(k), base[k])}
+                if differs:
+                    answer["fast_differs"] = {"note": "PoB's fast calculation of the build differs from its full one "
+                                                      "for these stats; gaps are read from the full one",
+                                              "fields": differs}
+                if not found:
+                    answer.update(gaps=[], note="PoB shows none of these gaps: " + ", ".join(wanted))
+                    return answer
+                rows: Dict[str, Dict[str, Any]] = {}
+                for g in found:
+                    kind = kinds[g]
+                    rows[g] = {"gap": g, "problem": kind["problem"](base),
+                               "stats": {s: base[s] for s in kind["stats"]},
+                               "modifier": _gap_solve(_solve(wi, kind["modifier"], kind["meets"],
+                                                             MAX_SOLVE_AMOUNT // 10, verify), kind["stats"], base)}
+                together = []
+                for label, members, lever in (
+                        ("elemental", [g for g in found if kinds[g].get("element")], "+#% to all Elemental Resistances"),
+                        ("attributes", [g for g in found if kinds[g].get("attribute")], "+# to all Attributes")):
+                    if len(members) >= 2:
+                        def meets_all(stats: Dict[str, Any], members: List[str] = members) -> bool:
+                            return all(kinds[m]["meets"](stats) for m in members)
+                        keep = [s for m in members for s in kinds[m]["stats"]]
+                        together.append({"gaps": members, "modifier": _gap_solve(
+                            _solve(wi, lever, meets_all, MAX_SOLVE_AMOUNT // 10, verify), keep, base)})
+                if max_path_cost and passives > 0:
+                    _gap_passives(bridge, wi, kinds, found, rows, fast_base, max_path_cost, passives, verify)
+        answer["gaps"] = list(rows.values())
+        if together:
+            answer["together"] = together
+        answer["note"] = ("a modifier amount is what an item, rune or other source must add (find_mods lists "
+                          "mods that grant it); apply a passive path with edit_build")
+        answer["seconds"] = round((datetime.now() - started).total_seconds(), 1)
+        return _clean(answer)
+    return _safe(run)
+
+
+def _gap_passives(bridge: Bridge, wi: WhatIf, kinds: Dict[str, Dict[str, Any]], found: List[str],
+                  rows: Dict[str, Dict[str, Any]], base: Dict[str, Any], max_path_cost: int,
+                  per_gap: int, verify: bool) -> None:
+    """Measure every reachable Normal and Notable passive's path once, then pick the best
+    per gap; paths with an attribute node are measured again with it set to each
+    attribute a gap needs. The best passive of each gap is re-checked with the full calculation."""
+    candidates, found_paths = _reachable(bridge, ["Normal", "Notable"], max_path_cost)
+    trials: List[Dict[str, Any]] = []
+    labels: List[Tuple[Dict[str, Any], List[Dict[str, Any]], Optional[str]]] = []
+    attributes = [kinds[g]["attribute"] for g in found if kinds[g].get("attribute")]
+    for node, path in zip(candidates, found_paths):
+        if not path:
+            continue
+        ids = [int(step["id"]) for step in path]
+        trials.append({"add": ids})
+        labels.append((node, path, None))
+        attribute_nodes = [str(step["id"]) for step in path if step.get("attribute")]
+        for name in attributes if attribute_nodes else []:
+            trials.append({"add": ids, "attributes": {n: name for n in attribute_nodes}})
+            labels.append((node, path, name))
+    if not trials:
+        for g in found:
+            rows[g]["passives"] = []
+        return
+    results = wi.eval(trials, dedupe=True)
+    best_checks: List[Tuple[str, Dict[str, Any], Dict[str, Any]]] = []
+    for g in found:
+        kind = kinds[g]
+        stat, higher = kind["better"]
+        picks = []
+        for trial, (node, path, attribute), result in zip(trials, labels, results):
+            if not result.get("ok"):
+                continue
+            after = result.get("out") or {}
+            moved = after.get(stat, base.get(stat))
+            if not isinstance(moved, (int, float)) or not isinstance(base.get(stat), (int, float)):
+                continue
+            gain = (moved - base[stat]) if higher else (base[stat] - moved)
+            if gain <= 0:
+                continue
+            entry: Dict[str, Any] = {
+                "node": node["id"], "name": node["name"], "type": node.get("type"), "points": len(path),
+                "allocate": trial["add"], "after": {s: after.get(s) for s in kind["stats"]},
+                "closes": kind["meets"](after), "per_point": gain / len(path),
+                "other_changes": {k: {"after": v, "change": v - base[k]} for k, v in after.items()
+                                  if k in HEADLINE and k in base and v != base[k] and k not in kind["stats"]}}
+            if attribute:
+                entry["attributes"] = trial["attributes"]
+            picks.append((entry, trial, after))
+        picks.sort(key=lambda p: (p[0]["per_point"], p[0]["closes"], -p[0]["points"]), reverse=True)
+        rows[g]["passives"] = [p[0] for p in picks[:per_gap]]
+        if verify and picks:
+            best_checks.append((g, picks[0][1], picks[0][2]))
+    if best_checks:
+        _, checks = wi.check([trial for _, trial, _ in best_checks])
+        for (g, _trial, fast), check in zip(best_checks, checks):
+            top = rows[g]["passives"][0]
+            if not check.get("ok"):
+                top["verified"] = {"ok": False, "error": check.get("error", "PoB could not calculate this change")}
+                continue
+            full = check.get("out") or {}
+            stats = kinds[g]["stats"]
+            diff = {k: {"fast": fast.get(k), "full": full.get(k)} for k in stats if not _same(fast.get(k), full.get(k))}
+            top["verified"] = {"ok": True, "matches": not diff, "closes": kinds[g]["meets"](full)}
+            if diff:
+                top["verified"]["differences"] = diff
 
 
 @mcp.tool()

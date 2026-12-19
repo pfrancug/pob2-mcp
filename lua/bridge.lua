@@ -26,7 +26,7 @@
 local M = {
   host = "127.0.0.1",
   port = 49571,
-  version = "1.21",
+  version = "1.22",
   clients = {},
   enabled = true,
   projectDir = "",
@@ -763,6 +763,38 @@ local function wiNodeKey(bm, node)
   return key
 end
 
+-- Custom modifier lines (the Configuration tab's "Custom Modifiers"), parsed by PoB's
+-- own modLib.parseMod. A line PoB cannot read is refused, never skipped silently.
+local function wiParseMods(lines)
+  local list = {}
+  for _, line in ipairs(lines or {}) do
+    local text = tostring(line):match("^%s*(.-)%s*$")
+    local mods, extra = modLib.parseMod(text)
+    if not mods or extra then error("PoB does not understand the modifier '" .. text .. "'", 0) end
+    for _, mod in ipairs(mods) do
+      if mod then list[#list + 1] = modLib.setSource(copyTable(mod), "Custom:PoBLink") end
+    end
+  end
+  return list
+end
+
+-- Add custom modifier lines to build `bm` on top of its own Configuration tab, the way
+-- ConfigTab:BuildModList adds custom modifiers. Returns an undo function.
+local function wiAddMods(bm, lines)
+  local mods = wiParseMods(lines)
+  bm.configTab:BuildModList()
+  for _, mod in ipairs(mods) do bm.configTab.modList:AddMod(mod) end
+  return function() bm.configTab:BuildModList() end
+end
+
+-- Cached skill data of PoB's calculator mode (the job's own copy while a job runs):
+-- cleared around a trial that changes modifiers, so no result built with other
+-- modifiers is reused.
+local function wiClearCalculatorCache()
+  local store = GlobalCache and GlobalCache.cachedData
+  if store then store.CALCULATOR = {} end
+end
+
 local function wiItem(text)
   local item = new("Item"):Item(text)
   if not item or not item.base then error("PoB could not read this item text") end
@@ -838,7 +870,7 @@ end
 
 -- trials: list of { add = {ids}, remove = {ids}, attributes = {[id] = name},
 --                   gems = {{group, slot, id}}, item = {slot, text},
---                   anoint = {slot, node, index} }
+--                   anoint = {slot, node, index}, mods = {"custom modifier line", ...} }
 -- req.dedupe: single-node trials with the same PoB node key are calculated once.
 -- req.offset: how many trials of the same batch earlier requests carried; with
 -- req.dedupe_keep the session remembers node keys across those requests, so
@@ -859,7 +891,8 @@ local function wiEvalRun(req, job)
   for i, trial in ipairs(req.trials or {}) do
     local dedupeKey
     if req.dedupe and type(trial.add) == "table" and #trial.add == 1 and not trial.remove
-       and not trial.item and not trial.anoint and not trial.gems and not trial.groups and not trial.attributes then
+       and not trial.item and not trial.anoint and not trial.gems and not trial.groups and not trial.attributes
+       and not trial.mods then
       local node = bm.spec.nodes[tonumber(trial.add[1])]
       if node and not node.alloc then dedupeKey = wiNodeKey(bm, node) end
     end
@@ -885,6 +918,13 @@ local function wiEvalRun(req, job)
         undo[#undo + 1] = wiSetGem(bm, g[1], g[2], g[3], g[4])
         touched[g[1]] = true
       end
+      -- custom modifiers live in the Configuration tab's mod list, which PoB's calculator
+      -- copies when it is built: a fresh calculator is needed, like for gem changes
+      if type(trial.mods) == "table" and #trial.mods > 0 then
+        undo[#undo + 1] = wiAddMods(bm, trial.mods)
+        touched[0] = true
+        wiClearCalculatorCache()
+      end
       local calcFunc = sess.calcFunc
       local okCalc, output
       if next(touched) then
@@ -902,6 +942,7 @@ local function wiEvalRun(req, job)
         okCalc, output = pcall(calcFunc, next(override) and override or nil, false)
       end
       for j = #undo, 1, -1 do undo[j]() end
+      if trial.mods then wiClearCalculatorCache() end
       for g in pairs(touched) do
         if g > 0 then pcall(function() bm.skillsTab:ProcessSocketGroup(bm.skillsTab.socketGroupList[g]) end) end
       end
@@ -936,7 +977,7 @@ function handlers.wi_eval(req)
 end
 
 -- change: { add = {ids}, remove = {ids}, gems = {{group, slot, id}}, item = {slot, text},
---           anoint = {slot, node, index}, groups = {{ids}},
+--           anoint = {slot, node, index}, groups = {{ids}}, mods = {"modifier line", ...},
 --           attributes = { [nodeId] = "Strength"|"Dexterity"|"Intelligence" } }
 -- Makes the change in build `bm` for real and runs PoB's full calculation.
 local function wiApplyChange(bm, change)
@@ -980,6 +1021,7 @@ local function wiApplyChange(bm, change)
     slot:SetSelItemId(item.id)
     bm.itemsTab:PopulateSlots()
   end
+  if type(change.mods) == "table" and #change.mods > 0 then wiAddMods(bm, change.mods) end
   if change.main_group then bm.mainSocketGroup = tonumber(change.main_group) end
   if bm.skillsTab and bm.skillsTab.socketGroupList then
     for _, group in ipairs(bm.skillsTab.socketGroupList) do pcall(function() bm.skillsTab:ProcessSocketGroup(group) end) end

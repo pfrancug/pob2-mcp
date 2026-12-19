@@ -87,6 +87,7 @@ by PoB's own gem data.
 | `new_groups` | `[["Spark", "Added Cold Damage"]]`: add socket groups made of these gems; `gems` in the same trial can address them as the next group numbers. |
 | `item` | `{"slot": "Helmet", "text": "<item text>"}`: replace the item in that slot. |
 | `anoint` | A notable's name or node id, or `{"node": ..., "slot": "Amulet"}`: anoint the item in that slot (default Amulet) with that notable, replacing its current anoint, the way PoB's Anoint button does. Not together with `item`. |
+| `mods` | `["+100 to maximum Life", "20% increased Spell Damage"]`: add these modifier lines, the way PoB's Configuration tab "Custom Modifiers" adds them. A line PoB does not understand is refused with the reason. Each such trial rebuilds PoB's calculator (about 25 ms). |
 
 `fields` are PoB stat names (default: the `get_stats` headline list). `config` is
 `{"var": value}` Configuration options used for the measurement only (checked like
@@ -125,6 +126,19 @@ is, by PoB's fast calculator. Nothing is changed or saved.
 rows (default 5, never more than `limit`; 0 turns it off) are re-checked with PoB's full
 calculation, as `evaluate_many`'s `verify` does: each has `verified`, and a row whose full
 numbers differ also gets the full `gain` there. `verification` sums it up.
+
+## Goals and gaps (the open build is not touched)
+
+| Tool | Does |
+|---|---|
+| `solve_for(metric, target, modifier, at_most=false, max_amount=10000, fields=None, config=None, verify=true)` | How much of a modifier the build needs to reach a goal: the smallest whole amount of `modifier` at which PoB's `metric` reaches `target`. `modifier` is a modifier line with `#` where the amount goes (`"+#% to Fire Resistance"`, `"+# to maximum Life"`, `"#% increased Projectile Damage"`), added like a Custom Modifier. `target` is a number, or another stat name to compare with at the same amount (`metric="Str", target="ReqStr"`). `at_most` turns the goal into "at most" (for costs). Returns `amount`, `line` (the modifier with the amount filled in), PoB's numbers there (`stats`, `change`) and at one less (`one_less`); `already_met` when nothing is needed; `reachable: false` with the numbers at `max_amount` when even that is not enough; a note when PoB's numbers fall again at larger amounts. Takes a few seconds. |
+| `fix_gaps(gaps=None, max_path_cost=3, passives=3, config=None, verify=true)` | What closes the build's gaps: resistances below their cap, Strength, Dexterity or Intelligence below what its gems and items need, and Spirit, Mana or Life reserved past zero. Per gap PoB shows: `problem` in plain words, `modifier` (the smallest amount of "+#% to Fire Resistance", "+# to Strength", "+# to Spirit", ... that closes it, as `solve_for` finds it: what an item, rune or other source must add, with the other headline stats it moves), and `passives`: unallocated Normal and Notable passives within `max_path_cost` points whose whole path helps most per point (attribute nodes set to the attribute needed), how far each gets (`after`), whether it closes the gap (`closes`) and the other headline stats it moves. `together` gives "+#% to all Elemental Resistances" or "+# to all Attributes" when two or more such gaps are open. `gaps` picks any of fire, cold, lightning, chaos, strength, dexterity, intelligence, spirit, mana, life (default all). About 10 to 20 s. |
+
+With `verify` (the default), each modifier answer and the amount one below it are
+re-checked with PoB's full calculation (`verified.matches`). When the two calculations
+disagree, the full one decides: `amount` is then the full calculation's answer and
+`fast_amount` the fast one's. In `fix_gaps` the best passive of each gap is re-checked
+too.
 
 ## Game data (read live from PoB; nothing is stored in this project)
 

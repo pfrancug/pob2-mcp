@@ -469,3 +469,103 @@ def test_workflow_prompts_only_name_real_tools():
         named = set(re.findall(r"\b[a-z]+_[a-z_]+\b", text))
         known = tools | {"in_description"}
         assert {n for n in named if n in tools or n.split("_")[0] in {"get", "find", "rank", "edit", "save", "undo", "build", "compare", "evaluate", "audit", "passive"}} <= known, named - known
+
+
+def _fake_session(monkeypatch, fast, full=None, requests=None):
+    """Bridge and WhatIf stand-ins whose numbers come from `fast(trial)` / `full(change)`;
+    a trial's custom modifier amount is the number in its line."""
+    import re
+    seen = {"evals": [], "checks": []}
+
+    class FakeBridge:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self):
+            return "<xml/>"
+
+        def request(self, command, **params):
+            return (requests or {})[command](**params)
+
+    class FakeWhatIf:
+        def __init__(self, xml, fields=None, bridge=None, config=None):
+            self.base = fast({})
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def eval(self, trials, dedupe=False):
+            seen["evals"].append(trials)
+            return [{"ok": True, "out": fast(t)} for t in trials]
+
+        def check(self, changes):
+            seen["checks"].append(changes)
+            calc = full or fast
+            return calc({}), [{"ok": True, "out": calc(c)} for c in changes]
+
+    def amount(trial):
+        return sum(int(re.search(r"\d+", line).group()) for line in trial.get("mods", []))
+
+    monkeypatch.setattr(server, "Bridge", FakeBridge)
+    monkeypatch.setattr(server, "WhatIf", FakeWhatIf)
+    return seen, amount
+
+
+def test_solve_for_finds_the_smallest_amount_and_checks_it(monkeypatch):
+    seen, amount = _fake_session(monkeypatch, lambda t: {"FireResist": min(75, 69 + amount(t)), "Life": 100})
+    out = server.solve_for("FireResist", 75, "+#% to Fire Resistance", fields=["Life"])
+    assert "error" not in out, out
+    assert out["amount"] == 6 and out["line"] == "+6% to Fire Resistance"
+    assert out["one_less"]["stats"]["FireResist"] == 74
+    assert out["verified"] == {"matches": True, "amount": 6}
+    assert seen["evals"][0][0] == {"mods": ["+1% to Fire Resistance"]}
+    assert seen["checks"][0] == [{"mods": ["+6% to Fire Resistance"]}, {"mods": ["+5% to Fire Resistance"]}]
+    assert server.solve_for("FireResist", 60, "+#% to Fire Resistance")["already_met"] is True
+    assert '"#"' in server.solve_for("FireResist", 75, "+10% to Fire Resistance")["error"]
+    far = server.solve_for("FireResist", 90, "+#% to Fire Resistance", max_amount=50)
+    assert far["reachable"] is False and far["at_max"]["FireResist"] == 75
+
+
+def test_solve_for_trusts_the_full_calculation_when_they_disagree(monkeypatch):
+    _, amount = _fake_session(monkeypatch, lambda t: {"Life": 1000 + 10 * amount(t)},
+                              full=lambda c: {"Life": 1000 + 9 * amount(c)})
+    out = server.solve_for("Life", 1450, "+# to maximum Life", fields=["Life"])
+    assert "error" not in out, out
+    assert out["fast_amount"] == 45 and out["amount"] == 50  # 9 x 50 = 450
+    assert out["verified"]["matches"] is False and "trust the full numbers" in out["verified"]["note"]
+
+
+def test_fix_gaps_reports_modifier_amounts_and_passives(monkeypatch):
+    def fast(trial):
+        res = 60 + amount(trial) + (10 if 7 in trial.get("add", []) else 0)
+        strength = 40 + amount(trial) + (5 if trial.get("attributes") else 0)
+        return {"FireResist": min(75, res), "MissingFireResist": max(0, 75 - res),
+                "LightningResist": min(75, res), "MissingLightningResist": max(0, 75 - res),
+                "ColdResist": 75, "MissingColdResist": 0, "Str": strength, "ReqStr": 50, "Life": 100}
+    requests = {
+        "look_passives": lambda **p: {"passives": [{"id": 7, "name": "Resist", "type": p["type"], "points_needed": 2}]
+                                      if p["type"] == "Normal" else []},
+        "look_path": lambda **p: {"paths": [{"path": [{"id": 3, "attribute": True}, {"id": 7}]}]},
+    }
+    seen, amount = _fake_session(monkeypatch, fast, requests=requests)
+    out = server.fix_gaps(gaps=["fire", "lightning", "cold", "strength"])
+    assert "error" not in out, out
+    gaps = {g["gap"]: g for g in out["gaps"]}
+    assert set(gaps) == {"fire", "lightning", "strength"}
+    assert gaps["fire"]["modifier"]["line"] == "+15% to Fire Resistance"
+    assert gaps["strength"]["modifier"]["line"] == "+10 to Strength"
+    assert out["together"][0]["gaps"] == ["fire", "lightning"]
+    assert out["together"][0]["modifier"]["line"] == "+15% to all Elemental Resistances"
+    fire = gaps["fire"]["passives"][0]
+    assert fire["allocate"] == [3, 7] and fire["closes"] is False and fire["verified"]["matches"] is True
+    assert gaps["strength"]["passives"][0]["attributes"] == {"3": "Strength"}
+    assert "fix_gaps" in _tool_names() and "solve_for" in _tool_names()

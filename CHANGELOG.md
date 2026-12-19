@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `solve_for` (how much of a modifier a goal needs, e.g. how much fire resistance to reach
+  the cap or how much increased damage for a DPS target) and `fix_gaps` (what closes
+  uncapped resistances, unmet attribute requirements and over-reserved pools: modifier
+  amounts and nearby passives). `evaluate_many` trials can add modifier lines (`mods`).
 - `explain_stat`: how PoB arrived at a number, from its Calcs tab (the formula, the
   per-source tables and every modifier with where it comes from).
 - Ready-made workflow prompts (`inspect_build`, `compare_idea`, `improve_build`,

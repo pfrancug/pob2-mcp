@@ -42,6 +42,8 @@ Work in four steps and stop after each to say what you found.
 1. Inspect: get_build, get_stats, build_warnings, audit_config. Note the starting numbers.
 2. Compare: look for options with rank_passives, rank_supports, rank_anoints, compare_options
    or evaluate_many (use verify so the best ones are re-checked with a full calculation).
+   For uncapped resistances, unmet attribute requirements or over-reserved pools use
+   fix_gaps; for "how much of X do I need" use solve_for.
    Measure against the stat that matches the goal and keep an eye on the others.
 3. Apply: only after I agree, make the smallest set of changes with edit_build. If
    find_routes helps reach a passive through or around certain nodes, use it. Nothing is

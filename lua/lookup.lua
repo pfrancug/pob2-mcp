@@ -289,6 +289,7 @@ local function nodeInfo(node, spec)
     type = node.type,
     stats = node.sd,
     ascendancy = node.ascendancyName,
+    attribute = node.isAttribute or nil,
   }
   local live = spec and spec.nodes and spec.nodes[node.id]
   if live then
@@ -367,7 +368,8 @@ function handlers.look_path(req)
   local path = {}
   for i = #live.path, 1, -1 do
     local step = live.path[i]
-    path[#path + 1] = { id = step.id, name = step.dn or step.name, type = step.type, stats = step.sd }
+    path[#path + 1] = { id = step.id, name = step.dn or step.name, type = step.type, stats = step.sd,
+                        attribute = step.isAttribute or nil }
   end
   return { node = nodeInfo(target, spec), allocated = false, reachable = true,
            points_needed = live.pathDist, path = path }
