@@ -28,7 +28,9 @@ end
 local function limitOf(req, default)
   local n = tonumber(req.limit) or default
   if n < 1 then n = 1 end
-  if n > 200 then n = 200 end
+  -- the ranking tools ask for whole lists (req.rank); everything else stays small
+  local cap = req.rank and 5000 or 200
+  if n > cap then n = cap end
   return n
 end
 

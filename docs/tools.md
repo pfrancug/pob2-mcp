@@ -95,6 +95,19 @@ the difference), best first when `sort_by` names a stat. A trial PoB cannot calc
 has `ok: false` and the reason. Trials on passives PoB treats as identical share one
 result (`same_as` gives the first trial's index).
 
+## Rankings (the open build is not touched)
+
+Built on `evaluate_many`: every candidate is measured on its own against the build as it
+is, by PoB's fast calculator. Nothing is changed or saved.
+
+| Tool | Does |
+|---|---|
+| `rank_passives(metric="CombinedDPS", max_path_cost=3, types=None, fields=None, config=None, rank_by="gain", limit=15)` | Unallocated passives within `max_path_cost` points, each measured with its whole path. `types` are any of Notable, Keystone, Normal (default Notable and Keystone). `rank_by` is `gain` (largest change) or `per_point` (change per point spent). Each row: node, type, points, `allocate` (the path ids, ready for an `allocate` change), the metric's `gain` and `gain_percent`, and every reported stat that moved. At most 400 candidates per call; lower `max_path_cost` or narrow `types` if there are more. |
+| `rank_supports(group, metric="CombinedDPS", fields=None, config=None, query="", limit=15)` | Every support gem PoB knows, added on its own to a socket group (1-based, as `get_build` lists them), best first. Supports that change nothing (they do not fit the skill) are left out. `query` narrows by name or tag. This ranks additions; for a swap use `evaluate_many` with a `gems` change. |
+
+`metric` is any PoB stat name (`CombinedDPS`, `TotalEHP`, `Life`, `EnergyShield`, ...).
+`fields` and `config` work as in `evaluate_many`.
+
 ## Game data (read live from PoB; nothing is stored in this project)
 
 Answers come from the game data your Path of Building has loaded, so they always match

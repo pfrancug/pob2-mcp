@@ -595,8 +595,20 @@ local function wiCalculator(sess)
   sess.attrCache = nil
 end
 
+-- Gems are found by the id PoB saves in a build (gameId), which for most supports is
+-- not the key of data.gems; an index by gameId is built on first use.
+local gemsByGameId
 local function wiGemData(gemId)
   local gem = data.gems[gemId]
+  if not gem then
+    if not gemsByGameId then
+      gemsByGameId = {}
+      for _, g in pairs(data.gems) do
+        if g.gameId and not gemsByGameId[g.gameId] then gemsByGameId[g.gameId] = g end
+      end
+    end
+    gem = gemsByGameId[gemId]
+  end
   if not gem then error("PoB has no gem " .. tostring(gemId)) end
   return gem
 end
@@ -649,7 +661,8 @@ local function wiSetGem(bm, g, k, gemId, level)
       enableGlobal1 = true, enableGlobal2 = true }
   end
   local inst = list[k]
-  inst.gemId, inst.gemData, inst.nameSpec = gemId, gemData, gemData.name
+  -- PoB reprocesses a group by data.gems key (gemData.id), not by the saved gameId
+  inst.gemId, inst.gemData, inst.nameSpec = gemData.id or gemId, gemData, gemData.name
   inst.skillId = gemData.grantedEffectId
   local cap = nil
   if old and old.gemData and old.gemData.grantedEffect and not old.gemData.grantedEffect.support

@@ -662,6 +662,147 @@ def evaluate_many(trials: List[Dict[str, Any]], fields: Optional[List[str]] = No
     return _safe(run)
 
 
+def _rank_rows(results: Dict[str, Any], metric: str) -> Dict[str, Any]:
+    """Pull base and the per-trial rows out of an evaluate_many answer (or raise its error)."""
+    if "error" in results:
+        raise ValueError(results["error"])
+    if metric not in results["base"]:
+        raise ValueError(f"PoB has no stat {metric} for this build; try CombinedDPS, TotalEHP, Life or EnergyShield")
+    return results
+
+
+def _gain(row: Dict[str, Any], metric: str) -> float:
+    return row.get("change", {}).get(metric, {}).get("change", 0) if row.get("ok") else float("-inf")
+
+
+def _percent(change: float, base: float) -> Optional[float]:
+    return round(change / abs(base) * 100, 2) if base else None
+
+
+#: most passive candidates one rank_passives call will measure
+MAX_RANK_NODES = 400
+
+
+@mcp.tool()
+def rank_passives(metric: str = "CombinedDPS", max_path_cost: int = 3, types: Optional[List[str]] = None,
+                  fields: Optional[List[str]] = None, config: Optional[Dict[str, Any]] = None,
+                  rank_by: str = "gain", limit: int = 15) -> Dict[str, Any]:
+    """Which unallocated passives help most: every reachable one within `max_path_cost`
+    points, measured on its own with its whole path, against the open build as it is now.
+
+    metric: a PoB stat ("CombinedDPS", "TotalEHP", "Life", "EnergyShield", ...).
+    types: any of Notable, Keystone, Normal (default Notable and Keystone).
+    rank_by: "gain" (largest total change) or "per_point" (change per point spent).
+    fields / config: as evaluate_many (other stats to report; options for the measurement only).
+    Nothing is changed or saved. Each row has the node, its points, the path (ready for
+    an `allocate` change), the metric's change, and every other reported stat that moved.
+    A key stat can drop for a node with downsides; those rows show it as a negative change.
+    """
+    def run() -> Dict[str, Any]:
+        if max_path_cost < 1:
+            raise ValueError("max_path_cost must be at least 1")
+        if rank_by not in ("gain", "per_point"):
+            raise ValueError('rank_by is "gain" or "per_point"')
+        wanted = [t.strip().lower() for t in (types or ["Notable", "Keystone"])]
+        known = {"notable": "Notable", "keystone": "Keystone", "normal": "Normal"}
+        bad = [t for t in wanted if t not in known]
+        if bad:
+            raise ValueError(f"unknown passive type {', '.join(bad)}; use Notable, Keystone or Normal")
+        candidates: List[Dict[str, Any]] = []
+        with Bridge(timeout=60.0) as bridge:
+            for kind in dict.fromkeys(known[t] for t in wanted):
+                reply = bridge.request("look_passives", type=kind, unallocated=True, limit=5000, rank=True)
+                candidates += [n for n in reply.get("passives", [])
+                               if n.get("points_needed") and n["points_needed"] <= max_path_cost]
+            candidates = list({n["id"]: n for n in candidates}.values())
+            if not candidates:
+                return {"source": "Path of Building", "metric": metric, "candidates": 0, "results": []}
+            if len(candidates) > MAX_RANK_NODES:
+                raise ValueError(f"{len(candidates)} passives are within {max_path_cost} points; lower max_path_cost "
+                                 f"or narrow types (at most {MAX_RANK_NODES} per call)")
+            paths = []
+            for node in candidates:
+                path = bridge.request("look_path", node=str(node["id"]))
+                paths.append([step["id"] for step in path.get("path", [])])
+        keys = list(dict.fromkeys([metric] + list(fields or HEADLINE)))
+        trials = [{"name": n["name"], "allocate": p} for n, p in zip(candidates, paths) if p]
+        answer = _rank_rows(evaluate_many(trials, fields=keys, config=config), metric)
+        base = answer["base"]
+        by_name = {}
+        for node, path in zip(candidates, paths):
+            by_name.setdefault(node["name"], []).append((node, path))
+        rows = []
+        for row in answer["results"]:
+            node, path = by_name[row["name"]].pop(0)
+            out: Dict[str, Any] = {"node": node["id"], "name": node["name"], "type": node["type"],
+                                   "points": len(path), "stats": node.get("stats"),
+                                   "allocate": path, "ok": row.get("ok", False)}
+            if row.get("ok"):
+                gain = _gain(row, metric)
+                out["gain"] = gain
+                out["gain_percent"] = _percent(gain, base[metric])
+                out["per_point"] = gain / len(path)
+                out["changes"] = {k: v for k, v in row["change"].items()}
+            else:
+                out["error"] = row.get("error")
+            rows.append(out)
+        rows.sort(key=lambda r: r.get("per_point" if rank_by == "per_point" else "gain", float("-inf")),
+                  reverse=True)
+        return {"source": "Path of Building", "metric": metric, "rank_by": rank_by, "base": base,
+                "candidates": len(trials), "results": rows[:limit] if limit > 0 else rows}
+    return _safe(run)
+
+
+@mcp.tool()
+def rank_supports(group: int, metric: str = "CombinedDPS", fields: Optional[List[str]] = None,
+                  config: Optional[Dict[str, Any]] = None, query: str = "", limit: int = 15) -> Dict[str, Any]:
+    """Which support gem helps most when added to a socket group (1-based, as get_build
+    lists them): every support PoB knows is tried on its own, one past the group's last slot,
+    against the open build as it is now. Supports that change nothing (they do not fit the
+    skill) are left out. Nothing is changed or saved.
+
+    metric: a PoB stat ("CombinedDPS", "TotalEHP", "Life", ...). query narrows the supports
+    by name or tag ("cold", "projectile"). fields / config: as evaluate_many.
+    This ranks additions, not replacements: the group's slots are not freed (use
+    evaluate_many with a `gems` change for a swap).
+    """
+    def run() -> Dict[str, Any]:
+        groups = live_gems.read_skill_groups(Build.loads(_open_xml()))
+        active = next((s for s in groups["skill_sets"] if s.get("active")), None)
+        found = next((g for g in (active or {}).get("groups", []) if g["index"] == group), None)
+        if found is None:
+            raise ValueError(f"the open build has no socket group {group}")
+        present = {g["name"].lower() for g in found["gems"]}
+        with Bridge(timeout=60.0) as bridge:
+            reply = bridge.request("look_gems", query=query, support=True, limit=5000, rank=True)
+        supports = [g for g in reply.get("gems", []) if g["name"].lower() not in present]
+        if not supports:
+            return {"source": "Path of Building", "metric": metric, "group": group, "candidates": 0, "results": []}
+        slot = found["gem_count"] + 1
+        keys = list(dict.fromkeys([metric] + list(fields or HEADLINE)))
+        trials = [{"name": g["name"], "gems": [{"group": group, "slot": slot, "gem": g["name"]}]} for g in supports]
+        answer = _rank_rows(evaluate_many(trials, fields=keys, config=config), metric)
+        base = answer["base"]
+        rows, failed = [], 0
+        for row in answer["results"]:
+            if not row.get("ok"):
+                failed += 1
+                continue
+            gain = _gain(row, metric)
+            if not row["change"]:
+                continue
+            rows.append({"support": row["name"], "gain": gain, "gain_percent": _percent(gain, base[metric]),
+                         "changes": row["change"]})
+        rows.sort(key=lambda r: r["gain"], reverse=True)
+        out = {"source": "Path of Building", "metric": metric, "group": group, "base": base,
+               "candidates": len(trials), "that_change_something": len(rows),
+               "results": rows[:limit] if limit > 0 else rows}
+        if failed:
+            out["could_not_calculate"] = failed
+        return out
+    return _safe(run)
+
+
 @mcp.tool()
 def compare_builds(a: str, b: str = "open", fields: Optional[List[str]] = None) -> Dict[str, Any]:
     """PoB's numbers for two builds side by side. Each is a path in PoB's build folder, or "open"."""
