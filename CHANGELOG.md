@@ -7,8 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-19
+
 ### Added
 
+- `evaluate_many`: up to 1000 independent changes (passives, gems, items, anoints, modifier
+  lines) measured against the open build with PoB's fast calculator, ranked by any stat.
+  PoB works through them a few milliseconds per frame, so it never freezes.
+- `rank_passives`, `rank_supports` and `rank_anoints`: the best unallocated passives (with
+  their whole path), support gems for a socket group, and anoints, ranked by a stat.
+- Ranked results are re-checked with PoB's full calculation (`verify`) and the gap to the
+  fast estimate is reported.
+- Frame pump: a minimised or background PoB keeps answering while a reply is awaited.
 - `solve_for` (how much of a modifier a goal needs, e.g. how much fire resistance to reach
   the cap or how much increased damage for a DPS target) and `fix_gaps` (what closes
   uncapped resistances, unmet attribute requirements and over-reserved pools: modifier
@@ -57,6 +67,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Version guard and automatic re-injection after a Path of Building update.
 - Release workflow building a standalone Windows executable.
 
-[Unreleased]: https://github.com/pfrancug/poblink-mcp/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/pfrancug/poblink-mcp/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/pfrancug/poblink-mcp/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/pfrancug/poblink-mcp/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/pfrancug/poblink-mcp/releases/tag/v0.1.0

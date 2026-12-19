@@ -15,10 +15,18 @@ by the AI.
 * **Read any build**: skills, gems, items, passives and every stat PoB calculates.
 * **Try before you change**: compare gear swaps, gem choices, passives or levels side
   by side, or ten options at once ranked by DPS, life or anything else.
+* **Rank hundreds of options in seconds**: every reachable passive, every support gem,
+  every anoint, or up to 1000 custom trials, measured by PoB and sorted by DPS, life or
+  any stat. Top picks are re-checked with PoB's full calculation.
+* **Answer "what do I need?"**: how much resistance, life or damage a goal takes, what
+  closes your resistance and attribute gaps, and how PoB arrived at any number.
+* **See how it holds up**: your build against mapping, boss, pinnacle and uber enemies side
+  by side, PoB's own warnings, and what your Configuration tab assumes.
 * **Edit for real**, with undo: swap items, change gems, allocate passives, set the
   level, flip config options such as boss type, quest rewards or "always moving".
 * **Find things**: gems, uniques, item mods with tiers, passives near your tree and the
-  exact path to reach them.
+  exact path to reach them, through or around passives you choose.
+* **Switch sets**: passive trees, item sets, skill sets, config sets and loadouts.
 * **Keep your builds tidy**: open, create, save, rename, move and delete builds and
   folders in PoB's own build list, with backup copies before anything is overwritten.
 * **Share and import**: build codes and links from pobb.in, poe.ninja, Maxroll and the
@@ -45,8 +53,9 @@ right-clicking the tray icon lets you exit.
 
 ## Tools
 
-40 tools in eight groups: control, build library, open build, compare, config,
-character import, build codes and game data. The full list: [docs/tools.md](docs/tools.md).
+50+ tools in groups: control, build library, open build, compare, rankings, goals and
+gaps, checks, sets, config, character import, build codes and game data, plus ready-made
+workflow prompts. The full list: [docs/tools.md](docs/tools.md).
 
 ## Licence
 
