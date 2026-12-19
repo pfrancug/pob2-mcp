@@ -530,8 +530,10 @@ def compare_options(options: Dict[str, List[Dict[str, Any]]], fields: Optional[L
     return _safe(run)
 
 
-#: most trials one evaluate_many call accepts (each is sent to PoB in slices of 25)
+#: most trials one evaluate_many call accepts
 MAX_TRIALS = 1000
+#: most candidates one rank_* call measures (PoB's lookups return at most 5000)
+MAX_RANK_TRIALS = 5000
 _TRIAL_KEYS = {"name", "allocate", "deallocate", "attributes", "gems", "new_groups", "item", "anoint"}
 _ATTRIBUTES = {"strength": "Strength", "dexterity": "Dexterity", "intelligence": "Intelligence",
                "str": "Strength", "dex": "Dexterity", "int": "Intelligence"}
@@ -618,13 +620,13 @@ def _verify_note(checked: int, mismatched: int, base_ok: bool) -> str:
 
 
 def _evaluate(trials: List[Dict[str, Any]], fields: Optional[List[str]], config: Optional[Dict[str, Any]],
-              verify: int = 0, score: Any = None) -> Dict[str, Any]:
+              verify: int = 0, score: Any = None, max_trials: int = MAX_TRIALS) -> Dict[str, Any]:
     """Run trials with PoB's fast calculator; re-check the `verify` best by `score(index, stats)`
     (None = not a candidate) with PoB's full calculation. Rows keep the trials' order."""
     if not trials:
         raise ValueError("give at least one trial")
-    if len(trials) > MAX_TRIALS:
-        raise ValueError(f"at most {MAX_TRIALS} trials per call; split the list")
+    if len(trials) > max_trials:
+        raise ValueError(f"at most {max_trials} trials per call; split the list")
     if verify < 0 or verify > MAX_VERIFY:
         raise ValueError(f"verify is 0 to {MAX_VERIFY} (each re-check takes about 0.5 s)")
     keys = list(fields) if fields else list(HEADLINE)
@@ -800,10 +802,6 @@ def _percent(change: float, base: float) -> Optional[float]:
     return round(change / abs(base) * 100, 2) if base else None
 
 
-#: most passive candidates one rank_passives call will measure
-MAX_RANK_NODES = 400
-
-
 @mcp.tool()
 def rank_passives(metric: str = "CombinedDPS", max_path_cost: int = 3, types: Optional[List[str]] = None,
                   fields: Optional[List[str]] = None, config: Optional[Dict[str, Any]] = None,
@@ -839,13 +837,8 @@ def rank_passives(metric: str = "CombinedDPS", max_path_cost: int = 3, types: Op
             candidates = list({n["id"]: n for n in candidates}.values())
             if not candidates:
                 return {"source": "Path of Building", "metric": metric, "candidates": 0, "results": []}
-            if len(candidates) > MAX_RANK_NODES:
-                raise ValueError(f"{len(candidates)} passives are within {max_path_cost} points; lower max_path_cost "
-                                 f"or narrow types (at most {MAX_RANK_NODES} per call)")
-            paths = []
-            for node in candidates:
-                path = bridge.request("look_path", node=str(node["id"]))
-                paths.append([step["id"] for step in path.get("path", [])])
+            found = bridge.request("look_path", nodes=[str(n["id"]) for n in candidates]).get("paths", [])
+            paths = [[step["id"] for step in (path.get("path") or [])] for path in found]
         keys = list(dict.fromkeys([metric] + list(fields or HEADLINE)))
         trials = [{"name": n["name"], "allocate": p} for n, p in zip(candidates, paths) if p]
 
@@ -854,8 +847,8 @@ def rank_passives(metric: str = "CombinedDPS", max_path_cost: int = 3, types: Op
             if not isinstance(value, (int, float)) or metric not in base:
                 return None
             return (value - base[metric]) / len(trials[i]["allocate"]) if rank_by == "per_point" else value
-        answer = _rank_rows(_evaluate(trials, keys, config, verify=_verify_count(verify, limit), score=score),
-                            metric)
+        answer = _rank_rows(_evaluate(trials, keys, config, verify=_verify_count(verify, limit), score=score,
+                                      max_trials=MAX_RANK_TRIALS), metric)
         base = answer["base"]
         by_name = {}
         for node, path in zip(candidates, paths):
@@ -916,7 +909,7 @@ def rank_supports(group: int, metric: str = "CombinedDPS", fields: Optional[List
         keys = list(dict.fromkeys([metric] + list(fields or HEADLINE)))
         trials = [{"name": g["name"], "gems": [{"group": group, "slot": slot, "gem": g["name"]}]} for g in supports]
         answer = _rank_rows(_evaluate(trials, keys, config, verify=_verify_count(verify, limit),
-                                      score=_changed_score(metric)), metric)
+                                      score=_changed_score(metric), max_trials=MAX_RANK_TRIALS), metric)
         base = answer["base"]
         rows, failed = [], 0
         for row in answer["rows"]:
@@ -938,10 +931,6 @@ def rank_supports(group: int, metric: str = "CombinedDPS", fields: Optional[List
             out["verification"] = answer["verification"]
         return out
     return _safe(run)
-
-
-#: most anoint candidates one rank_anoints call will measure (each is an item swap, ~17 ms)
-MAX_RANK_ANOINTS = 400
 
 
 @mcp.tool()
@@ -997,13 +986,10 @@ def rank_anoints(metric: str = "CombinedDPS", slot: str = "Amulet", query: str =
                            "pick can be anointed")
         if not candidates:
             return {**out, "candidates": 0, "results": []}
-        if len(candidates) > MAX_RANK_ANOINTS:
-            raise ValueError(f"{len(candidates)} notables are candidates; narrow them with query (\"life\", "
-                             f"\"cold\") or nodes (at most {MAX_RANK_ANOINTS} per call)")
         keys = list(dict.fromkeys([metric] + list(fields or HEADLINE)))
         trials = [{"name": n["name"], "anoint": {"node": n["id"], "slot": slot}} for n in candidates]
         answer = _rank_rows(_evaluate(trials, keys, config, verify=_verify_count(verify, limit),
-                                      score=_changed_score(metric)), metric)
+                                      score=_changed_score(metric), max_trials=MAX_RANK_TRIALS), metric)
         base = answer["base"]
         by_name = {n["name"]: n for n in candidates}
         rows, failed = [], []

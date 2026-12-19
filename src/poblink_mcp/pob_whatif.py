@@ -4,7 +4,8 @@ A what-if session loads a build once inside the running PoB (a hidden build
 object, never the one on screen) and answers "what would the numbers be if ..."
 for passive nodes, gems and items, using PoB's ``getMiscCalculator``: the same
 calculator behind PoB's node-power view and its gem sorting. Measured cost on
-level 86 and 92 builds: about 5 ms per passive trial, 9 ms per gem swap.
+level 86 and 92 builds: about 5 ms per passive trial, 9 ms per gem swap. PoB
+runs the trials a few ms per frame, so its window never freezes.
 
     with WhatIf(xml) as wi:
         base = wi.base["TotalDPS"]
@@ -22,11 +23,10 @@ from typing import Any, Iterable, Mapping, Sequence
 from poblink_mcp.live import Bridge, BridgeCommandError, LiveError
 from poblink_mcp.pob_calc import PoBCalcError, PoBUnavailable
 
-#: trials sent per bridge request. PoB runs a request inside one frame, so about 25
-#: trials (~125 ms of passive trials) keep its window redrawing between requests.
-BATCH = 25
-#: trials per request when each trial changes gems or items (slower per trial)
-GEM_BATCH = 25
+#: trials sent per bridge request. PoB works through a request a few ms per frame
+#: (a frame-sliced job), so its window keeps redrawing whatever the size; the size
+#: only bounds how long one request may take (gem trials: ~40 ms each).
+BATCH = 250
 
 
 class WhatIf:
@@ -72,21 +72,16 @@ class WhatIf:
         PoB's own default (the last one chosen, or Strength).
         Each result is ``{"ok": True, "out": {...}}`` or ``{"ok": False, "error": ...}``;
         with ``dedupe`` a single-node trial whose node PoB treats as identical to an
-        earlier one in the same slice of of 25 gets that result and ``same_as`` (its index, from 1).
+        earlier one gets that result and ``same_as`` (its index in ``trials``, from 1).
         """
         trials = [dict(t) for t in trials]
         out: list[dict[str, Any]] = []
-        # A gem trial rebuilds PoB's calculator (~40 ms); keep each request short
-        # so PoB's window keeps redrawing between requests.
-        size = GEM_BATCH if any(t.get("gems") or t.get("item") for t in trials) else BATCH
-        for start in range(0, len(trials), size):
-            chunk = trials[start:start + size]
+        for start in range(0, len(trials), BATCH):
+            chunk = trials[start:start + BATCH]
             reply = self._call("wi_eval", session=self.id, trials=chunk, fields=self.fields,
-                               dedupe=dedupe or None)
-            for row in reply.get("results") or []:
-                if "same_as" in row:  # PoB numbers it within its request; make it global
-                    row = {**row, "same_as": row["same_as"] + start}
-                out.append(row)
+                               dedupe=dedupe or None, offset=start or None,
+                               dedupe_keep=(dedupe and start > 0) or None)
+            out += reply.get("results") or []
             self.trials += len(chunk)
         return out
 

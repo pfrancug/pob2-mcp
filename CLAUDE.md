@@ -36,7 +36,9 @@ file that is never committed and never mentioned in other docs.
   `info`, `read`, `write`, `save`, `reload`, `calc` (hidden build object), `wi_*`
   (what-if with PoB's fast calculator), `lib_*` (build folder via `main.buildPath`, `..`
   refused, unsaved-change guard), `enable`/`disable`, `eval` (debug, CPU-limited),
-  `quit`. It loads `lua/lookup.lua` (`look_*` game-data searches over PoB's loaded
+  `quit`. `wi_eval` runs as a frame-sliced job (`M.jobHandlers`, `M:runJobs`): a coroutine
+  that yields between trials after `M.sliceMs` per frame, with PoB's calc caches swapped for
+  its own while it runs, so PoB keeps drawing and the build on screen needs no recalc. It loads `lua/lookup.lua` (`look_*` game-data searches over PoB's loaded
   tables, `look_config`, `code_*` build codes and PoB's build-site list) and
   `lua/character.lua` (`char_*`: drives PoB's Import tab). Result keys `id`/`ok` come
   back as `result_id`/`result_ok`. Status and log: `.state/bridge-status.txt`, `.state/bridge.log`.

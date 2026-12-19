@@ -26,11 +26,14 @@
 local M = {
   host = "127.0.0.1",
   port = 49571,
-  version = "1.19",
+  version = "1.20",
   clients = {},
   enabled = true,
   projectDir = "",
   luaDir = "",
+  jobs = {},          -- frame-sliced commands in progress (see M:runJobs)
+  jobHandlers = {},   -- commands that run as such jobs
+  sliceMs = 10,       -- ms of job work per frame before PoB draws its frame
 }
 
 -- Status and log files go to <repo>/.state/, found from this file's own path
@@ -586,6 +589,7 @@ end
 local function wiSession(req)
   local sess = M.sessions[req.session]
   if not sess then error("unknown what-if session " .. tostring(req.session) .. " (it may have expired)") end
+  if sess.busy then error("what-if session " .. tostring(req.session) .. " is still working on a batch", 0) end
   sess.used = os.clock()
   return sess
 end
@@ -815,13 +819,23 @@ end
 -- trials: list of { add = {ids}, remove = {ids}, attributes = {[id] = name},
 --                   gems = {{group, slot, id}}, item = {slot, text},
 --                   anoint = {slot, node, index} }
--- req.dedupe: single-node trials with the same PoB node key are calculated once
-function handlers.wi_eval(req)
+-- req.dedupe: single-node trials with the same PoB node key are calculated once.
+-- req.offset: how many trials of the same batch earlier requests carried; with
+-- req.dedupe_keep the session remembers node keys across those requests, so
+-- `same_as` (1-based) counts across the whole batch.
+-- Runs as a frame-sliced job (M.jobHandlers): PoB keeps drawing between trials.
+local function wiEvalRun(req, job)
   local sess = wiSession(req)
-  local visible = buildMode()
+  sess.busy = job and true or nil
+  if job then
+    job.session = req.session
+    job.done = function() sess.busy = nil end
+  end
   local bm, results = sess.bm, {}
   local started = os.clock()
-  local seen = {}
+  local offset = tonumber(req.offset) or 0
+  if not (req.dedupe_keep and sess.dedupe) then sess.dedupe = {} end
+  local seen = sess.dedupe
   for i, trial in ipairs(req.trials or {}) do
     local dedupeKey
     if req.dedupe and type(trial.add) == "table" and #trial.add == 1 and not trial.remove
@@ -877,17 +891,28 @@ function handlers.wi_eval(req)
     if ok and dedupeKey then
       local first = seen[dedupeKey]
       if first then
-        results[i] = { ok = true, out = results[first].out, same_as = first }
+        results[i] = { ok = true, out = first.out, same_as = first.index }
       else
-        seen[dedupeKey] = i
+        seen[dedupeKey] = { index = offset + i, out = out }
         results[i] = { ok = true, out = out }
       end
     else
       results[i] = ok and { ok = true, out = out } or { ok = false, error = tostring(out):sub(1, 300) }
     end
+    -- between trials, never inside one: the session's build is back as it was
+    M.yieldIfDue()
   end
-  restoreVisible(visible)
   return { results = results, seconds = os.clock() - started }
+end
+
+M.jobHandlers.wi_eval = wiEvalRun
+-- the same command run in one go (only if the job runner is bypassed)
+function handlers.wi_eval(req)
+  local visible = buildMode()
+  local ok, result = pcall(wiEvalRun, req, nil)
+  restoreVisible(visible)
+  if not ok then error(result, 0) end
+  return result
 end
 
 -- change: { add = {ids}, remove = {ids}, gems = {{group, slot, id}}, item = {slot, text},
@@ -1037,6 +1062,9 @@ function handlers.wi_export(req)
 end
 
 function handlers.wi_close(req)
+  for _, job in ipairs(M.jobs) do
+    if job.session == req.session then job.cancelled = true end
+  end
   M.sessions[req.session] = nil
   if wipeGlobalCache then pcall(wipeGlobalCache) end
   return { closed = true }
@@ -1253,12 +1281,82 @@ local function handleLine(client, line)
   M.lastCmd = tostring(req.cmd)
   M.lastCmdAt = os.time()
   trace("cmd=" .. tostring(req.cmd))
+  if M.jobHandlers[req.cmd] then
+    -- a long command: runs as a job a few ms per frame; M:runJobs replies when it ends
+    local job = { client = client, id = id, cmd = req.cmd, started = os.clock(),
+                  cache = { MAIN = {}, CALCS = {}, CALCULATOR = {} } }
+    local fn = M.jobHandlers[req.cmd]
+    job.co = coroutine.create(function() return fn(req, job) end)
+    M.jobs[#M.jobs + 1] = job
+    return
+  end
   local ran, result = pcall(handler, req)
   if not ran then
     trace("error=" .. tostring(result))
     return replyErr(client, id, result)
   end
   replyOk(client, id, result)
+end
+
+-- Frame-sliced jobs. PoB has one Lua thread, so a command that runs for a second
+-- freezes its window for a second. A job is a coroutine that calls M.yieldIfDue()
+-- between steps; each frame the jobs run until M.sliceMs have passed, then PoB
+-- draws its frame. A single step longer than the slice (a gem trial that rebuilds
+-- PoB's calculator) still runs whole: one step per frame.
+-- While a job runs, PoB's calculation caches (GlobalCache.cachedData) are swapped
+-- for the job's own, so the build on screen and the job never read each other's
+-- cached skill data, and the build on screen needs no recalculation afterwards.
+function M.yieldIfDue()
+  if M.inJob and os.clock() >= (M.sliceDeadline or 0) then coroutine.yield() end
+end
+
+local function swapCaches(cache)
+  local store = GlobalCache and GlobalCache.cachedData
+  if not (store and cache) then return end
+  for _, mode in ipairs({ "MAIN", "CALCS", "CALCULATOR" }) do
+    store[mode], cache[mode] = cache[mode], store[mode]
+  end
+end
+
+function M:runJobs()
+  if #self.jobs == 0 then return end
+  M.sliceDeadline = os.clock() + (tonumber(M.sliceMs) or 10) / 1000
+  local finished = {}
+  for _, job in ipairs(self.jobs) do
+    local connected = false
+    for _, client in ipairs(self.clients) do
+      if client == job.client then connected = true break end
+    end
+    if not connected or job.cancelled then
+      job.cancelled = true
+      finished[#finished + 1] = job
+    else
+      swapCaches(job.cache)
+      M.inJob = true
+      local okResume, okRun, result = pcall(coroutine.resume, job.co)
+      M.inJob = false
+      swapCaches(job.cache)
+      job.frames = (job.frames or 0) + 1
+      if not okResume or coroutine.status(job.co) == "dead" then
+        if not okResume then okRun, result = false, okRun end
+        if job.done then pcall(job.done) end
+        if okRun then
+          if type(result) == "table" then result.frames = job.frames end
+          replyOk(job.client, job.id, result)
+        else
+          trace("error=" .. tostring(result))
+          replyErr(job.client, job.id, result)
+        end
+        finished[#finished + 1] = job
+      end
+    end
+  end
+  for _, job in ipairs(finished) do
+    if job.cancelled and job.done then pcall(job.done) end
+    for i = #self.jobs, 1, -1 do
+      if self.jobs[i] == job then table.remove(self.jobs, i) end
+    end
+  end
 end
 
 function M:poll()
@@ -1342,6 +1440,13 @@ _G.PobLinkFrame = function()
         pcall(function() M.clients[i].sock:close() end)
         M.clients[i] = nil
       end
+    end
+    local okJobs, jobsErr = pcall(M.runJobs, M)
+    if not okJobs then
+      M.inJob = false
+      trace("job runner error, dropping jobs: " .. tostring(jobsErr))
+      for _, job in ipairs(M.jobs) do if job.done then pcall(job.done) end end
+      M.jobs = {}
     end
   end
   -- Heartbeat: proves from outside that PoB is still calling this hook. Without

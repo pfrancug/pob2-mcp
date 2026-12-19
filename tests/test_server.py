@@ -246,7 +246,8 @@ def test_rank_passives_measures_paths_and_ranks(monkeypatch):
         if command == "look_passives":
             assert params["unallocated"] is True and params["rank"] is True
             return {"passives": list(nodes.values())}
-        return {"path": [{"id": i} for i in paths[params["node"]]]}
+        assert command == "look_path"  # one request for every candidate
+        return {"paths": [{"path": [{"id": i} for i in paths[n]]} for n in params["nodes"]]}
 
     sent = {}
 
@@ -358,3 +359,28 @@ def test_rank_anoints_needs_an_anointable_item(monkeypatch):
 def test_lua_trial_anoint_shapes():
     assert server._lua_trial(None, 1, {"anoint": "Alpha"}) == {"anoint": {"slot": "Amulet", "node": "Alpha"}}
     assert server._lua_trial(None, 1, {"anoint": {"node": "12", "slot": "Ring 1"}}) == {"anoint": {"slot": "Ring 1", "node": 12}}
+
+
+def test_whatif_eval_sends_large_requests_with_global_dedupe(monkeypatch):
+    from poblink_mcp import pob_whatif
+
+    calls = []
+
+    class FakeBridge:
+        def request(self, command, **params):
+            calls.append((command, params))
+            if command == "wi_open":
+                return {"session": "wi1", "base": {}}
+            return {"results": [{"ok": True, "out": {}} for _ in params["trials"]]}
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(pob_whatif, "BATCH", 3)
+    wi = pob_whatif.WhatIf("<PathOfBuilding2/>", bridge=FakeBridge())
+    rows = wi.eval([{"add": [n]} for n in range(7)], dedupe=True)
+    evals = [p for c, p in calls if c == "wi_eval"]
+    assert len(rows) == 7 and [len(p["trials"]) for p in evals] == [3, 3, 1]
+    assert "offset" not in evals[0] and "dedupe_keep" not in evals[0]
+    assert [p.get("offset") for p in evals[1:]] == [3, 6]
+    assert all(p.get("dedupe_keep") for p in evals[1:])

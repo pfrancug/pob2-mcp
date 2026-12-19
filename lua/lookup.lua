@@ -330,6 +330,16 @@ function handlers.look_passives(req)
 end
 
 function handlers.look_path(req)
+  -- req.nodes: many targets in one request; each answer as for a single node, or
+  -- { node = <ref>, error = ... }
+  if type(req.nodes) == "table" then
+    local paths = {}
+    for i, ref in ipairs(req.nodes) do
+      local ok, res = pcall(handlers.look_path, { node = ref })
+      paths[i] = ok and res or { node = ref, error = tostring(res) }
+    end
+    return { paths = paths }
+  end
   local spec = openSpec()
   if not spec then error("no build is open in PoB; a path is counted from the open build's tree") end
   local tree = spec.tree
