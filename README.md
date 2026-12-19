@@ -26,6 +26,14 @@ by the AI.
 * **Optimise the whole build**: passives, support gems, unique items and the amulet
   anoint searched together, with the best few builds returned, each checked with PoB's
   full calculation and ready to apply.
+* **Apply the winner in one step**: the optimisers can put the result you pick straight
+  into the open build, with PoB's numbers before and after and one undo.
+* **Plan your leveling**: the order to take your passives in, the character level each
+  step needs, and PoB's numbers at earlier levels with only the gems and items you can
+  use there.
+* **Play support**: see what a support build gives its party, and put it into your
+  Party tab with the numbers before and after.
+* **Look up spectres and beasts**: PoB's own library with resistances, reservation and skills.
 * **Get a one-call report**: PoB's warnings, your gaps and what closes them, your weakest
   items and least valuable passives, and how the build fares against mapping, boss and
   pinnacle enemies, all from PoB's own numbers.
