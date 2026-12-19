@@ -26,7 +26,7 @@
 local M = {
   host = "127.0.0.1",
   port = 49571,
-  version = "1.16",
+  version = "1.17",
   clients = {},
   enabled = true,
   projectDir = "",
@@ -592,6 +592,7 @@ end
 
 local function wiCalculator(sess)
   sess.calcFunc, sess.base = sess.bm.calcsTab.calcs.getMiscCalculator(sess.bm)
+  sess.attrCache = nil
 end
 
 local function wiGemData(gemId)
@@ -676,14 +677,54 @@ local function wiAddGroup(bm, gemIds)
   end
 end
 
-local function wiNodeSet(spec, ids)
+-- An unallocated Attribute node carries no stats until a choice is made, so PoB's
+-- fast calculator counted it as nothing. Allocating it in PoB picks the last chosen
+-- attribute, or Strength (PassiveSpec:AllocNode); build the same chosen node here,
+-- the way PassiveSpec:SwitchAttributeNode does, without touching the spec.
+local function wiAttrNode(sess, spec, node, attr)
+  local idx = spec.attributeIndex or 1
+  if type(attr) == "string" then
+    local found = spec:GetAttributeIndexForNodeId(node.id, attr)
+    if found and found > 0 then idx = found end
+  end
+  sess.attrCache = sess.attrCache or {}
+  local key = node.id .. ":" .. idx
+  local cached = sess.attrCache[key]
+  if cached then return cached end
+  local base = spec.tree.nodes[node.id]
+  local copy = copyTableSafe(base, true, true)
+  local option = copy.options and copy.options[idx]
+  if not option then return node end
+  spec:ReplaceNode(copy, option)
+  spec.tree:ProcessStats(copy)
+  sess.attrCache[key] = copy
+  return copy
+end
+
+-- attrs: optional { [nodeId] = "Strength"|"Dexterity"|"Intelligence" } for added Attribute nodes
+local function wiNodeSet(spec, ids, sess, attrs)
   local set, n = {}, 0
   for _, id in ipairs(ids or {}) do
     local node = spec.nodes[tonumber(id)]
     if not node then error("PoB's tree has no node " .. tostring(id)) end
+    if sess and node.isAttribute and not node.alloc then
+      node = wiAttrNode(sess, spec, node, attrs and (attrs[tostring(node.id)] or attrs[node.id]))
+    end
     set[node] = true; n = n + 1
   end
   return n > 0 and set or nil
+end
+
+-- PoB's own node-power cache key (CalcsTab.lua powerCacheKey): nodes with the same
+-- key give the same result, so a single-node trial is calculated once per key.
+local function wiNodeKey(bm, node)
+  local key = (node.modKey or "") .. "|" .. node.type .. (node.isAttribute and "|attribute" or "")
+    .. (node.ascendancyName and "|" .. node.ascendancyName or "") .. "|" .. (node.allocMode or 0)
+  local env = bm.calcsTab.mainEnv
+  for index, rad in ipairs(env and env.radiusJewelList or {}) do
+    if rad.nodes[node.id] then key = key .. "|" .. index end
+  end
+  return key
 end
 
 local function wiItem(text)
@@ -728,16 +769,26 @@ function handlers.wi_open(req)
            ascendancy_points_used = ascUsed, groups = wiGroups(bm), main_group = bm.mainSocketGroup }
 end
 
--- trials: list of { add = {ids}, remove = {ids}, gems = {{group, slot, id}}, item = {slot, text} }
+-- trials: list of { add = {ids}, remove = {ids}, attributes = {[id] = name},
+--                   gems = {{group, slot, id}}, item = {slot, text} }
+-- req.dedupe: single-node trials with the same PoB node key are calculated once
 function handlers.wi_eval(req)
   local sess = wiSession(req)
   local visible = buildMode()
   local bm, results = sess.bm, {}
   local started = os.clock()
+  local seen = {}
   for i, trial in ipairs(req.trials or {}) do
+    local dedupeKey
+    if req.dedupe and type(trial.add) == "table" and #trial.add == 1 and not trial.remove
+       and not trial.item and not trial.gems and not trial.groups and not trial.attributes then
+      local node = bm.spec.nodes[tonumber(trial.add[1])]
+      if node and not node.alloc then dedupeKey = wiNodeKey(bm, node) end
+    end
     local ok, out = pcall(function()
+      if dedupeKey and seen[dedupeKey] then return nil end
       local override = {}
-      override.addNodes = wiNodeSet(bm.spec, trial.add)
+      override.addNodes = wiNodeSet(bm.spec, trial.add, sess, trial.attributes)
       override.removeNodes = wiNodeSet(bm.spec, trial.remove)
       if trial.item then
         override.repSlotName = trial.item.slot
@@ -776,7 +827,17 @@ function handlers.wi_eval(req)
       if not okCalc then error(output) end
       return pickFields(output, req.fields)
     end)
-    results[i] = ok and { ok = true, out = out } or { ok = false, error = tostring(out):sub(1, 300) }
+    if ok and dedupeKey then
+      local first = seen[dedupeKey]
+      if first then
+        results[i] = { ok = true, out = results[first].out, same_as = first }
+      else
+        seen[dedupeKey] = i
+        results[i] = { ok = true, out = out }
+      end
+    else
+      results[i] = ok and { ok = true, out = out } or { ok = false, error = tostring(out):sub(1, 300) }
+    end
   end
   restoreVisible(visible)
   return { results = results, seconds = os.clock() - started }

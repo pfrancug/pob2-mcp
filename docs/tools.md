@@ -74,6 +74,26 @@ by PoB's own gem data.
 | `compare_changes(changes, fields=None)` | PoB calculates a hidden copy of the open build with the changes applied; returns before, after, change and change in percent per stat. |
 | `compare_options(options, fields=None, sort_by="")` | Several alternatives at once, `{"name": [changes], ...}`; each calculated on a hidden copy, best first by `sort_by`. |
 | `compare_builds(a, b="open", fields=None)` | Two builds side by side; each is a library path or `"open"`. |
+| `evaluate_many(trials, fields=None, config=None, sort_by="", limit=0)` | Many independent changes to the open build in one call, using PoB's fast calculator (about 5 ms per passive, 9 ms per gem swap). Each trial is measured on its own against the build as it is; nothing is changed or saved. Up to 1000 trials, sent to PoB in slices of 25 so its window keeps responding. |
+
+`evaluate_many` trials. Each needs at least one change:
+
+| Key | Meaning |
+|---|---|
+| `name` | Label echoed back with the result. |
+| `allocate`, `deallocate` | Passive node ids to add or remove (ids from `find_passives` or `passive_path`). |
+| `attributes` | `{"node id": "Strength" \| "Dexterity" \| "Intelligence"}` for an added Attribute node; without it PoB's own default (Strength) applies. |
+| `gems` | `[{"group": 1, "slot": 2, "gem": "Spark", "level": 18}]`: put that gem in the socket group slot (1-based; one past the end adds; `"gem": null` removes). `level` is optional. |
+| `new_groups` | `[["Spark", "Added Cold Damage"]]`: add socket groups made of these gems; `gems` in the same trial can address them as the next group numbers. |
+| `item` | `{"slot": "Helmet", "text": "<item text>"}`: replace the item in that slot. |
+
+`fields` are PoB stat names (default: the `get_stats` headline list). `config` is
+`{"var": value}` Configuration options used for the measurement only (checked like
+`set_config`, e.g. `{"enemyIsBoss": "None"}`). The answer holds the current numbers
+(`base`) and, per trial, only the stats that differ from it (`change`: the new value and
+the difference), best first when `sort_by` names a stat. A trial PoB cannot calculate
+has `ok: false` and the reason. Trials on passives PoB treats as identical share one
+result (`same_as` gives the first trial's index).
 
 ## Game data (read live from PoB; nothing is stored in this project)
 

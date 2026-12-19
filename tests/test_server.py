@@ -108,3 +108,58 @@ def test_add_to_claude_writes_desktop_config(tmp_path, monkeypatch):
     assert (desktop / "claude_desktop_config.json.poblink.bak").exists()
     assert "Claude Desktop: added" in result["message"]
     assert "Claude Code: not installed" in result["message"]
+
+
+def test_evaluate_many_sends_trials_and_reports_only_changes(monkeypatch):
+    seen = {}
+
+    class FakeBridge:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self):
+            return "<xml/>"
+
+    class FakeWhatIf:
+        def __init__(self, xml, fields=None, bridge=None, config=None):
+            seen.update(fields=fields, config=config)
+            self.base = {"Life": 100.0, "TotalDPS": 10.0}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def eval(self, trials, dedupe=False):
+            seen.update(trials=trials, dedupe=dedupe)
+            return [{"ok": True, "out": {"Life": 100.0, "TotalDPS": 15.0}},
+                    {"ok": False, "error": "no node"},
+                    {"ok": True, "out": {"Life": 120.0, "TotalDPS": 30.0}, "same_as": 1}]
+
+    monkeypatch.setattr(server, "Bridge", FakeBridge)
+    monkeypatch.setattr(server, "WhatIf", FakeWhatIf)
+    out = server.evaluate_many(
+        [{"name": "a", "allocate": ["5"]}, {"allocate": [9], "attributes": {"9": "int"}},
+         {"deallocate": [3]}], fields=["Life", "TotalDPS"], sort_by="TotalDPS")
+    assert "error" not in out, out
+    assert seen["trials"] == [{"add": [5]}, {"add": [9], "attributes": {"9": "Intelligence"}},
+                              {"remove": [3]}]
+    assert seen["dedupe"] is True and seen["fields"] == ["Life", "TotalDPS"]
+    assert [row["index"] for row in out["results"]] == [3, 1, 2]
+    assert out["results"][1]["change"] == {"TotalDPS": {"after": 15.0, "change": 5.0}}
+    assert out["results"][0]["same_as"] == 1
+    assert out["results"][2] == {"index": 2, "ok": False, "error": "no node"}
+
+
+def test_evaluate_many_rejects_bad_trials():
+    assert "unknown key" in server.evaluate_many([{"alocate": [1]}])["error"]
+    assert "changes nothing" in server.evaluate_many([{"name": "x"}])["error"]
+    assert "at least one" in server.evaluate_many([])["error"]
+    assert "at most" in server.evaluate_many([{"allocate": [1]}] * 1001)["error"]

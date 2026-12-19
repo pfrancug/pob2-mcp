@@ -33,6 +33,7 @@ from .exceptions import PoB2Error
 from .live import Bridge, BridgeCommandError, LiveError, LiveSession, backup_build_file
 from .live_validate import resolve_gem
 from .pob_calc import PoBCalcError, PoBUnavailable, calculate
+from .pob_whatif import WhatIf
 
 INSTRUCTIONS = """Drive Path of Building (PoE2), the build planner for Path of Exile 2.
 All numbers come from Path of Building itself; never estimate one. If a tool says
@@ -526,6 +527,138 @@ def compare_options(options: Dict[str, List[Dict[str, Any]]], fields: Optional[L
                 return value if isinstance(value, (int, float)) else float("-inf")
             results.sort(key=key, reverse=True)
         return {"source": "Path of Building", "current": current, "options": results}
+    return _safe(run)
+
+
+#: most trials one evaluate_many call accepts (each is sent to PoB in slices of 25)
+MAX_TRIALS = 1000
+_TRIAL_KEYS = {"name", "allocate", "deallocate", "attributes", "gems", "new_groups", "item"}
+_ATTRIBUTES = {"strength": "Strength", "dexterity": "Dexterity", "intelligence": "Intelligence",
+               "str": "Strength", "dex": "Dexterity", "int": "Intelligence"}
+
+
+def _lua_trial(bridge: Bridge, index: int, trial: Dict[str, Any]) -> Dict[str, Any]:
+    """One evaluate_many trial in the shape the bridge's what-if calculator takes."""
+    if not isinstance(trial, dict):
+        raise ValueError(f"trial {index} must be an object")
+    unknown = sorted(set(trial) - _TRIAL_KEYS)
+    if unknown:
+        raise ValueError(f"trial {index} has unknown key(s) {', '.join(unknown)}; use {', '.join(sorted(_TRIAL_KEYS))}")
+    out: Dict[str, Any] = {}
+    if trial.get("allocate"):
+        out["add"] = [int(n) for n in trial["allocate"]]
+    if trial.get("deallocate"):
+        out["remove"] = [int(n) for n in trial["deallocate"]]
+    if trial.get("attributes"):
+        attributes = {}
+        for node, attr in trial["attributes"].items():
+            name = _ATTRIBUTES.get(str(attr).strip().lower())
+            if not name:
+                raise ValueError(f"trial {index}: attribute for node {node} must be Strength, Dexterity or Intelligence")
+            attributes[str(int(node))] = name
+        out["attributes"] = attributes
+    if trial.get("new_groups"):
+        out["groups"] = [[resolve_gem(bridge, name)["gem_id"] for name in names] for names in trial["new_groups"]]
+    if trial.get("gems"):
+        gems = []
+        for entry in trial["gems"]:
+            if not isinstance(entry, dict) or "group" not in entry or "slot" not in entry:
+                raise ValueError(f"trial {index}: each gem change needs group, slot and gem (a name, or null to remove)")
+            gem_id = resolve_gem(bridge, entry["gem"])["gem_id"] if entry.get("gem") else ""
+            row: List[Any] = [int(entry["group"]), int(entry["slot"]), gem_id]
+            if entry.get("level") is not None:
+                row.append(int(entry["level"]))
+            gems.append(row)
+        out["gems"] = gems
+    if trial.get("item"):
+        item = trial["item"]
+        if not isinstance(item, dict) or not item.get("slot") or not item.get("text"):
+            raise ValueError(f"trial {index}: item needs slot and text")
+        out["item"] = {"slot": str(item["slot"]), "text": _item_text(item["text"])}
+    if not out:
+        raise ValueError(f"trial {index} changes nothing; give allocate, deallocate, gems, new_groups or item")
+    return out
+
+
+@mcp.tool()
+def evaluate_many(trials: List[Dict[str, Any]], fields: Optional[List[str]] = None,
+                  config: Optional[Dict[str, Any]] = None, sort_by: str = "",
+                  limit: int = 0) -> Dict[str, Any]:
+    """Try many independent changes to the open build at once with PoB's fast calculator
+    (the one behind its node power and gem sorting): about 5 ms per passive, 9 ms per gem
+    swap. The open build is not changed; nothing is saved.
+
+    Each trial is measured on its own against the build as it is now. Keys (all optional
+    except that a trial must change something):
+      name         label echoed back
+      allocate     passive node ids to add (see find_passives / passive_path)
+      deallocate   allocated node ids to remove
+      attributes   {"node id": "Strength"|"Dexterity"|"Intelligence"} for an added Attribute
+                   node (otherwise PoB's own default, Strength)
+      gems         [{"group": 1, "slot": 2, "gem": "Spark", "level": 18}]: put the gem in that
+                   socket group slot (1-based; one past the end adds; "gem": null removes)
+      new_groups   [["Spark", "Added Cold Damage"]]: add socket groups; later trials in the
+                   same list address them as the next group number
+      item         {"slot": "Helmet", "text": "<item text>"}: replace the item in that slot
+    `fields` are PoB stat names (default: the get_stats headline list). `config` is
+    {"var": value} Configuration options for the measurement only (e.g. {"enemyIsBoss":
+    "None"}), checked like set_config. `sort_by` orders trials best first by that stat (PoB's value, so a trial that
+    leaves it unchanged ranks by base);
+    `limit` keeps the first N after sorting (0 = all, at most 1000 trials per call).
+
+    Returns the current numbers (`base`) and, per trial, only the stats that differ from base
+    (`change`: after and change). A trial PoB cannot calculate has `ok: false` and the reason.
+    Trials on identical passives share one result (`same_as`).
+    """
+    def run() -> Dict[str, Any]:
+        if not trials:
+            raise ValueError("give at least one trial")
+        if len(trials) > MAX_TRIALS:
+            raise ValueError(f"at most {MAX_TRIALS} trials per call; split the list")
+        keys = list(fields) if fields else list(HEADLINE)
+        settings: Dict[str, Any] = {}
+        if config:
+            known = _request("look_config", vars=list(config), limit=200)
+            options = {option["var"]: option for option in known.get("options", [])}
+            unknown = [var for var in config if var not in options]
+            if unknown:
+                raise ValueError(f"PoB has no config option {', '.join(unknown)}; use list_config to find the var")
+            settings = {var: _config_value(options[var], value) for var, value in config.items()}
+        with Bridge(timeout=120.0) as bridge:
+            xml = bridge.read()
+            lua_trials = []
+            for i, trial in enumerate(trials, 1):
+                try:
+                    lua_trials.append(_lua_trial(bridge, i, trial))
+                except (PoB2Error, KeyError, TypeError) as exc:
+                    raise ValueError(f"trial {i}: {exc}") from exc
+            with WhatIf(xml, fields=keys, bridge=bridge, config=settings or None) as wi:
+                base = dict(wi.base)
+                results = wi.eval(lua_trials, dedupe=True)
+        rows: List[Dict[str, Any]] = []
+        for i, (trial, result) in enumerate(zip(trials, results), 1):
+            row: Dict[str, Any] = {"index": i}
+            if trial.get("name"):
+                row["name"] = trial["name"]
+            if result.get("ok"):
+                stats = result.get("out") or {}
+                row.update(ok=True, change={
+                    k: {"after": v, "change": v - base[k]} for k, v in stats.items()
+                    if k in base and v != base[k]})
+                if sort_by and isinstance(stats.get(sort_by), (int, float)):
+                    row["_sort"] = stats[sort_by]
+                if "same_as" in result:
+                    row["same_as"] = result["same_as"]
+            else:
+                row.update(ok=False, error=result.get("error", "PoB could not calculate this trial"))
+            rows.append(row)
+        if sort_by:
+            rows.sort(key=lambda row: row.get("_sort", float("-inf")), reverse=True)
+        for row in rows:
+            row.pop("_sort", None)
+        if limit and limit > 0:
+            rows = rows[:limit]
+        return {"source": "Path of Building", "base": base, "trials": len(trials), "results": rows}
     return _safe(run)
 
 
