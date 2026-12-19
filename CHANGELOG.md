@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Ready-made workflow prompts (`inspect_build`, `compare_idea`, `improve_build`,
+  `check_before_saving`) that walk an assistant through inspect, compare, apply and verify.
 - `find_routes`: a route to a passive that passes through chosen passives and avoids others,
   with the extra points that costs and an optional picture of the route.
 - `list_sets` and `switch_set`: see and switch the open build's passive trees, item sets,

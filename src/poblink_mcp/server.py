@@ -27,7 +27,7 @@ from typing import Any, Dict, List, Optional
 
 from mcp.server.mcpserver import MCPServer
 
-from . import control, live_edit, live_gems, undo
+from . import control, live_edit, live_gems, prompts, undo
 from .api import Build
 from .exceptions import PoB2Error
 from .live import Bridge, BridgeCommandError, LiveError, LiveSession, backup_build_file
@@ -39,9 +39,13 @@ INSTRUCTIONS = """Drive Path of Building (PoE2), the build planner for Path of E
 All numbers come from Path of Building itself; never estimate one. If a tool says
 PoB is not reachable, call pob_status, then pob_inject / pob_start as it advises.
 Edits change the build open in PoB but are not written to disk until save_build
-or save_build_as. Deleting builds or folders needs confirm=true: ask the user first."""
+or save_build_as. Deleting builds or folders needs confirm=true: ask the user first.
+A good order for changing a build: inspect (get_build, get_stats, build_warnings,
+audit_config), compare on a hidden copy (compare_options, evaluate_many, rank_*), apply
+the winner (edit_build), verify (get_stats again), undo_edit if it got worse."""
 
 mcp = MCPServer(name="poblink", instructions=INSTRUCTIONS)
+prompts.register(mcp)
 
 #: the stats get_stats returns unless asked for others (keys of PoB's mainOutput)
 HEADLINE = [

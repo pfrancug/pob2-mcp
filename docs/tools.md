@@ -180,3 +180,14 @@ Works like PoB's own Import tab, through PoB's login to the Path of Exile API.
 | `character_login` | Only needed when PoB is not logged in yet (PoB keeps the login): opens pathofexile.com in the browser, where **the user** logs in and allows Path of Building. |
 | `list_characters` | Name, class, level and league of every character on the account. |
 | `import_character(name, tree=true, items=true, new_build=true, save_as="", delete_jewels=true, delete_skills=true, delete_equipment=true, ignore_weapon_swap=false, discard_unsaved=false)` | Imports "Passive Tree and Jewels" and "Items and Skills" with the Import tab's tick boxes; PoB also sets the quest-reward config. By default into a new build named after the character, so no saved build changes; `new_build=false` imports into the open build (undoable). `save_as` saves it. When the game's API says to slow down, it waits as PoB says and retries. |
+
+## Prompts (ready-made workflows)
+
+Your client lists these; pick one and the assistant follows the steps with the tools above.
+
+| Prompt | Does |
+|---|---|
+| `inspect_build` | Reads the open build: stats, PoB's warnings, what the settings assume, how it holds up against mapping and boss enemies, and the weakest points. Changes nothing. |
+| `compare_idea(idea)` | Measures an idea (a gem, passive or item) on a hidden copy of the build and reports PoB's before and after, including what gets worse. Applies nothing. |
+| `improve_build(goal)` | Inspect, compare, apply, verify, in that order and asking before anything is applied. Undoes the edit if the result is worse than promised. |
+| `check_before_saving` | PoB's warnings, resistances and reservation for the open build, and whether it is safe to save. |

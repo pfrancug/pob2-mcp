@@ -440,3 +440,17 @@ def test_find_routes_sends_via_and_avoid_and_draws_the_route(monkeypatch, tmp_pa
     assert "shape" not in answer
     svg = open(answer["render"], encoding="utf-8").read()
     assert svg.startswith("<svg") and "B &amp; C" in svg
+
+
+def test_workflow_prompts_only_name_real_tools():
+    import re
+
+    prompts = asyncio.run(server.mcp.list_prompts())
+    assert {p.name for p in prompts} == {"inspect_build", "compare_idea", "improve_build", "check_before_saving"}
+    tools = _tool_names()
+    for name, args in [("inspect_build", {}), ("compare_idea", {"idea": "x"}),
+                       ("improve_build", {}), ("check_before_saving", {})]:
+        text = asyncio.run(server.mcp.get_prompt(name, args)).messages[0].content.text
+        named = set(re.findall(r"\b[a-z]+_[a-z_]+\b", text))
+        known = tools | {"in_description"}
+        assert {n for n in named if n in tools or n.split("_")[0] in {"get", "find", "rank", "edit", "save", "undo", "build", "compare", "evaluate", "audit", "passive"}} <= known, named - known
