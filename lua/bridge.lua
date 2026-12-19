@@ -1,0 +1,1318 @@
+-- PoBLink bridge ---------------------------------------------------------------
+-- Runs INSIDE the Path of Building (PoE2) Lua state and serves a line-delimited
+-- JSON protocol on 127.0.0.1:49571 so external tools can read, edit and save the
+-- build that is open right now.
+--
+-- Protocol (one JSON object per line, both directions):
+--   -> {"id":1,"cmd":"read"}
+--   <- {"id":1,"ok":true,"xml":"<PathOfBuilding2 ...>"}
+--
+-- Commands: ping | info | read | write | save | eval | calc | wi_open | wi_eval |
+--           wi_apply | wi_groups | wi_export | wi_close | reload | enable |
+--           disable | quit | lib_list | lib_open | lib_new | lib_save_as |
+--           lib_move | lib_delete | lib_new_folder | lib_delete_folder |
+--           look_* / code_* (lua/lookup.lua) | char_* (lua/character.lua)
+--
+-- Loaded by the hook `poblink inject` adds to Modules/Main.lua:
+--   pcall(dofile, "C:/.../lua/bridge.lua")
+-- Removing the hook (`poblink detach`) uninstalls the bridge completely (this
+-- file is inert until something loads it). On load the bridge writes
+-- <repo>/.state/bridge-status.txt so an external tool can confirm it is running.
+--
+-- Switched off (`disable`), the bridge stays loaded but answers only ping, info,
+-- enable and disable; everything else is refused until `enable`.
+------------------------------------------------------------------------------
+
+local M = {
+  host = "127.0.0.1",
+  port = 49571,
+  version = "1.16",
+  clients = {},
+  enabled = true,
+  projectDir = "",
+  luaDir = "",
+}
+
+-- Status and log files go to <repo>/.state/, found from this file's own path
+-- (<repo>/lua/bridge.lua), so the repo can live anywhere. `poblink inject`
+-- creates the folder; without it the bridge just writes no status file.
+do
+  local info = debug and debug.getinfo and debug.getinfo(1, "S")
+  local src = info and type(info.source) == "string" and info.source or ""
+  local dir = src:sub(1, 1) == "@" and src:sub(2):gsub("\\", "/"):match("^(.*/)") or nil
+  if dir then
+    M.luaDir = dir
+    M.projectDir = dir:gsub("lua/$", "") .. ".state/"
+  end
+end
+
+-- Seconds of CPU an `eval` chunk may burn before the debug hook aborts it.
+EVAL_CPU_LIMIT = 5
+
+-- The same Lua state runs PoB's Modules, which are loaded with a package path
+-- rooted at the install dir; socket/dkjson live in lua/. Extend the path
+-- defensively so `require` works regardless of how this chunk was loaded.
+local installRoot = (GetRuntimePath and GetRuntimePath()) or ""
+if installRoot ~= "" and not installRoot:match("[/\\]$") then
+  installRoot = installRoot .. "/"
+end
+package.path = package.path .. ";" .. installRoot .. "lua/?.lua;" .. installRoot .. "?.lua"
+package.cpath = package.cpath .. ";" .. installRoot .. "?.dll;" .. installRoot .. "socket/?.dll"
+
+local function try_require(...)
+  local failures = {}
+  for _, name in ipairs({ ... }) do
+    local ok, mod = pcall(require, name)
+    if ok and mod then return mod, name end
+    failures[#failures + 1] = name .. ": " .. tostring(mod):sub(1, 80)
+  end
+  return nil, table.concat(failures, " | ")
+end
+
+local socket, socketName = try_require("socket", "socket.core", "lua.socket")
+local json, jsonName = try_require("dkjson", "lua.dkjson")
+
+local function writeStatus(lines)
+  if M.projectDir == "" then return end  -- never write into PoB's own folder
+  local fh = io.open(M.projectDir .. "bridge-status.txt", "w")
+  if not fh then return end
+  fh:write(table.concat(lines, "\n"), "\n")
+  fh:close()
+end
+
+local statusLines = {
+  "bridge_version=" .. M.version,
+  "load_time=" .. tostring(GetTime and math.floor(GetTime()) or "?"),
+  "socket=" .. tostring(socketName),
+  "json=" .. tostring(jsonName),
+  "install_root=" .. installRoot,
+  "lua=" .. tostring(_VERSION),
+}
+
+if not (socket and json) then
+  statusLines[#statusLines + 1] = "state=FAILED_MISSING_MODULES"
+  writeStatus(statusLines)
+  if ConPrintf then
+    ConPrintf("PoBLink bridge: missing modules (socket=%s json=%s)",
+      tostring(socketName), tostring(jsonName))
+  end
+  return false
+end
+
+local server = socket.tcp4 and socket.tcp4() or socket.bind(M.host, M.port)
+if not server then
+  statusLines[#statusLines + 1] = "state=FAILED_NO_TCP4"
+  writeStatus(statusLines)
+  return false
+end
+
+local okBind = server:setoption("reuseaddr", true)
+okBind = server:bind(M.host, M.port)
+if not okBind then
+  server:close()
+  statusLines[#statusLines + 1] = "state=FAILED_BIND " .. M.host .. ":" .. M.port
+  writeStatus(statusLines)
+  if ConPrintf then ConPrintf("PoBLink bridge: cannot bind %s:%d", M.host, M.port) end
+  return false
+end
+
+server:listen(8)
+server:settimeout(0)
+M.server = server
+
+statusLines[#statusLines + 1] = "state=LISTENING"
+statusLines[#statusLines + 1] = "endpoint=" .. M.host .. ":" .. M.port
+writeStatus(statusLines)
+
+local function trace(msg)
+  if M.projectDir == "" then return end
+  local fh = io.open(M.projectDir .. "bridge.log", "a")
+  if not fh then return end
+  fh:write(os.date("%Y-%m-%d %H:%M:%S"), " ", tostring(msg), "\n")
+  fh:close()
+end
+
+-- Writes are queued and flushed non-blocking: a slow or vanished reader must never
+-- stall the frame hook (that is what froze the bridge while PoB kept rendering).
+local function queueLine(client, tbl)
+  local encoded
+  local ok, result = pcall(json.encode, tbl)
+  if ok and type(result) == "string" then
+    encoded = result
+  else
+    -- Never let an unencodable value take the client (and the frame hook) down.
+    encoded = json.encode({ id = tbl and tbl.id, ok = false,
+      error = "bridge could not encode reply: " .. tostring(result) })
+  end
+  if not encoded then return false end
+  client.out = (client.out or "") .. encoded .. "\n"
+  return true
+end
+
+local function flushClient(client)
+  if not client.out or #client.out == 0 then return true end
+  client.sock:settimeout(0)
+  local okSend, index, err, partial = pcall(client.sock.send, client.sock, client.out)
+  if not okSend then return false end
+  local sent = 0
+  -- LuaSocket returns (index, err, partial) where partial is a *number* (bytes
+  -- already sent) on timeout. `#partial` on that raised a Lua error, which used
+  -- to abort the whole poll loop and left the bridge deaf.
+  if type(index) == "number" then
+    sent = index
+  elseif type(partial) == "number" then
+    sent = partial
+  elseif type(partial) == "string" then
+    sent = #partial
+  end
+  if sent > 0 then
+    client.out = client.out:sub(sent + 1)
+  elseif err and err ~= "timeout" then
+    return false
+  end
+  return true
+end
+
+local function sendLine(client, tbl)
+  queueLine(client, tbl)
+  if not flushClient(client) then
+    pcall(function() client.sock:close() end)
+    return false
+  end
+  return true
+end
+
+local function replyOk(client, id, data)
+  local out = { id = id, ok = true }
+  if type(data) == "table" then
+    -- "id" and "ok" belong to the protocol; a result field with either name
+    -- would break request matching, so it is kept under "result_<name>".
+    for key, value in pairs(data) do
+      if key == "id" or key == "ok" then out["result_" .. key] = value else out[key] = value end
+    end
+  elseif data ~= nil then
+    out.value = data
+  end
+  sendLine(client, out)
+end
+
+local function replyErr(client, id, err)
+  sendLine(client, { id = id, ok = false, error = tostring(err) })
+end
+
+local function buildMode()
+  return main and main.modes and main.modes["BUILD"] or nil
+end
+
+local function fileInfo(path)
+  if not path then return nil end
+  local fh = io.open(path, "rb")
+  if not fh then return { exists = false } end
+  local size = fh:seek("end")
+  fh:close()
+  return { exists = true, size = size, mtime = tostring((os.time())) }
+end
+
+local function describe()
+  local bm = buildMode()
+  if not bm then
+    return { open = false, reason = "no BUILD mode" }
+  end
+  local level = tonumber(bm.characterLevel)
+  local className = bm.spec and bm.spec.curClassName or nil
+  local ascend = bm.spec and bm.spec.curAscendClassName or nil
+  if not className and bm.spec and bm.spec.curClassId and data and data.classes then
+    local entry = data.classes[bm.spec.curClassId]
+    if type(entry) == "table" then className = entry.name end
+  end
+  if not ascend and bm.spec and bm.spec.curAscendClassId and data and data.classes then
+    local entry = data.classes[bm.spec.curAscendClassId]
+    if type(entry) == "table" then ascend = entry.name end
+  end
+  local sections = 0
+  if type(bm.xmlSectionList) == "table" then
+    for _ in pairs(bm.xmlSectionList) do sections = sections + 1 end
+  end
+  return {
+    open = true,
+    file = bm.dbFileName,
+    name = bm.buildName,
+    level = level,
+    class = className,
+    ascendancy = ascend,
+    dirty = bm.modFlag and true or false,
+    sections = sections,
+    fileInfo = fileInfo(bm.dbFileName),
+  }
+end
+
+-- Read: compose exactly the XML PoB itself would write, from live state.
+local function readXml()
+  local bm = buildMode()
+  if not bm then error("no build is open in PoB") end
+  local text = bm:SaveDB(bm.dbFileName)
+  if type(text) ~= "string" or #text < 32 then
+    error("PoB returned no XML for the current build")
+  end
+  return text
+end
+
+-- Write: swap the open build for this XML through PoB's own loader, so items,
+-- tree, skills and config are all re-parsed and recalculated.
+local function writeXml(xmlText)
+  local bm = buildMode()
+  if not bm then error("no build is open in PoB") end
+  if type(xmlText) ~= "string" or #xmlText < 32 then error("xml parameter missing") end
+  if not xmlText:find("PathOfBuilding2", 1, true) then
+    error("not a Path of Building 2 build document")
+  end
+  local fileName = bm.dbFileName
+  local buildName = bm.buildName or "Unnamed build"
+  if not fileName then
+    error("build has no file name in PoB; open or save it once first")
+  end
+  main:SetMode("BUILD", fileName, buildName, xmlText)
+  return { queued = true, file = fileName }
+end
+
+local function saveToDisk()
+  local bm = buildMode()
+  if not bm then error("no build is open in PoB") end
+  if not bm.dbFileName then error("build has never been saved; use Save As in PoB") end
+  bm:SaveDBFile()
+  local info = fileInfo(bm.dbFileName)
+  return { saved = bm.dbFileName, size = info and info.size or 0 }
+end
+
+local function evalLua(code)
+  if type(code) ~= "string" then error("code parameter missing") end
+  local chunk, compileErr = loadstring(code, "=poblink")
+  if not chunk then
+    -- Convenience: allow a bare expression ("1 + 1", "main.modes['BUILD'].level")
+    chunk, compileErr = loadstring("return " .. code, "=poblink")
+  end
+  if not chunk then error(compileErr or "could not compile Lua") end
+
+  -- A runaway eval used to hang PoB's only Lua thread for good: the frame hook
+  -- stopped, the bridge went deaf, and the process had to be restarted. PoB is
+  -- Lua 5.1, so a debug hook can abort a chunk after a CPU-time budget.
+  local budget = tonumber(EVAL_CPU_LIMIT) or 5
+  local started = os.clock()
+  if debug and debug.sethook then
+    debug.sethook(function()
+      if os.clock() - started > budget then
+        error(string.format("eval aborted: exceeded %gs of CPU time", budget), 0)
+      end
+    end, "", 20000)
+  end
+  local ran, result = pcall(chunk)
+  if debug and debug.sethook then debug.sethook() end
+  if not ran then error(result) end
+  local kind = type(result)
+  if kind == "nil" or kind == "string" or kind == "number" or kind == "boolean" or kind == "table" then
+    return result
+  end
+  return tostring(result)
+end
+
+local handlers = {}
+
+function handlers.ping(req)
+  return {
+    app = tostring(APP_NAME or "Path of Building"),
+    bridge = M.version,
+    lua = _VERSION,
+    socket = socketName,
+    json = jsonName,
+    frames = M.frameCount or 0,
+    enabled = M.enabled,
+    suppressed_false_updates = M.suppressedUpdates or 0,
+    lookups = M.lookups or false,
+    lookup_error = M.lookupError,
+    clients = #M.clients,
+    last_cmd = M.lastCmd,
+    last_cmd_at = M.lastCmdAt and os.date("%Y-%m-%d %H:%M:%S", M.lastCmdAt) or nil,
+    last_poll = M.lastPoll and os.date("%Y-%m-%d %H:%M:%S", M.lastPoll) or "never",
+    pid_file = M.projectDir .. "bridge-status.txt",
+  }
+end
+
+function handlers.info()
+  return describe()
+end
+
+function handlers.read()
+  local xml = readXml()
+  return { xml = xml, bytes = #xml, file = (buildMode() or {}).dbFileName }
+end
+
+function handlers.write(req)
+  local result = writeXml(req.xml)
+  return result
+end
+
+function handlers.save()
+  return saveToDisk()
+end
+
+function handlers.eval(req)
+  return { result = evalLua(req.code) }
+end
+
+-- calc: let PoB itself calculate a build that is NOT the one on screen.
+-- A fresh, hidden build object is created from Modules/Build (the same module
+-- PoB uses for its own build mode), initialised from the XML, read, and thrown
+-- away. The build the user has open is never touched, and nothing is written
+-- to disk. PoB's own code is used as-is: nothing in PoB is patched.
+local function numericTable(t)
+  local out = {}
+  if type(t) ~= "table" then return out end
+  for k, v in pairs(t) do
+    if type(k) == "string" and type(v) == "number" then
+      if v == v and v ~= math.huge and v ~= -math.huge then out[k] = v end
+    end
+  end
+  return out
+end
+
+local function flagNames(t)
+  local out = {}
+  if type(t) ~= "table" then return out end
+  for k, v in pairs(t) do
+    if v then
+      if type(k) == "string" then
+        out[#out + 1] = k
+      elseif type(k) == "number" and SkillType then
+        for name, id in pairs(SkillType) do
+          if id == k then out[#out + 1] = name break end
+        end
+      end
+    end
+  end
+  table.sort(out)
+  return out
+end
+
+local GROUP_KEYS = {
+  "TotalDPS", "CombinedDPS", "FullDPS", "TotalDotDPS", "AverageHit", "AverageDamage",
+  "Speed", "HitChance", "CritChance", "CritMultiplier", "AreaOfEffectRadius",
+  "AreaOfEffectRadiusMetres", "ProjectileCount", "ChainMax", "PierceCount",
+  "PierceCount", "ChainMax", "ForkCountMax", "SplitCount", "FreezeBuildupAvg", "ShockChance",
+  "SpiritUnreserved", "ManaUnreserved", "ManaLeechGainRate", "LifePerSecondCost", "LifeRegenRecovery",
+  "LifeLeechGainRate", "ManaCost", "ManaPerSecondCost", "LifeCost", "Cooldown", "Duration",
+}
+
+local function describeGroup(bm, index, group)
+  local env = bm.calcsTab.mainEnv
+  local player = env and env.player
+  local skill = player and player.mainSkill
+  local out = player and player.output or {}
+  local values = {}
+  for _, k in ipairs(GROUP_KEYS) do
+    local v = out[k]
+    if type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge then values[k] = v end
+  end
+  -- A support is active when it sits in the effect list of one of the group's
+  -- active skills (CalcActiveSkill.lua). One left out while another gem of the
+  -- same family or effect is in is superseded (CalcSetup.lua); otherwise it
+  -- cannot apply to any active skill of the group.
+  local applied, appliedFamily, appliedEffect = {}, {}, {}
+  for _, activeSkill in ipairs(group.displaySkillList or {}) do
+    for _, effect in ipairs(activeSkill.effectList or {}) do
+      -- Only count the gem as an applied support when the effect IS the
+      -- support: some supports also grant a skill of their own (Dismember
+      -- grants Flesh Chunks), which must not mark the support as applied.
+      local ge = effect.grantedEffect
+      if ge and ge.support then
+        if effect.srcInstance then applied[effect.srcInstance] = true end
+        appliedEffect[ge] = true
+        if effect.gemData and effect.gemData.gemFamily then appliedFamily[effect.gemData.gemFamily] = true end
+      end
+    end
+  end
+  local gems = {}
+  local superseded = {}
+  for _, gem in ipairs(group.gemList or {}) do
+    local granted = gem.gemData and gem.gemData.grantedEffect or gem.grantedEffect
+    local family = gem.gemData and gem.gemData.gemFamily
+    local reason = nil
+    if not granted then
+      reason = "unsupported"
+    elseif gem.enabled == false then
+      reason = "disabled"
+    elseif group.enabled == false then
+      reason = "group_disabled"
+    elseif granted.support and not applied[gem] then
+      if (family and appliedFamily[family]) or appliedEffect[granted] then
+        reason = "superseded"
+      elseif group.displaySkillList and #group.displaySkillList > 0 then
+        reason = "cannot_apply"
+      end
+    end
+    if reason == "superseded" then superseded[#superseded + 1] = gem.nameSpec end
+    gems[#gems + 1] = {
+      name = gem.nameSpec,
+      level = gem.level,
+      quality = gem.quality,
+      enabled = gem.enabled ~= false,
+      support = granted and granted.support or false,
+      family = gem.gemData and gem.gemData.gemFamily or nil,
+      inactive_reason = reason,
+    }
+  end
+  local minion = env and env.minion
+  return {
+    index = index,
+    label = group.label,
+    enabled = group.enabled ~= false,
+    includeInFullDPS = group.includeInFullDPS and true or false,
+    skill = skill and skill.activeEffect and skill.activeEffect.grantedEffect
+      and skill.activeEffect.grantedEffect.name or nil,
+    skillTypes = skill and flagNames(skill.skillTypes) or {},
+    skillFlags = skill and flagNames(skill.skillFlags) or {},
+    disabled_reason = skill and skill.disableReason or nil,
+    superseded_supports = superseded,
+    gems = gems,
+    output = values,
+    minion_output = minion and minion.output and numericTable(minion.output) or nil,
+  }
+end
+
+function handlers.calc(req)
+  if type(req.xml) ~= "string" or #req.xml < 20 then error("xml parameter missing") end
+  local visible = buildMode()
+  local started = os.clock()
+  local bm = LoadModule("Modules/Build")
+  if type(bm) ~= "table" or not bm.Init then error("could not create a build object") end
+  local okInit, initErr = pcall(bm.Init, bm, false, req.name or "poblink-calc", req.xml)
+  if not okInit then error("PoB could not load this build: " .. tostring(initErr)) end
+  if not (bm.calcsTab and bm.calcsTab.mainOutput) then
+    error("PoB loaded the build but produced no output (the file may need converting)")
+  end
+  local result = {
+    output = numericTable(bm.calcsTab.mainOutput),
+    main_group = bm.mainSocketGroup,
+    level = bm.characterLevel,
+    class = bm.spec and bm.spec.curClassName or nil,
+    ascendancy = bm.spec and bm.spec.curAscendClassName or nil,
+    tree_version = bm.spec and bm.spec.treeVersion or nil,
+    groups = {},
+  }
+  if bm.spec and bm.spec.CountAllocNodes then
+    local used, ascUsed = bm.spec:CountAllocNodes()
+    result.points_used = used
+    result.ascendancy_points_used = ascUsed
+  end
+  if req.groups ~= false and bm.skillsTab and bm.skillsTab.socketGroupList then
+    local main = bm.mainSocketGroup
+    for i, group in ipairs(bm.skillsTab.socketGroupList) do
+      bm.mainSocketGroup = i
+      local okRun = pcall(function() bm.calcsTab:BuildOutput() end)
+      if okRun then
+        result.groups[#result.groups + 1] = describeGroup(bm, i, group)
+      else
+        result.groups[#result.groups + 1] = { index = i, label = group.label, error = "PoB failed to calculate this group" }
+      end
+    end
+    bm.mainSocketGroup = main
+  end
+  result.seconds = os.clock() - started
+  -- The hidden build shared PoB's global calculation cache; clear it so the
+  -- build on screen recalculates from its own data, and put its title back.
+  if wipeGlobalCache then pcall(wipeGlobalCache) end
+  if visible then
+    visible.buildFlag = true
+    if visible.spec and visible.spec.SetWindowTitleWithBuildClass then
+      pcall(function() visible.spec:SetWindowTitleWithBuildClass() end)
+    end
+  end
+  return result
+end
+
+-- What-if sessions: load a build once (hidden, like calc), then try many changes
+-- with PoB's own fast calculator (Modules/Calcs.lua getMiscCalculator, the one
+-- behind PoB's node-power view and gem sorting). A trial changes nothing;
+-- wi_apply makes changes permanent in the session; wi_export returns the XML.
+M.sessions = M.sessions or {}
+M.sessionSeq = M.sessionSeq or 0
+local WI_FIELDS = {
+  "TotalDPS", "CombinedDPS", "FullDPS", "TotalDotDPS", "AverageDamage", "AverageHit", "Speed",
+  "HitChance", "CritChance", "AreaOfEffectRadiusMetres", "ProjectileCount",
+  "TotalEHP", "Life", "EnergyShield", "Mana", "Spirit", "Evasion", "Armour",
+  "FireResist", "ColdResist", "LightningResist", "ChaosResist",
+  "Str", "Dex", "Int", "ReqStr", "ReqDex", "ReqInt",
+  "ManaCost", "ManaPerSecondCost", "ManaRegenRecovery", "EffectiveMovementSpeedMod",
+  "PhysicalMaximumHitTaken",
+  "SpiritUnreserved", "ManaUnreserved", "ManaLeechGainRate",
+  "LifePerSecondCost", "LifeRegenRecovery", "LifeLeechGainRate",
+  "PierceCount", "ChainMax", "ForkCountMax", "SplitCount", "FreezeBuildupAvg", "ShockChance",
+}
+
+local function restoreVisible(visible)
+  if wipeGlobalCache then pcall(wipeGlobalCache) end
+  if visible then
+    visible.buildFlag = true
+    if visible.spec and visible.spec.SetWindowTitleWithBuildClass then
+      pcall(function() visible.spec:SetWindowTitleWithBuildClass() end)
+    end
+  end
+end
+
+local function pickFields(out, fields)
+  local res = {}
+  for _, key in ipairs(fields or WI_FIELDS) do
+    local v = out and out[key]
+    if type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge then res[key] = v end
+  end
+  local mo = out and out.Minion
+  if type(mo) == "table" and type(mo.CombinedDPS) == "number" then res.MinionDPS = mo.CombinedDPS end
+  return res
+end
+
+local function wiGroups(bm)
+  local out = {}
+  for i, group in ipairs(bm.skillsTab.socketGroupList or {}) do
+    local gems = {}
+    for k, g in ipairs(group.gemList or {}) do
+      gems[k] = { id = g.gemId or "", name = g.nameSpec or (g.gemData and g.gemData.name) or "",
+                  support = g.gemData and g.gemData.grantedEffect and g.gemData.grantedEffect.support or false,
+                  enabled = g.enabled ~= false }
+    end
+    out[i] = { index = i, label = group.label or "", enabled = group.enabled ~= false, gems = gems }
+  end
+  return out
+end
+
+local function wiSession(req)
+  local sess = M.sessions[req.session]
+  if not sess then error("unknown what-if session " .. tostring(req.session) .. " (it may have expired)") end
+  sess.used = os.clock()
+  return sess
+end
+
+local function wiCalculator(sess)
+  sess.calcFunc, sess.base = sess.bm.calcsTab.calcs.getMiscCalculator(sess.bm)
+end
+
+local function wiGemData(gemId)
+  local gem = data.gems[gemId]
+  if not gem then error("PoB has no gem " .. tostring(gemId)) end
+  return gem
+end
+
+-- Highest gem level the character can use: PoB's "match character level" rule
+-- (levelRequirement <= character level), never above the gem's natural maximum
+-- or above `cap` (the level of the gem being replaced, which the player owns).
+local function wiGemLevel(bm, gemData, cap)
+  local ge = gemData.grantedEffect
+  local maxL = gemData.naturalMaxLevel or 1
+  if not (ge and ge.levels and ge.levels[maxL]) then maxL = ge and ge.levels and #ge.levels or 1 end
+  if cap and cap >= 1 then maxL = math.min(maxL, cap) end
+  local cl = tonumber(bm.characterLevel) or 1
+  for l = maxL, 1, -1 do
+    local lv = ge and ge.levels and ge.levels[l]
+    if lv and (lv.levelRequirement or 0) <= cl then return l end
+  end
+  return 1
+end
+
+-- Passive points as PoB's own top bar counts them (Build.lua EstimatePlayerProgress):
+-- normal points used / available (quest points included), weapon-set points.
+local function wiPoints(bm)
+  local used, ascUsed, _, _, w1, w2, w3 = bm.spec:CountAllocNodes()
+  local ws = { w1 or 0, w2 or 0, w3 or 0 }
+  local count = math.max(bm.itemsTab:GetWeaponSetCount(), ws[3] > 0 and 3 or 2)
+  local most = math.max(ws[1], ws[2], ws[3])
+  local shared = -most
+  for set = 1, count do shared = shared + ws[set] end
+  local out = bm.calcsTab.mainOutput or {}
+  local maxSets = bm.maxWeaponSets or 0
+  return { normal_used = used - shared, normal_max = 99 + maxSets + (out.ExtraPoints or 0),
+           weapon_set_used = { ws[1], ws[2], ws[3] }, weapon_set_max = maxSets + (out.PassivePointsToWeaponSetPoints or 0),
+           ascendancy_used = ascUsed, ascendancy_max = 8 }
+end
+
+-- Put gemData into socket group g, slot k (in place). Returns an undo function.
+local function wiSetGem(bm, g, k, gemId, level)
+  local group = bm.skillsTab.socketGroupList[g]
+  if not group then error("no socket group " .. tostring(g)) end
+  local list = group.gemList
+  local old = list[k] and copyTable(list[k], true) or nil
+  if gemId == false or gemId == "" then
+    table.remove(list, k)
+    return function() if old then table.insert(list, k, old) end end
+  end
+  local gemData = wiGemData(gemId)
+  if not list[k] then
+    list[k] = { level = gemData.naturalMaxLevel or 1, quality = 0, count = 1, enabled = true,
+      enableGlobal1 = true, enableGlobal2 = true }
+  end
+  local inst = list[k]
+  inst.gemId, inst.gemData, inst.nameSpec = gemId, gemData, gemData.name
+  inst.skillId = gemData.grantedEffectId
+  local cap = nil
+  if old and old.gemData and old.gemData.grantedEffect and not old.gemData.grantedEffect.support
+      and gemData.grantedEffect and not gemData.grantedEffect.support then
+    cap = tonumber(old.level)
+  end
+  -- an explicit level (e.g. lowered to meet an attribute requirement) is used as the cap
+  if tonumber(level) then cap = tonumber(level) end
+  inst.level = wiGemLevel(bm, gemData, cap)
+  inst.displayEffect = nil
+  return function()
+    if old then list[k] = old else list[k] = nil end
+  end
+end
+
+-- Append a new socket group made of the given gem ids. Returns an undo function.
+local function wiAddGroup(bm, gemIds)
+  local list = bm.skillsTab.socketGroupList
+  local group = { label = "", enabled = true, includeInFullDPS = false, gemList = {} }
+  table.insert(list, group)
+  for k, gemId in ipairs(gemIds) do wiSetGem(bm, #list, k, gemId) end
+  bm.skillsTab:ProcessSocketGroup(group)
+  return function()
+    for i = #list, 1, -1 do if list[i] == group then table.remove(list, i) break end end
+  end
+end
+
+local function wiNodeSet(spec, ids)
+  local set, n = {}, 0
+  for _, id in ipairs(ids or {}) do
+    local node = spec.nodes[tonumber(id)]
+    if not node then error("PoB's tree has no node " .. tostring(id)) end
+    set[node] = true; n = n + 1
+  end
+  return n > 0 and set or nil
+end
+
+local function wiItem(text)
+  local item = new("Item"):Item(text)
+  if not item or not item.base then error("PoB could not read this item text") end
+  return item
+end
+
+function handlers.wi_open(req)
+  if type(req.xml) ~= "string" or #req.xml < 20 then error("xml parameter missing") end
+  local visible = buildMode()
+  local bm = LoadModule("Modules/Build")
+  local okInit, initErr = pcall(bm.Init, bm, false, req.name or "poblink-whatif", req.xml)
+  restoreVisible(visible)
+  if not okInit then error("PoB could not load this build: " .. tostring(initErr)) end
+  -- keep at most 4 sessions; drop the least recently used
+  local count, oldestId, oldestT = 0, nil, math.huge
+  for id, sess in pairs(M.sessions) do
+    count = count + 1
+    if sess.used < oldestT then oldestId, oldestT = id, sess.used end
+  end
+  if count >= 4 and oldestId then M.sessions[oldestId] = nil end
+  M.sessionSeq = M.sessionSeq + 1
+  local id = "wi" .. M.sessionSeq
+  local sess = { bm = bm, used = os.clock() }
+  -- Optional configuration for the measurement (e.g. a regular monster instead
+  -- of PoB's default pinnacle boss). The originals are put back on export.
+  if type(req.config) == "table" and bm.configTab then
+    sess.origConfig = {}
+    for k, v in pairs(req.config) do
+      sess.origConfig[k] = bm.configTab.input[k] == nil and false or bm.configTab.input[k]
+      bm.configTab.input[k] = v
+    end
+    bm.configTab:BuildModList()
+    bm.calcsTab:BuildOutput()
+  end
+  wiCalculator(sess)
+  M.sessions[id] = sess
+  restoreVisible(visible)
+  local used, ascUsed = bm.spec:CountAllocNodes()
+  return { session = id, base = pickFields(sess.base, req.fields), points_used = used, points = wiPoints(bm),
+           ascendancy_points_used = ascUsed, groups = wiGroups(bm), main_group = bm.mainSocketGroup }
+end
+
+-- trials: list of { add = {ids}, remove = {ids}, gems = {{group, slot, id}}, item = {slot, text} }
+function handlers.wi_eval(req)
+  local sess = wiSession(req)
+  local visible = buildMode()
+  local bm, results = sess.bm, {}
+  local started = os.clock()
+  for i, trial in ipairs(req.trials or {}) do
+    local ok, out = pcall(function()
+      local override = {}
+      override.addNodes = wiNodeSet(bm.spec, trial.add)
+      override.removeNodes = wiNodeSet(bm.spec, trial.remove)
+      if trial.item then
+        override.repSlotName = trial.item.slot
+        override.repItem = wiItem(trial.item.text)
+      end
+      local undo, touched = {}, {}
+      -- new groups first (they are appended), so gem changes may address them by index
+      for _, ids in ipairs(trial.groups or {}) do
+        undo[#undo + 1] = wiAddGroup(bm, ids)
+        touched[0] = true
+      end
+      for _, g in ipairs(trial.gems or {}) do
+        undo[#undo + 1] = wiSetGem(bm, g[1], g[2], g[3], g[4])
+        touched[g[1]] = true
+      end
+      local calcFunc = sess.calcFunc
+      local okCalc, output
+      if next(touched) then
+        -- Gem changes reach the calculation only after PoB reprocesses the group
+        -- and builds a fresh calculator (CalcSetup caches support effects per gem).
+        for g in pairs(touched) do
+          if g > 0 then pcall(function() bm.skillsTab:ProcessSocketGroup(bm.skillsTab.socketGroupList[g]) end) end
+        end
+        okCalc, output = pcall(function()
+          local cf, base = bm.calcsTab.calcs.getMiscCalculator(bm)
+          if next(override) then return cf(override, false) end
+          return base
+        end)
+      else
+        okCalc, output = pcall(calcFunc, next(override) and override or nil, false)
+      end
+      for j = #undo, 1, -1 do undo[j]() end
+      for g in pairs(touched) do
+        if g > 0 then pcall(function() bm.skillsTab:ProcessSocketGroup(bm.skillsTab.socketGroupList[g]) end) end
+      end
+      if not okCalc then error(output) end
+      return pickFields(output, req.fields)
+    end)
+    results[i] = ok and { ok = true, out = out } or { ok = false, error = tostring(out):sub(1, 300) }
+  end
+  restoreVisible(visible)
+  return { results = results, seconds = os.clock() - started }
+end
+
+-- change: { add = {ids}, remove = {ids}, gems = {{group, slot, id}}, item = {slot, text},
+--           attributes = { [nodeId] = "Strength"|"Dexterity"|"Intelligence" } }
+function handlers.wi_apply(req)
+  local sess = wiSession(req)
+  local visible = buildMode()
+  local bm, spec = sess.bm, sess.bm.spec
+  local change = req.change or {}
+  for _, id in ipairs(change.remove or {}) do
+    local node = spec.nodes[tonumber(id)]
+    if node and node.alloc then spec:DeallocNode(node) end
+  end
+  -- alloc_mode 1/2: allocate as weapon set 1/2 passives (PoB's weapon-set points)
+  local mode = tonumber(change.alloc_mode) or 0
+  spec.allocMode = mode
+  local okAlloc, allocErr = pcall(function()
+    for _, id in ipairs(change.add or {}) do
+      local node = spec.nodes[tonumber(id)]
+      if not node then error("PoB's tree has no node " .. tostring(id)) end
+      if not node.alloc then spec:AllocNode(node) end
+    end
+  end)
+  spec.allocMode = 0
+  if not okAlloc then error(allocErr) end
+  for _, ids in ipairs(change.groups or {}) do wiAddGroup(bm, ids) end
+  for _, g in ipairs(change.gems or {}) do wiSetGem(bm, g[1], g[2], g[3], g[4]) end
+  for id, attr in pairs(change.attributes or {}) do
+    local nid = tonumber(id)
+    local idx = spec:GetAttributeIndexForNodeId(nid, attr)
+    if idx then spec:SwitchAttributeNode(nid, idx) end
+  end
+  if change.attributes then spec:BuildAllDependsAndPaths() end
+  if change.item then
+    local item = wiItem(change.item.text)
+    bm.itemsTab:AddItem(item, true)
+    local slot = bm.itemsTab.slots[change.item.slot]
+    if not slot then error("PoB has no item slot " .. tostring(change.item.slot)) end
+    slot:SetSelItemId(item.id)
+    bm.itemsTab:PopulateSlots()
+  end
+  if change.main_group then bm.mainSocketGroup = tonumber(change.main_group) end
+  if bm.skillsTab and bm.skillsTab.socketGroupList then
+    for _, group in ipairs(bm.skillsTab.socketGroupList) do pcall(function() bm.skillsTab:ProcessSocketGroup(group) end) end
+  end
+  bm.calcsTab:BuildOutput()
+  wiCalculator(sess)
+  restoreVisible(visible)
+  local used, ascUsed = bm.spec:CountAllocNodes()
+  return { base = pickFields(sess.base, req.fields), points_used = used, ascendancy_points_used = ascUsed,
+           points = wiPoints(bm),
+           groups = wiGroups(bm), main_group = bm.mainSocketGroup }
+end
+
+-- Every socket group's own numbers, for each of its active gem's stat sets
+-- (a herald's "Explosion", a skill's second part). Each group is made the main
+-- group in turn on the hidden build, like PoB's own skill selector does.
+function handlers.wi_groups(req)
+  local sess = wiSession(req)
+  local visible = buildMode()
+  local bm = sess.bm
+  local list = bm.skillsTab.socketGroupList or {}
+  local main = bm.mainSocketGroup
+  local out = {}
+  for i, group in ipairs(list) do
+    local gem = group.gemList and group.gemList[1]
+    local effect = gem and gem.gemData and gem.gemData.grantedEffect
+    local sets = effect and effect.statSets or {}
+    local nsets = math.max(1, #sets)
+    local oldSet = gem and gem.statSet
+    for k = 1, nsets do
+      if gem then gem.statSet = { [effect.id] = k } end
+      pcall(function() bm.skillsTab:ProcessSocketGroup(group) end)
+      bm.mainSocketGroup = i
+      local ok = pcall(function() bm.calcsTab:BuildOutput() end)
+      out[#out + 1] = { group = i, statset = k, label = sets[k] and sets[k].label or "",
+        skill = gem and (gem.nameSpec or (gem.gemData and gem.gemData.name)) or "",
+        ok = ok, out = ok and pickFields(bm.calcsTab.mainOutput, req.fields) or nil }
+    end
+    if gem then gem.statSet = oldSet end
+    pcall(function() bm.skillsTab:ProcessSocketGroup(group) end)
+  end
+  bm.mainSocketGroup = main
+  pcall(function() bm.calcsTab:BuildOutput() end)
+  wiCalculator(sess)
+  restoreVisible(visible)
+  return { groups = out }
+end
+
+function handlers.wi_export(req)
+  local sess = wiSession(req)
+  local cfg = sess.bm.configTab
+  local swapped = {}
+  if sess.origConfig and cfg then
+    for k, v in pairs(sess.origConfig) do
+      swapped[k] = cfg.input[k]
+      if v == false then cfg.input[k] = nil else cfg.input[k] = v end
+    end
+  end
+  local okSave, xml = pcall(sess.bm.SaveDB, sess.bm, "poblink-whatif")
+  for k, v in pairs(swapped) do cfg.input[k] = v end
+  if not okSave or not xml then error("PoB could not write the build") end
+  return { xml = xml }
+end
+
+function handlers.wi_close(req)
+  M.sessions[req.session] = nil
+  if wipeGlobalCache then pcall(wipeGlobalCache) end
+  return { closed = true }
+end
+
+function handlers.reload()
+  local bm = buildMode()
+  if not bm then error("no build is open in PoB") end
+  if not bm.dbFileName then error("build has no file name; use Save As once in PoB") end
+  local fileName, buildName = bm.dbFileName, bm.buildName
+  -- Re-initialise the mode instead of calling LoadDBFile on the live instance:
+  -- LoadDBFile appends to xmlSectionList and leaves stale entries in
+  -- itemsTab.items, which PoB then writes back on the next save.
+  main:SetMode("BUILD", fileName, buildName)
+  return { reloaded = true, file = fileName }
+end
+
+-- Build library: list, open, create, save as, move and delete builds and folders
+-- in PoB's own build folder (main.buildPath), the same way PoB's build list does.
+-- Paths are relative to that folder; ".." and absolute paths are refused.
+
+local function libPath(rel, isFolder)
+  rel = tostring(rel or ""):gsub("\\", "/"):gsub("^/+", "")
+  if rel:find("..", 1, true) or rel:match("^%a:") then
+    error("path must stay inside PoB's build folder: " .. rel)
+  end
+  if isFolder and rel ~= "" and not rel:match("/$") then rel = rel .. "/" end
+  return (main.buildPath or "") .. rel, rel
+end
+
+local function buildFile(rel)
+  local full, clean = libPath(rel)
+  if not clean:lower():match("%.xml$") then full, clean = full .. ".xml", clean .. ".xml" end
+  return full, clean
+end
+
+local function exists(full)
+  local fh = io.open(full, "rb")
+  if fh then fh:close() return true end
+  return false
+end
+
+local function openDirty()
+  local bm = buildMode()
+  return bm and main.mode == "BUILD" and (bm.unsaved or bm.modFlag) and true or false
+end
+
+local function guardUnsaved(req)
+  if openDirty() and not req.discard then
+    error("the open build has unsaved changes; save it first, or pass discard=true to drop them")
+  end
+end
+
+function handlers.lib_list(req)
+  local root, start = libPath(req.folder, true)
+  local out = {}
+  local function scan(sub, depth)
+    local handle = NewFileSearch(root .. sub .. "*.xml")
+    while handle do
+      local name = handle:GetFileName()
+      out[#out + 1] = { kind = "build", name = name:gsub("%.xml$", ""), path = start .. sub .. name,
+        modified = handle:GetFileModifiedTime() }
+      if not handle:NextFile() then break end
+    end
+    local folders = {}
+    handle = NewFileSearch(root .. sub .. "*", true)
+    while handle do
+      folders[#folders + 1] = handle:GetFileName()
+      if not handle:NextFile() then break end
+    end
+    for _, name in ipairs(folders) do
+      out[#out + 1] = { kind = "folder", name = name, path = start .. sub .. name .. "/" }
+      if req.recursive ~= false and depth < 8 then scan(sub .. name .. "/", depth + 1) end
+    end
+  end
+  scan("", 0)
+  local bm = buildMode()
+  return { root = main.buildPath, entries = out,
+    open = bm and main.mode == "BUILD" and bm.dbFileName or nil }
+end
+
+function handlers.lib_open(req)
+  local full, clean = buildFile(req.path)
+  if not exists(full) then error("no such build: " .. clean) end
+  guardUnsaved(req)
+  main:SetMode("BUILD", full, (clean:match("([^/]+)%.xml$")))
+  return { queued = true, file = full }
+end
+
+function handlers.lib_new(req)
+  guardUnsaved(req)
+  local name = tostring(req.name or "Unnamed build")
+  if type(req.xml) == "string" and req.xml ~= "" then
+    if not req.xml:find("PathOfBuilding2", 1, true) then error("not a Path of Building 2 build document") end
+    main:SetMode("BUILD", false, name, req.xml)
+  else
+    main:SetMode("BUILD", false, name)
+  end
+  return { queued = true, name = name, saved = false }
+end
+
+function handlers.lib_save_as(req)
+  local bm = buildMode()
+  if not bm or main.mode ~= "BUILD" then error("no build is open in PoB") end
+  local full, clean = buildFile(req.path)
+  if exists(full) and not req.overwrite and full ~= bm.dbFileName then
+    error("a build already exists at " .. clean .. "; pass overwrite=true to replace it")
+  end
+  local folder = clean:match("^(.*/)") or ""
+  if folder ~= "" then MakeDir(main.buildPath .. folder) end
+  bm.dbFileName = full
+  bm.buildName = clean:match("([^/]+)%.xml$")
+  bm.dbFileSubPath = folder
+  bm:SaveDBFile()
+  if bm.spec and bm.spec.SetWindowTitleWithBuildClass then pcall(bm.spec.SetWindowTitleWithBuildClass, bm.spec) end
+  return { saved = full, size = (fileInfo(full) or {}).size }
+end
+
+function handlers.lib_move(req)
+  local fromFull, fromClean = buildFile(req.path)
+  local toFull, toClean = buildFile(req.to)
+  if not exists(fromFull) then error("no such build: " .. fromClean) end
+  if exists(toFull) then error("a build already exists at " .. toClean) end
+  local folder = toClean:match("^(.*/)")
+  if folder then MakeDir(main.buildPath .. folder) end
+  local ok, msg = os.rename(fromFull, toFull)
+  if not ok then error("could not move: " .. tostring(msg)) end
+  local bm = buildMode()
+  if bm and bm.dbFileName == fromFull then
+    bm.dbFileName = toFull
+    bm.buildName = toClean:match("([^/]+)%.xml$")
+    bm.dbFileSubPath = folder or ""
+  end
+  return { moved = fromClean, to = toClean }
+end
+
+function handlers.lib_delete(req)
+  local full, clean = buildFile(req.path)
+  if not exists(full) then error("no such build: " .. clean) end
+  local bm = buildMode()
+  local ok, msg = os.remove(full)
+  if not ok then error("could not delete: " .. tostring(msg)) end
+  return { deleted = clean, was_open = bm and bm.dbFileName == full or false }
+end
+
+function handlers.lib_new_folder(req)
+  local full, clean = libPath(req.path, true)
+  if clean == "" then error("folder path missing") end
+  MakeDir(full)
+  return { created = clean }
+end
+
+function handlers.lib_delete_folder(req)
+  local full, clean = libPath(req.path, true)
+  if clean == "" then error("refusing to delete PoB's build folder itself") end
+  full = full:gsub("/$", "")
+  if NewFileSearch(full .. "/*") or NewFileSearch(full .. "/*", true) then
+    error("folder is not empty: " .. clean .. " (move or delete its builds first)")
+  end
+  local ok, msg = RemoveDir(full)
+  if not ok then error("could not delete folder: " .. tostring(msg)) end
+  return { deleted = clean }
+end
+
+-- On/off switch: off keeps the bridge loaded but refuses every build command.
+function handlers.enable()
+  M.enabled = true
+  return { enabled = true }
+end
+
+function handlers.disable()
+  M.enabled = false
+  return { enabled = false }
+end
+
+-- More commands live next to this file: lua/lookup.lua (look_*, code_*: game
+-- data and build codes) and lua/character.lua (char_*: PoB's character import).
+do
+  local errors = {}
+  for _, name in ipairs({ "lookup.lua", "character.lua" }) do
+    local loaded, add = pcall(dofile, M.luaDir .. name)
+    if loaded and type(add) == "function" then
+      add(handlers)
+    else
+      errors[#errors + 1] = name .. ": " .. tostring(add)
+    end
+  end
+  M.lookups = #errors == 0
+  M.lookupError = #errors > 0 and table.concat(errors, "; ") or nil
+end
+
+local ALWAYS_ALLOWED = { ping = true, info = true, enable = true, disable = true }
+
+function handlers.quit()
+  -- detach: stop serving but leave PoB running untouched.
+  M.stopped = true
+  return { stopped = true }
+end
+
+local function handleLine(client, line)
+  M.lastActivity = os.clock()
+  local okDecode, req = pcall(json.decode, line)
+  if not okDecode or type(req) ~= "table" then
+    return replyErr(client, nil, "invalid JSON: " .. tostring(okDecode and "not an object" or req))
+  end
+  local id = req.id
+  local handler = handlers[req.cmd or ""]
+  if not handler then
+    return replyErr(client, id, "unknown cmd: " .. tostring(req.cmd))
+  end
+  if not M.enabled and not ALWAYS_ALLOWED[req.cmd] then
+    return replyErr(client, id, "the PoBLink bridge is switched off (send enable, or use the PoBLink button in PoB)")
+  end
+  M.lastCmd = tostring(req.cmd)
+  M.lastCmdAt = os.time()
+  trace("cmd=" .. tostring(req.cmd))
+  local ran, result = pcall(handler, req)
+  if not ran then
+    trace("error=" .. tostring(result))
+    return replyErr(client, id, result)
+  end
+  replyOk(client, id, result)
+end
+
+function M:poll()
+  if self.stopped then
+    if self.server then self.server:close(); self.server = nil end
+    return
+  end
+
+  local okAccept, incoming = pcall(self.server.accept, self.server)
+  if okAccept and incoming then
+    pcall(function() incoming:settimeout(0) end)
+    self.clients[#self.clients + 1] = { sock = incoming, buf = "" }
+    trace("client connected")
+  elseif not okAccept then
+    trace("accept failed: " .. tostring(incoming))
+  end
+
+  self.lastPoll = os.time()
+  self.frameCount = (self.frameCount or 0) + 1
+
+  -- Iterate a snapshot and remove dead clients afterwards. Mutating self.clients
+  -- inside the walk used to be able to skip or double-touch an entry; and any
+  -- uncaught raise left the list poisoned, which is how the bridge went deaf
+  -- while PoB kept running.
+  local dead = {}
+  for _, client in ipairs(self.clients) do
+    local okClient, why = pcall(function()
+      local okRecv, data, err, partial = pcall(client.sock.receive, client.sock, 8192)
+      if not okRecv then
+        error("receive raised: " .. tostring(data), 0)
+      end
+      local chunk = data or partial
+      if chunk and #chunk > 0 then
+        client.buf = client.buf .. chunk
+        while true do
+          local newline = client.buf:find("\n", 1, true)
+          if not newline then break end
+          local line = client.buf:sub(1, newline - 1)
+          client.buf = client.buf:sub(newline + 1)
+          if #line > 1 then
+            local okHandle, handleErr = pcall(handleLine, client, line)
+            if not okHandle then
+              error("handler crashed: " .. tostring(handleErr), 0)
+            end
+            if not flushClient(client) then error("send failed", 0) end
+            if client.closed then error("peer closed", 0) end
+          end
+        end
+      end
+      if err == "closed" then error("peer closed", 0) end
+      -- drain whatever is left of this frame's replies
+      if not flushClient(client) then error("send failed", 0) end
+    end)
+    if not okClient then
+      trace("dropping client: " .. tostring(why))
+      dead[#dead + 1] = client
+    end
+  end
+
+  for _, client in ipairs(dead) do
+    pcall(function() client.sock:close() end)
+    for i = #self.clients, 1, -1 do
+      if self.clients[i] == client then table.remove(self.clients, i) end
+    end
+  end
+end
+
+-- Ride along on PoB's frame loop through a call the installer puts *inside*
+-- main:OnFrame (Modules/Main.lua). A source-level call survives PoB reloading its
+-- modules, which a post-hoc wrapper does not: after a reload the wrapper was gone
+-- while the socket kept listening, so the bridge went deaf.
+_G.PobLinkFrame = function()
+  if not M.stopped then
+    local okPoll, pollErr = pcall(M.poll, M)
+    if not okPoll then
+      -- A raise here means the poll state (client list, socket) may be
+      -- inconsistent. Drop every client so the next frame starts clean; the
+      -- listener itself stays up, so external tools just reconnect.
+      trace("poll error, resetting clients: " .. tostring(pollErr))
+      for i = #M.clients, 1, -1 do
+        pcall(function() M.clients[i].sock:close() end)
+        M.clients[i] = nil
+      end
+    end
+  end
+  -- Heartbeat: proves from outside that PoB is still calling this hook. Without
+  -- it, a silent bridge (PoB minimised, a modal open, the hook dropped by a PoB
+  -- update) looks exactly like a slow one.
+  local now = os.time()
+  if now - (M.lastBeat or 0) >= 30 then
+    M.lastBeat = now
+    trace(string.format("heartbeat frames=%d clients=%d", M.frameCount or 0, #M.clients))
+  end
+  -- While nobody is talking to us and the mouse is not over PoB, pace the frames
+  -- that the keep-awake below forces, so a background PoB idles at ~25 frames a
+  -- second instead of rendering flat out.
+  if socket and socket.sleep and #M.clients == 0
+     and os.clock() - (M.lastActivity or 0) > 2 then
+    local over = true
+    if GetCursorPos and GetScreenSize then
+      local okPos, x, y = pcall(GetCursorPos)
+      local okSize, w, h = pcall(GetScreenSize)
+      if okPos and okSize and x and w then over = x >= 0 and y >= 0 and x < w and y < h end
+    end
+    if not over then socket.sleep(0.04) end
+  end
+  local plugin = _G.PobLink
+  if plugin then
+    if plugin.InstallHook then pcall(plugin.InstallHook, _G.main) end
+    -- run anything the menu queued; never from inside a handler (that would deadlock
+    -- the API's own callback into this process)
+    if plugin.RunPending then pcall(plugin.RunPending) end
+  end
+end
+
+-- False "update available" alert. PoB's update check (UpdateCheck.lua) hashes every
+-- installed file against the release manifest; our hook lines change
+-- Modules/Main.lua, so every check "finds" an update that only re-downloads
+-- Main.lua (and would wipe the hooks if applied). When a finished check stages
+-- nothing but Modules/Main.lua and the version number does not change, it is our
+-- own hook: hide the prompt. Real updates (any other file, or a new version) are
+-- left alone. Nothing on disk is changed here; this wraps launch:OnSubFinished in
+-- memory only.
+local function readAll(path)
+  local fh = io.open(path, "rb")
+  if not fh then return nil end
+  local text = fh:read("*a")
+  fh:close()
+  return text
+end
+
+local function onlyOurHook()
+  local root = (GetScriptPath and GetScriptPath()) or installRoot
+  root = tostring(root or ""):gsub("\\", "/"):gsub("/$", "") .. "/"
+  local ops = readAll(root .. "Update/opFile.txt")
+  if not ops then return false end
+  local moved = 0
+  for line in ops:gmatch("[^\r\n]+") do
+    local target = line:match('^move ".-" "(.-)"$')
+    if not target then return false end            -- a delete or anything else: real update
+    if target:sub(-12) == "manifest.xml" then
+      -- fine: the updater always rewrites the manifest
+    elseif target:sub(-16) == "Modules/Main.lua" then
+      moved = moved + 1
+    else
+      return false
+    end
+  end
+  if moved ~= 1 then return false end
+  local staged = readAll(root .. "Update/manifest.xml") or ""
+  local stagedVersion = staged:match('<Version[^>]-number="([^"]+)"')
+  return stagedVersion ~= nil and stagedVersion == tostring(launch.versionNumber)
+end
+
+if type(launch) == "table" and type(launch.OnSubFinished) == "function" and not _G.__POBLINK_UPDATE_WRAPPED then
+  _G.__POBLINK_UPDATE_WRAPPED = true
+  local originalFinished = launch.OnSubFinished
+  launch.OnSubFinished = function(self, id, ...)
+    local isUpdate = self.subScripts and self.subScripts[id] and self.subScripts[id].type == "UPDATE"
+    local results = { originalFinished(self, id, ...) }
+    if isUpdate and (self.updateAvailable == "normal" or self.updateAvailable == "basic") then
+      local okCheck, ours = pcall(onlyOurHook)
+      if okCheck and ours then
+        self.updateAvailable = nil
+        M.suppressedUpdates = (M.suppressedUpdates or 0) + 1
+        trace("update check flagged only our Main.lua hook; prompt hidden")
+      end
+    end
+    return unpack(results)
+  end
+end
+
+-- Keep PoB's frame loop running while its window is in the background.
+-- PoB's runtime (SimpleGraphic ui_main.cpp, Frame) skips OnFrame entirely when the
+-- window is not focused, the mouse is not over it, and no coroutine is suspended,
+-- so the bridge went deaf whenever PoB sat behind the browser. PoB's own
+-- Common.lua registers every coroutine.create() in coroutine._list(), and the
+-- runtime keeps frames running while any of them is suspended. One suspended
+-- coroutine of ours is enough; the pacing in PobLinkFrame keeps it cheap.
+if not _G.__POB2_KEEPAWAKE and coroutine and coroutine.create then
+  local co = coroutine.create(function() while true do coroutine.yield() end end)
+  coroutine.resume(co)
+  _G.__POB2_KEEPAWAKE = co
+  trace("keep-awake coroutine registered")
+end
+
+-- Fallback for a bridge started without the frame patch: wrap once.
+if not _G.__POB2_BRIDGE_WRAPPED and type(main.OnFrame) == "function" then
+  _G.__POB2_BRIDGE_WRAPPED = true
+  local originalOnFrame = main.OnFrame
+  main.OnFrame = function(...)
+    local results = { originalOnFrame(...) }
+    pcall(_G.PobLinkFrame)
+    return unpack(results)
+  end
+  trace("OnFrame wrapped (fallback; frame patch not present)")
+end
+
+if ConPrintf then
+  ConPrintf("PoBLink bridge %s listening on %s:%d", M.version, M.host, M.port)
+end
+
+-- Hooks written before the rename call the old global; keep them working.
+-- older hook lines call these names until `inject` rewrites them
+_G.PoeBuilderFrame = _G.PobLinkFrame
+_G.PobMcpFrame = _G.PobLinkFrame
+_G.PobLinkBridge = M
+return true

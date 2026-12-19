@@ -1,0 +1,56 @@
+# Release: push a tag vMAJOR.MINOR.PATCH (Semantic Versioning) whose section exists in
+# CHANGELOG.md (Keep a Changelog). The workflow runs the tests, builds PoBLink.exe and
+# publishes a GitHub release with that changelog section as its notes.
+name: release
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install ".[dev]" pyinstaller
+
+      - name: Check the tag matches the package version and the changelog
+        shell: python
+        run: |
+          import os, re, sys, tomllib
+          tag = os.environ["GITHUB_REF_NAME"].lstrip("v")
+          version = tomllib.load(open("pyproject.toml", "rb"))["project"]["version"]
+          if tag != version:
+              sys.exit(f"tag v{tag} does not match pyproject version {version}")
+          text = open("CHANGELOG.md", encoding="utf-8").read()
+          match = re.search(rf"^## \[{re.escape(tag)}\][^\n]*\n(.*?)(?=^## \[|\Z)", text, re.S | re.M)
+          if not match or not match.group(1).strip():
+              sys.exit(f"CHANGELOG.md has no section for [{tag}]")
+          open("release-notes.md", "w", encoding="utf-8").write(match.group(1).strip() + "\n")
+
+      - name: Test
+        run: python -m pytest -q
+
+      - name: Build PoBLink.exe
+        run: >
+          pyinstaller --noconfirm --onefile --noconsole --name PoBLink
+          --add-data "lua;lua"
+          --collect-submodules poblink_mcp
+          --collect-submodules mcp.server --collect-submodules uvicorn --collect-all pystray
+          packaging/poblink_mcp_exe.py
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$env:GITHUB_REF_NAME" dist/PoBLink.exe --title "$env:GITHUB_REF_NAME" --notes-file release-notes.md

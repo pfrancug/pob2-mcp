@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+	<Build className="Ranger" ascendClassName="Deadeye" level="90" mainSocketGroup="1" targetVersion="0_1" viewMode="TREE"/>
+	<Calcs/>
+	<Config activeConfigSet="1"/>
+	<Import exportParty="false" useGeneratedItemText="true"/>
+	<Items activeItemSet="1" showStatDifferences="true" weaponSet="1"/>
+	<Notes/>
+	<Party ShowAdvanceTools="false" append="false" destination="All"/>
+	<Skills activeSkillSet="1"/>
+	<Tree activeSpec="1"/>
+	<TreeView searchStr="" showStatDifferences="true" zoomLevel="5" zoomX="0" zoomY="0"/>
+</PathOfBuilding2>

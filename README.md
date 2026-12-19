@@ -1,0 +1,52 @@
+# PoBLink
+
+**Give your AI agent the keys to Path of Building.**
+
+Ask your agent "import my character and find me 300 more life", "which of these two
+helmets is better for me?", or "is my DPS against Uber bosses better with Martial
+Tempo or Fork?". It opens the build in the Path of Building you already use, tries the change and answers
+with **Path of Building's own numbers**. Nothing is guessed, and nothing is estimated
+by the AI.
+
+## What your agent can do
+
+* **Import your character from the game** in one step: passive tree, jewels, items,
+  skills and quest rewards, straight from your Path of Exile account.
+* **Read any build**: skills, gems, items, passives and every stat PoB calculates.
+* **Try before you change**: compare gear swaps, gem choices, passives or levels side
+  by side, or ten options at once ranked by DPS, life or anything else.
+* **Edit for real**, with undo: swap items, change gems, allocate passives, set the
+  level, flip config options such as boss type, quest rewards or "always moving".
+* **Find things**: gems, uniques, item mods with tiers, passives near your tree and the
+  exact path to reach them.
+* **Keep your builds tidy**: open, create, save, rename, move and delete builds and
+  folders in PoB's own build list, with backup copies before anything is overwritten.
+* **Share and import**: build codes and links from pobb.in, poe.ninja, Maxroll and the
+  other sites PoB supports.
+
+All of it runs on your own computer, next to Path of Building. Your builds never leave
+your machine unless you ask your agent to share one.
+
+## Get started
+
+You need Windows and [Path of Building Community (PoE2)](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2).
+
+1. Download **PoBLink.exe** from the [latest release](../../releases/latest) and run it.
+   In the window, click **Inject** to connect Path of Building (PoB restarts once).
+2. Click **Copy** next to the MCP link.
+3. Paste the link into your agent as an MCP server (any agent that accepts an MCP link
+   or URL, such as Claude, Cursor or VS Code).
+
+That's it. The dot in the window turns green when Path of Building is connected. The
+link works while PoBLink is running: closing the window keeps it in the tray, and
+right-clicking the tray icon lets you exit.
+
+## Tools
+
+40 tools in eight groups: control, build library, open build, compare, config,
+character import, build codes and game data. The full list: [docs/tools.md](docs/tools.md).
+
+## Licence
+
+[MIT](LICENSE). Not affiliated with or endorsed by Grinding Gear Games or the
+Path of Building Community.

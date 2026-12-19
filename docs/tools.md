@@ -1,0 +1,115 @@
+# MCP tools
+
+Every tool returns a JSON object. A failure is `{"error": "..."}` with the reason in
+plain words, never an exception and never an estimated number.
+
+**Version guard:** tools that change a build or a file refuse (and change nothing) when
+PoB was updated since the hooks were set up, or when PoB still runs an older bridge than
+the one installed; the message says to call `pob_inject` / `pob_restart`. Numbers come from
+Path of Building (`"source": "Path of Building"`); PoB's "no limit" (infinity) comes
+back as `null`.
+
+## Control
+
+| Tool | Does |
+|---|---|
+| `pob_status` | Hooks injected? PoB running? Bridge answering, switched on, clients, last command. Says what to do when something is missing. If a PoB update replaced `Main.lua`, it puts the hooks back by itself (never after a deliberate detach) and says PoB needs a restart. |
+| `pob_inject` | Adds or repairs the hook block in PoB's `Modules/Main.lua` (a backup copy is kept). Needs a PoB restart. |
+| `pob_detach` | Removes only our lines. Needs a PoB restart. |
+| `pob_start` | Starts PoB if it is closed and waits for the bridge. |
+| `pob_stop(force=false)` | Closes PoB like its close button. If PoB stays open (it asks about unsaved work), it is left open unless `force=true`, which kills it and loses unsaved work. |
+| `pob_restart(force=false)` | Stop, then start. |
+| `pob_version(check_latest=true)` | Installed version, version the hooks were applied to, latest GitHub release, whether a staged update is real or only our hook. |
+| `bridge_switch(on)` | Off: PoB stays open, the bridge refuses everything but status and the switch. Same as the switch in the PoBLink window. |
+
+## Library (PoB's build folder)
+
+Paths are relative to PoB's build folder (`Documents/Path of Building (PoE2)/Builds/`
+by default), with or without `.xml`; `..` is refused. PoB does the work, the same way
+its own build list does.
+
+| Tool | Does |
+|---|---|
+| `list_builds(folder="", recursive=true)` | Builds and folders with modification times, and which file is open. |
+| `open_build(path, discard_unsaved=false)` | Opens a saved build. Refuses when the open build has unsaved changes. |
+| `new_build(name, xml="", discard_unsaved=false)` | Opens a new empty build, or one from build XML. Unsaved until `save_build_as`. |
+| `save_build_as(path, overwrite=false)` | Saves the open build under a new path; creates folders; refuses to overwrite another build unless `overwrite=true`, which copies the old file to the backups first. |
+| `move_build(path, to)` | Renames or moves a saved build. |
+| `delete_build(path, confirm=false)` | Deletes a build file after copying it to the backups (`~/.poblink/backups`). Ask the user, then `confirm=true`. |
+| `create_folder(path)` / `delete_folder(path, confirm=false)` | Folder delete only works on empty folders. |
+
+## The open build
+
+| Tool | Does |
+|---|---|
+| `get_build` | File, name, class, ascendancy, level, unsaved flag, skill groups with gems, item per slot, passive count. |
+| `get_build_xml` | The XML PoB would save. |
+| `get_item(slot)` | Full item text in a slot, ready to edit and pass back. |
+| `get_stats(fields=None, xml="")` | PoB's output for the open build or for the XML given. Default is a headline set (damage, life, energy shield, effective health, resistances, attributes, ...); `["*"]` returns every key. |
+| `edit_build(changes, save=false)` | Applies changes to the open build in PoB, returns what changed and PoB's numbers before and after. Not written to disk unless `save=true`. |
+| `undo_edit` | Puts the open build back as it was before the last `edit_build` / `set_config` (20 steps, shared by every agent). Refuses if another build is open. An edit PoB does not take is rolled back automatically. |
+| `save_build` | PoB saves the open build to its file; a copy of the old file goes to `~/.poblink/backups`. |
+
+### Change shapes (for `edit_build` and `compare_changes`)
+
+```json
+{"type": "item", "slot": "Helmet", "text": "<item text as PoB shows it>"}
+{"type": "remove_item", "slot": "Ring 2"}
+{"type": "level", "value": 90}
+{"type": "allocate", "nodes": [12345]}        {"type": "deallocate", "nodes": [12345]}
+{"type": "config", "name": "enemyLevel", "value": 84}
+{"type": "add_gem", "group": 1, "name": "Martial Tempo", "level": 20, "quality": 0}
+{"type": "replace_gem", "group": 1, "index": 2, "name": "Lightning Arrow", "level": 20}
+{"type": "remove_gem", "group": 1, "index": 3}
+{"type": "main_group", "group": 2}
+```
+
+Groups and gem indexes are 1-based, as `get_build` lists them. Gem names are resolved
+by PoB's own gem data.
+
+## Compare (the open build is not touched)
+
+| Tool | Does |
+|---|---|
+| `compare_changes(changes, fields=None)` | PoB calculates a hidden copy of the open build with the changes applied; returns before, after, change and change in percent per stat. |
+| `compare_options(options, fields=None, sort_by="")` | Several alternatives at once, `{"name": [changes], ...}`; each calculated on a hidden copy, best first by `sort_by`. |
+| `compare_builds(a, b="open", fields=None)` | Two builds side by side; each is a library path or `"open"`. |
+
+## Game data (read live from PoB; nothing is stored in this project)
+
+Answers come from the game data your Path of Building has loaded, so they always match
+your PoB version. Every word of a query must match (case ignored).
+
+| Tool | Does |
+|---|---|
+| `find_gems(query="", support=None, in_description=false, limit=30)` | Gems by name, tags or type; `support` true/false narrows to supports or skills. |
+| `gem_info(name)` | Description, tags, skill types, requirements, max level; for supports, the skill types they need and exclude. |
+| `find_uniques(query="", slot="", full=false, limit=20)` | Uniques by name, base or mod text (current variant). `full` adds variants, requirements and item text usable in an `item` change. Right after PoB starts it may say the list is still loading. |
+| `find_mods(query="", item_type="", affix="", kind="", limit=30)` | Item mods with tier name, prefix/suffix, level and the item types that can roll them. |
+| `find_passives(query="", type="", ascendancy="", unallocated=false, limit=25)` | Passives by name or stat text. With a build open: allocated or not, points needed, nearest first. |
+| `passive_path(node)` | PoB's shortest path from the open build's tree to a passive (name or id): points and each node, ready for an `allocate` change. |
+
+## Config (the open build's Configuration tab)
+
+| Tool | Does |
+|---|---|
+| `list_config(query="", relevant_only=true, changed_only=false, limit=60)` | PoB's own option list (including quest rewards) with each option's var, label, section, current value, default, choices and short info. `changed_only` finds e.g. quest rewards switched off. |
+| `set_config(settings, save=false)` | `{"var": value, ...}`; values are checked against PoB's options (lists take value or label, tick boxes true/false). Applied like `edit_build`, with PoB's numbers before and after. |
+
+## Build codes and links
+
+| Tool | Does |
+|---|---|
+| `export_build_code(path="")` | The build code PoB's Import/Export tab would make, for the open build or a saved one. |
+| `import_build(code_or_link, name="Imported build", save_as="", discard_unsaved=false)` | Opens a build from a code or from a link to a site PoB knows (pobb.in, poe.ninja, Maxroll, pob.codes, poe2db, pastebin, rentry; PoB's own list decides). `save_as` also saves it. |
+| `share_build(site="pobb.in", confirm=false)` | Uploads the open build to a site from PoB's list and returns the public link. Ask the user first. |
+
+## Character import (PoB's Import tab)
+
+Works like PoB's own Import tab, through PoB's login to the Path of Exile API.
+
+| Tool | Does |
+|---|---|
+| `character_login` | Only needed when PoB is not logged in yet (PoB keeps the login): opens pathofexile.com in the browser, where **the user** logs in and allows Path of Building. |
+| `list_characters` | Name, class, level and league of every character on the account. |
+| `import_character(name, tree=true, items=true, new_build=true, save_as="", delete_jewels=true, delete_skills=true, delete_equipment=true, ignore_weapon_swap=false, discard_unsaved=false)` | Imports "Passive Tree and Jewels" and "Items and Skills" with the Import tab's tick boxes; PoB also sets the quest-reward config. By default into a new build named after the character, so no saved build changes; `new_build=false` imports into the open build (undoable). `save_as` saves it. When the game's API says to slow down, it waits as PoB says and retries. |

@@ -1,0 +1,478 @@
+-- PoBLink lookups ------------------------------------------------------------
+-- Read-only searches over the game data Path of Building already has loaded:
+-- gems, uniques, item mods and the passive tree. Nothing is copied to disk;
+-- every answer comes from PoB's own tables in memory (data.gems,
+-- main.uniqueDB, data.itemMods, the tree of the open build).
+--
+-- Loaded by bridge.lua, which passes its handler table in:
+--   dofile(".../lua/lookup.lua")(handlers)
+-- Commands: look_gems | look_gem | look_uniques | look_mods | look_passives |
+--           look_path | look_config | code_encode | code_decode | code_site
+------------------------------------------------------------------------------
+
+return function(handlers)
+
+local function lower(s) return tostring(s or ""):lower() end
+
+-- Every word of the query must appear somewhere in the haystack.
+local function matches(query, ...)
+  local q = lower(query)
+  if q == "" then return true end
+  local hay = lower(table.concat({ ... }, "\n"))
+  for word in q:gmatch("%S+") do
+    if not hay:find(word, 1, true) then return false end
+  end
+  return true
+end
+
+local function limitOf(req, default)
+  local n = tonumber(req.limit) or default
+  if n < 1 then n = 1 end
+  if n > 200 then n = 200 end
+  return n
+end
+
+local function sortedKeys(t)
+  local keys = {}
+  for k in pairs(t) do keys[#keys + 1] = k end
+  table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+  return keys
+end
+
+local function buildMode()
+  return main and main.modes and main.modes["BUILD"] or nil
+end
+
+-- The open build's tree spec (nil when no build is open).
+local function openSpec()
+  local bm = buildMode()
+  return bm and bm.spec or nil
+end
+
+local function currentTree()
+  local spec = openSpec()
+  if spec and spec.tree then return spec.tree end
+  if main and main.tree then
+    if latestTreeVersion and main.tree[latestTreeVersion] then return main.tree[latestTreeVersion] end
+    for _, tree in pairs(main.tree) do return tree end
+  end
+  error("Path of Building has no passive tree loaded")
+end
+
+-- ---------------------------------------------------------------- gems ----
+
+local skillTypeNames
+local function typeNames(types)
+  if type(types) ~= "table" then return nil end
+  if not skillTypeNames and type(SkillType) == "table" then
+    skillTypeNames = {}
+    for name, id in pairs(SkillType) do skillTypeNames[id] = name end
+  end
+  local out = {}
+  if #types > 0 then
+    -- a list (support requirements), possibly with AND/OR/NOT entries: keep the order
+    for _, id in ipairs(types) do
+      out[#out + 1] = (skillTypeNames and skillTypeNames[id]) or tostring(id)
+    end
+    return out
+  end
+  for id, on in pairs(types) do
+    if on then out[#out + 1] = (skillTypeNames and skillTypeNames[id]) or tostring(id) end
+  end
+  table.sort(out)
+  return out
+end
+
+local function gemSummary(gem)
+  local effect = gem.grantedEffect or {}
+  return {
+    name = gem.name,
+    id = gem.id,
+    type = gem.gemType,
+    support = effect.support and true or false,
+    tags = gem.tagString,
+    max_level = tonumber(gem.naturalMaxLevel),
+    tier = tonumber(gem.Tier),
+    requires = { str = tonumber(gem.reqStr), dex = tonumber(gem.reqDex), int = tonumber(gem.reqInt) },
+  }
+end
+
+local function findGem(name)
+  if type(name) ~= "string" or name == "" then error("give a gem name") end
+  if data.gems[name] then return data.gems[name] end
+  local want = lower(name)
+  for _, gem in pairs(data.gems) do
+    if lower(gem.name) == want or lower(gem.id) == want or lower(gem.variantId) == want then return gem end
+  end
+  local candidates = {}
+  for _, gem in pairs(data.gems) do
+    if lower(gem.name):find(want, 1, true) then candidates[#candidates + 1] = gem.name end
+  end
+  table.sort(candidates)
+  if #candidates == 1 then return findGem(candidates[1]) end
+  if #candidates > 0 then
+    error("several gems match '" .. name .. "': " .. table.concat(candidates, ", ", 1, math.min(#candidates, 15)))
+  end
+  error("no gem named '" .. name .. "'")
+end
+
+function handlers.look_gems(req)
+  local wantSupport = req.support
+  local out, total = {}, 0
+  local limit = limitOf(req, 30)
+  for _, key in ipairs(sortedKeys(data.gems)) do
+    local gem = data.gems[key]
+    local effect = gem.grantedEffect or {}
+    local isSupport = effect.support and true or false
+    if (wantSupport == nil or wantSupport == isSupport)
+        and matches(req.query, gem.name, gem.tagString, gem.gemType, req.in_description and effect.description or "") then
+      total = total + 1
+      out[#out + 1] = gemSummary(gem)
+    end
+  end
+  table.sort(out, function(a, b) return a.name < b.name end)
+  local trimmed = {}
+  for i = 1, math.min(limit, #out) do trimmed[i] = out[i] end
+  return { total = total, gems = trimmed }
+end
+
+function handlers.look_gem(req)
+  local gem = findGem(req.name)
+  local effect = gem.grantedEffect or {}
+  local info = gemSummary(gem)
+  info.description = effect.description
+  info.cast_time = effect.castTime
+  info.skill_types = typeNames(effect.skillTypes)
+  if effect.support then
+    info.supports_skill_types = typeNames(effect.requireSkillTypes)
+    info.excludes_skill_types = typeNames(effect.excludeSkillTypes)
+  end
+  local levels = 0
+  if type(effect.levels) == "table" then for _ in pairs(effect.levels) do levels = levels + 1 end end
+  info.levels_known = levels
+  local extra = {}
+  for _, other in ipairs(gem.additionalGrantedEffects or {}) do
+    if type(other) == "table" and other.name then extra[#extra + 1] = other.name end
+  end
+  if #extra > 0 then info.also_grants = extra end
+  return { gem = info }
+end
+
+-- ------------------------------------------------------------- uniques ----
+
+local function activeLines(item, lines)
+  local out = {}
+  for _, line in ipairs(lines or {}) do
+    local okVariant = not line.variantList or line.variantList[item.variant]
+    local okBase = not line.baseVariantList or line.baseVariantList[item.selectedBase or 1]
+    if okVariant and okBase and line.line then out[#out + 1] = line.line end
+  end
+  return out
+end
+
+local function uniqueSummary(item, full)
+  local req = item.requirements or {}
+  local info = {
+    name = item.title or item.name,
+    base = item.baseName,
+    type = item.type,
+    level = tonumber(req.level),
+    implicits = activeLines(item, item.implicitModLines),
+    mods = activeLines(item, item.explicitModLines),
+  }
+  if full then
+    info.requires = { str = req.str, dex = req.dex, int = req.int }
+    local variants = {}
+    for i, name in ipairs(item.variantList or {}) do variants[i] = name end
+    if #variants > 0 then info.variants = variants; info.current_variant = variants[item.variant] end
+    local text = item.raw or ""
+    if not text:find("^Rarity:") then text = "Rarity: UNIQUE\n" .. text end
+    info.text = text
+  end
+  return info
+end
+
+function handlers.look_uniques(req)
+  local list = main.uniqueDB and main.uniqueDB.list
+  if type(list) ~= "table" then error("Path of Building's unique list is not loaded") end
+  if main.uniqueDB.loading then
+    error("Path of Building is still loading its unique items (it does this in the background after starting); try again in a few seconds")
+  end
+  local out, total = {}, 0
+  local limit = limitOf(req, 20)
+  for _, key in ipairs(sortedKeys(list)) do
+    local item = list[key]
+    local typeOk = not req.slot or lower(item.type):find(lower(req.slot), 1, true)
+        or lower(item.baseName):find(lower(req.slot), 1, true)
+    if typeOk then
+      local text = req.in_mods == false and "" or table.concat(activeLines(item, item.explicitModLines), "\n")
+      if matches(req.query, item.title, item.baseName, item.type, text) then
+        total = total + 1
+        if #out < limit then out[#out + 1] = uniqueSummary(item, req.full) end
+      end
+    end
+  end
+  return { total = total, uniques = out }
+end
+
+-- ---------------------------------------------------------------- mods ----
+
+local function modText(mod)
+  local lines = {}
+  for i = 1, 20 do
+    if mod[i] == nil then break end
+    lines[#lines + 1] = tostring(mod[i])
+  end
+  return table.concat(lines, " / ")
+end
+
+local function modItemTypes(mod)
+  local out = {}
+  for i, key in ipairs(mod.weightKey or {}) do
+    local weight = (mod.weightVal or {})[i]
+    if weight and weight > 0 then out[#out + 1] = key end
+  end
+  return out
+end
+
+function handlers.look_mods(req)
+  local groups = data.itemMods
+  local kinds = {}
+  if req.kind then
+    local found
+    for name in pairs(groups) do if lower(name) == lower(req.kind) then found = name end end
+    if not found then error("no mod list called '" .. tostring(req.kind) .. "'; there are: " .. table.concat(sortedKeys(groups), ", ")) end
+    kinds = { found }
+  else
+    kinds = { "Item", "Jewel", "Flask", "Charm", "Runes", "Corruption", "Desecrated" }
+  end
+  local out, total = {}, 0
+  local limit = limitOf(req, 30)
+  for _, kind in ipairs(kinds) do
+    local mods = groups[kind] or {}
+    for _, id in ipairs(sortedKeys(mods)) do
+      local mod = mods[id]
+      local text = modText(mod)
+      local itemTypes = modItemTypes(mod)
+      local typeOk = not req.affix or lower(mod.type) == lower(req.affix)
+      local slotOk = true
+      if req.item_type then
+        slotOk = false
+        for _, key in ipairs(itemTypes) do
+          if lower(key):find(lower(req.item_type), 1, true) then slotOk = true break end
+        end
+      end
+      if typeOk and slotOk and matches(req.query, text, mod.affix, mod.group) then
+        total = total + 1
+        if #out < limit then
+          out[#out + 1] = {
+            id = id, list = kind, text = text, affix_name = mod.affix, affix = mod.type,
+            level = tonumber(mod.level), group = mod.group, item_types = itemTypes,
+          }
+        end
+      end
+    end
+  end
+  return { total = total, mods = out }
+end
+
+-- ------------------------------------------------------------- passives ----
+
+local SKIP_TYPES = { OnlyImage = true, ClassStart = true, AscendClassStart = true }
+
+local function nodeInfo(node, spec)
+  local info = {
+    id = node.id,
+    name = node.dn or node.name,
+    type = node.type,
+    stats = node.sd,
+    ascendancy = node.ascendancyName,
+  }
+  local live = spec and spec.nodes and spec.nodes[node.id]
+  if live then
+    info.allocated = live.alloc and true or false
+    if not live.alloc and live.pathDist and live.pathDist < 1000 then info.points_needed = live.pathDist end
+  end
+  return info
+end
+
+function handlers.look_passives(req)
+  local tree = currentTree()
+  local spec = openSpec()
+  local out, total = {}, 0
+  local limit = limitOf(req, 25)
+  local wantType = req.type and lower(req.type)
+  for _, id in ipairs(sortedKeys(tree.nodes)) do
+    local node = tree.nodes[id]
+    if type(node) == "table" and node.id and not SKIP_TYPES[node.type]
+        and (not wantType or lower(node.type) == wantType)
+        and (req.ascendancy == nil or lower(node.ascendancyName or "") == lower(req.ascendancy)
+             or (req.ascendancy == false and not node.ascendancyName))
+        and matches(req.query, node.dn or node.name, table.concat(node.sd or {}, "\n")) then
+      local info = nodeInfo(node, spec)
+      if not req.unallocated or info.allocated == false then
+        total = total + 1
+        out[#out + 1] = info
+      end
+    end
+  end
+  -- nearest first when a build is open, so "closest Life notable" is the top hit
+  table.sort(out, function(a, b)
+    local da, db = a.points_needed or (a.allocated and 0) or 9999, b.points_needed or (b.allocated and 0) or 9999
+    if da ~= db then return da < db end
+    return tostring(a.name) < tostring(b.name)
+  end)
+  local trimmed = {}
+  for i = 1, math.min(limit, #out) do trimmed[i] = out[i] end
+  return { total = total, passives = trimmed, build_open = spec ~= nil }
+end
+
+function handlers.look_path(req)
+  local spec = openSpec()
+  if not spec then error("no build is open in PoB; a path is counted from the open build's tree") end
+  local tree = spec.tree
+  local target = tree.nodes[tonumber(req.node) or -1]
+  if not target then
+    local want, best = lower(req.node), nil
+    for _, node in pairs(tree.nodes) do
+      if type(node) == "table" and lower(node.dn or node.name) == want then
+        local live = spec.nodes[node.id]
+        local dist = live and (live.alloc and 0 or live.pathDist) or 9999
+        if not best or dist < best.dist then best = { node = node, dist = dist } end
+      end
+    end
+    target = best and best.node
+  end
+  if not target then error("no passive called '" .. tostring(req.node) .. "' (give its name or id)") end
+  local live = spec.nodes[target.id]
+  if live.alloc then
+    return { node = nodeInfo(target, spec), allocated = true, points_needed = 0, path = {} }
+  end
+  if not live.path or not live.pathDist or live.pathDist >= 1000 then
+    return { node = nodeInfo(target, spec), allocated = false, reachable = false,
+             reason = "not reachable from the allocated tree (another class's start or an ascendancy you do not have)" }
+  end
+  local path = {}
+  for i = #live.path, 1, -1 do
+    local step = live.path[i]
+    path[#path + 1] = { id = step.id, name = step.dn or step.name, type = step.type, stats = step.sd }
+  end
+  return { node = nodeInfo(target, spec), allocated = false, reachable = true,
+           points_needed = live.pathDist, path = path }
+end
+
+
+-- -------------------------------------------------------------- config ----
+
+local function plain(text)
+  if type(text) == "function" then
+    local ok, value = pcall(text)
+    text = ok and value or ""
+  end
+  return (tostring(text or ""):gsub("%^x%x%x%x%x%x%x", ""):gsub("%^%d", ""))
+end
+
+-- PoB's own option list (the module ConfigTab requires, with the quest rewards).
+local function configOptions()
+  local list = package.loaded["Modules.ConfigOptions"]
+  if type(list) ~= "table" then list = require("Modules.ConfigOptions") end
+  return list
+end
+
+function handlers.look_config(req)
+  local bm = buildMode()
+  if not bm or not bm.configTab then error("no build is open in PoB; config belongs to a build") end
+  local tab = bm.configTab
+  local wanted
+  if type(req.vars) == "table" then
+    wanted = {}
+    for _, var in ipairs(req.vars) do wanted[var] = true end
+  end
+  local out, total, section = {}, 0, nil
+  local limit = limitOf(req, 60)
+  for _, opt in ipairs(configOptions()) do
+    if opt.section then section = opt.section end
+    if opt.var and opt.type ~= "text" and (not wanted or wanted[opt.var]) then
+      local control = tab.varControls and tab.varControls[opt.var]
+      -- "relevant": PoB shows the option for this build (ifCond, ifSkill, ... hold)
+      local relevant = true
+      if control and type(control.shown) == "function" then
+        local ok, shown = pcall(control.shown)
+        relevant = not ok or (shown and true or false)
+      elseif control and control.shown == false then
+        relevant = false
+      end
+      local value = tab.input[opt.var]
+      local default = opt.defaultState
+      if opt.defaultIndex and opt.list and opt.list[opt.defaultIndex] then default = opt.list[opt.defaultIndex].val end
+      local changed = value ~= nil and value ~= default and not (opt.type == "check" and default == nil and value == false)
+      local label = plain(opt.label)
+      if (wanted or ((not req.relevant_only or relevant) and (not req.changed_only or changed)))
+          and matches(req.query, label, opt.var, section) then
+        total = total + 1
+        if #out < limit then
+          local item = { var = opt.var, label = label, section = section, type = opt.type,
+                         value = value, default = default, relevant = relevant }
+          if type(opt.tooltip) == "string" then
+            local tip = plain(opt.tooltip):gsub("%s+", " ")
+            item.info = #tip > 200 and (tip:sub(1, 197) .. "...") or tip
+          end
+          if opt.list then
+            item.options = {}
+            for i, entry in ipairs(opt.list) do item.options[i] = { value = entry.val, label = plain(entry.label) } end
+          end
+          out[#out + 1] = item
+        end
+      end
+    end
+  end
+  return { total = total, options = out }
+end
+
+
+-- ---------------------------------------------------------- build codes ----
+-- Build codes exactly as PoB's Import/Export tab makes and reads them, and
+-- PoB's own list of build sites (how a link maps to its raw-code address).
+
+local function toCode(xml)
+  return (common.base64.encode(Deflate(xml)):gsub("+", "-"):gsub("/", "_"))
+end
+
+function handlers.code_encode(req)
+  if type(req.xml) == "string" and req.xml ~= "" then
+    return { code = toCode(req.xml) }
+  end
+  local bm = buildMode()
+  if not bm or not bm.SaveDB then error("no build is open in PoB") end
+  return { code = toCode(bm:SaveDB("code")), name = bm.buildName }
+end
+
+function handlers.code_decode(req)
+  local code = tostring(req.code or ""):gsub("%s", "")
+  if code == "" then error("give a build code") end
+  local xml = Inflate(common.base64.decode(code:gsub("-", "+"):gsub("_", "/")))
+  if not xml or xml == "" or not xml:find("<PathOfBuilding") then
+    error("that is not a Path of Building build code")
+  end
+  return { xml = xml }
+end
+
+function handlers.code_site(req)
+  local sites = buildSites and buildSites.websiteList
+  if type(sites) ~= "table" then error("Path of Building's build-site list is not loaded") end
+  local link = tostring(req.link or ""):gsub("^%s+", ""):gsub("%s+$", "")
+  local names = {}
+  for _, site in ipairs(sites) do
+    names[#names + 1] = site.label
+    if req.label and lower(site.label) == lower(req.label) then
+      return { label = site.label, post_url = site.postUrl, post_fields = site.postFields, code_out = site.codeOut }
+    end
+    if link ~= "" and site.matchURL and link:match(site.matchURL) then
+      return { label = site.label, download_url = "https://" .. link:gsub("^https?://", ""):gsub(site.regexURL, site.downloadURL) }
+    end
+  end
+  if req.label then error("PoB knows no build site '" .. tostring(req.label) .. "'; it knows: " .. table.concat(names, ", ")) end
+  return { label = nil, sites = names }
+end
+
+end

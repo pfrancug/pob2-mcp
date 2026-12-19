@@ -1,0 +1,84 @@
+"""The MCP server's tool list and argument passing (no PoB needed)."""
+
+from __future__ import annotations
+
+import asyncio
+
+from poblink_mcp import server
+
+LOOKUPS = {"find_gems", "gem_info", "find_uniques", "find_mods", "find_passives", "passive_path"}
+
+
+def _tool_names():
+    return {tool.name for tool in asyncio.run(server.mcp.list_tools())}
+
+
+def test_lookup_tools_are_registered():
+    assert LOOKUPS <= _tool_names()
+
+
+def test_lookups_send_only_given_arguments(monkeypatch):
+    sent = {}
+
+    def fake_request(command, timeout=20.0, **params):
+        sent.update(command=command, **params)
+        return {"total": 0, "gems": []}
+
+    monkeypatch.setattr(server, "_request", fake_request)
+    assert server.find_gems("cold", limit=5) == {"total": 0, "gems": []}
+    assert sent == {"command": "look_gems", "query": "cold", "in_description": False, "limit": 5}
+
+
+def test_bridge_unreachable_is_reported_not_raised(monkeypatch):
+    from poblink_mcp.live import BridgeClosedError
+
+    def closed(*_args, **_kwargs):
+        raise BridgeClosedError("closed")
+
+    monkeypatch.setattr(server, "_request", closed)
+    assert "not reachable" in server.find_passives("life")["error"]
+
+
+def test_config_values_are_checked_against_pob_options():
+    import pytest
+
+    tick = {"var": "conditionMoving", "type": "check"}
+    assert server._config_value(tick, "yes") is True
+    assert server._config_value(tick, False) is False
+    with pytest.raises(ValueError):
+        server._config_value(tick, "maybe")
+    boss = {"var": "enemyIsBoss", "type": "list",
+            "options": [{"value": "None", "label": "No"}, {"value": "Uber", "label": "Uber Pinnacle Boss"}]}
+    assert server._config_value(boss, "uber pinnacle boss") == "Uber"
+    assert server._config_value(boss, "Uber") == "Uber"
+    with pytest.raises(ValueError, match="choose one of"):
+        server._config_value(boss, "banana")
+    assert server._config_value({"var": "x", "type": "count"}, "84") == 84
+
+
+def test_undo_steps_are_kept_newest_last(tmp_path, monkeypatch):
+    from poblink_mcp import undo
+
+    monkeypatch.setattr(undo, "UNDO_DIR", tmp_path / "undo")
+    monkeypatch.setattr(undo, "KEEP", 3)
+    assert undo.peek() is None
+    for n in range(5):
+        undo.push(f"<x{n}/>", file="a.xml", name="a", changes=[n])
+    assert undo.count() == 3
+    assert undo.peek()["xml"] == "<x4/>"
+    undo.pop()
+    assert undo.peek()["changes"] == [3]
+
+
+def test_rate_limit_wait_reads_pobs_message(monkeypatch):
+    import time
+
+    slept = []
+    monkeypatch.setattr(time, "sleep", lambda s: slept.append(s))
+    assert server._wait_out_rate_limit({"status": "Requests are being sent too fast, try again in 5 seconds."})
+    assert slept == [6]
+    assert not server._wait_out_rate_limit({"status": "Character list successfully retrieved."})
+
+
+def test_character_tools_are_registered():
+    assert {"character_login", "list_characters", "import_character"} <= _tool_names()

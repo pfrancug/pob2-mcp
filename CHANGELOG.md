@@ -1,0 +1,35 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-19
+
+### Added
+
+- MCP server that drives the Path of Building (PoE2) installed on your computer; every
+  number comes from Path of Building's own calculation.
+- Window with the connection status, the MCP link to paste into an agent, and Path of
+  Building controls (start, restart, bridge on/off, inject, detach, version check).
+  Closing it minimises to the tray (can be turned off); the link works while the app runs.
+- "PoBLink" button inside Path of Building with the same status and an on/off switch.
+- Build library tools: list, open, create, save as, move and delete builds and folders,
+  with backup copies before a delete or overwrite.
+- Open-build tools: read skills, items, passives and stats; edit items, gems, level,
+  passives and config; undo; save.
+- Compare tools: before/after for a set of changes, many options at once ranked by a
+  stat, two builds side by side.
+- Config tools: Path of Building's configuration options, including quest rewards.
+- Character import from the game through Path of Building's Import tab.
+- Build codes and links: export, import from the sites Path of Building supports, share.
+- Game-data lookups read live from Path of Building: gems, uniques, item mods,
+  passives and the path to a passive.
+- Version guard and automatic re-injection after a Path of Building update.
+- Release workflow building a standalone Windows executable.
+
+[Unreleased]: https://github.com/pfrancug/poblink-mcp/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/pfrancug/poblink-mcp/releases/tag/v0.1.0

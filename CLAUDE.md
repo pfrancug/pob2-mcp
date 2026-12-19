@@ -1,0 +1,62 @@
+# CLAUDE.md
+
+Guide for agents working on this code. User-facing docs: `README.md` and
+`docs/tools.md` (tools only, no internals). Open work is in `docs/todo.md`, a local
+file that is never committed and never mentioned in other docs.
+
+## Rules
+
+1. **Path of Building is the only source of numbers.** Never add a calculation, never
+   estimate a value; if PoB cannot answer, return the reason.
+2. **Never change PoB's own code** beyond the hook block `control.inject()` writes into
+   `Modules/Main.lua`. PoB install: `%APPDATA%\Path of Building Community (PoE2)`.
+3. **The user's builds** (`Documents\Path of Building (PoE2)\Builds\`) are
+   changed only through explicit library/edit tools. Tests and probes must not modify
+   them: hash before and after.
+4. **Test against the running PoB** (`poblink status`, then call the tools), not only
+   with pytest.
+5. Plain language in anything a user sees. No game data is stored in the repo.
+
+## How it works
+
+* **Hook.** PoB has no plugin API. `inject` adds one marked block to `Modules/Main.lua`:
+  a frame-hook line in `main:OnFrame` (`if _G.PobLinkFrame then pcall(_G.PobLinkFrame) end`)
+  and `pcall(dofile, ...)` lines for `lua/bridge.lua` and `lua/plugin/main.lua` before
+  `return main`. `inject` strips and re-applies (repairs after PoB updates, refuses if
+  PoB's layout changed); `detach` removes only our lines. Backups and one pristine copy
+  per PoB version go to `.state/backups/`. `control.auto_reinject()` (used by
+  `pob_status`, the window and the version guard) re-adds hooks a PoB update removed,
+  never after a deliberate detach.
+* **False update prompt.** PoB's updater hashes installed files, so the hooked
+  `Main.lua` looks like an update at the same version. The bridge wraps
+  `launch:OnSubFinished` in memory and hides the prompt only when the staged update is
+  just `Modules/Main.lua` at the same version.
+* **Bridge** (`lua/bridge.lua`, version string checked by the version guard): TCP
+  `127.0.0.1:49571`, one JSON object per line, polled each frame. Commands: `ping`,
+  `info`, `read`, `write`, `save`, `reload`, `calc` (hidden build object), `wi_*`
+  (what-if with PoB's fast calculator), `lib_*` (build folder via `main.buildPath`, `..`
+  refused, unsaved-change guard), `enable`/`disable`, `eval` (debug, CPU-limited),
+  `quit`. It loads `lua/lookup.lua` (`look_*` game-data searches over PoB's loaded
+  tables, `look_config`, `code_*` build codes and PoB's build-site list) and
+  `lua/character.lua` (`char_*`: drives PoB's Import tab). Result keys `id`/`ok` come
+  back as `result_id`/`result_ok`. Status and log: `.state/bridge-status.txt`, `.state/bridge.log`.
+* **Plugin** (`lua/plugin/main.lua`): the "PoBLink" button in PoB's build tab (status,
+  on/off, build summary).
+* **Python** (`src/poblink_mcp`): `server.py` MCP tools; `control.py` inject/detach/start/
+  stop/restart/version; `app.py` the window (tkinter, closes to a pystray tray icon,
+  settings in `.state/app-settings.json`); `agents.py` the HTTP link server
+  (127.0.0.1:49572) and desktop shortcut; `undo.py` edit history in `.state/undo/`;
+  `live*.py` bridge client and verified push; `pob_calc.py`, `pob_whatif.py`; the
+  byte-faithful file layer `xmlio.py`, `parser.py`, `models.py`, `api.py`, `itemtext.py`,
+  `validation.py`, `diff.py` (PoB's `"nil"` values mean "not set").
+
+## Working here
+
+* Python: `.venv\Scripts\python.exe` (3.14), package installed editable: `pip install -e ".[dev]"`.
+* Tests: `.venv\Scripts\python -m pytest`.
+* CLI: `poblink serve [--transport streamable-http] [--port N] | app | shortcut | status |
+  inject | detach | start | stop | restart | version | parse | validate | diff`.
+* Changes to `lua/*.lua` need a PoB restart (`poblink restart`) to load; test new Lua
+  first with the bridge's `eval` (`dofile` the file into a fresh table). The MCP server
+  must be restarted by its client.
+* Runtime state is in `.state/` (ignored).

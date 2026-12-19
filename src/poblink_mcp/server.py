@@ -1,0 +1,874 @@
+"""The MCP server: Path of Building (PoE2) as tools for an LLM.
+
+Every number a tool returns is Path of Building's own: builds are calculated by the
+running PoB through the bridge (``lua/bridge.lua``). When PoB is not reachable a
+tool says so; it never estimates.
+
+Run it with ``poblink serve`` (stdio). Tool groups:
+
+* control  - status, inject/detach the hooks, start/stop/restart PoB, bridge on/off,
+             PoB version
+* library  - list, open, create, save as, move and delete builds and folders, done
+             by PoB itself in its own build folder
+* build    - read the open build, its stats, skills and items; edit it (swap an item,
+             change gems, level, passives, config); save it
+* compare  - what-if: PoB's numbers before and after a set of changes, or for two
+             saved builds, without touching the open build
+* game data - search gems, uniques, item mods and passives, and passive paths, read
+             live from PoB (no game data is stored in this project)
+"""
+
+from __future__ import annotations
+
+import math
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from mcp.server.mcpserver import MCPServer
+
+from . import control, live_edit, live_gems, undo
+from .api import Build
+from .exceptions import PoB2Error
+from .live import Bridge, BridgeCommandError, LiveError, LiveSession, backup_build_file
+from .live_validate import resolve_gem
+from .pob_calc import PoBCalcError, PoBUnavailable, calculate
+
+INSTRUCTIONS = """Drive Path of Building (PoE2), the build planner for Path of Exile 2.
+All numbers come from Path of Building itself; never estimate one. If a tool says
+PoB is not reachable, call pob_status, then pob_inject / pob_start as it advises.
+Edits change the build open in PoB but are not written to disk until save_build
+or save_build_as. Deleting builds or folders needs confirm=true: ask the user first."""
+
+mcp = MCPServer(name="poblink", instructions=INSTRUCTIONS)
+
+#: the stats get_stats returns unless asked for others (keys of PoB's mainOutput)
+HEADLINE = [
+    "TotalDPS", "CombinedDPS", "FullDPS", "AverageHit", "Speed", "CritChance",
+    "Life", "EnergyShield", "Mana", "Spirit", "TotalEHP", "Armour", "Evasion",
+    "FireResist", "ColdResist", "LightningResist", "ChaosResist",
+    "BlockChance", "MovementSpeedMod", "Str", "Dex", "Int",
+]
+
+
+# ---------------------------------------------------------------------------
+# helpers
+# ---------------------------------------------------------------------------
+
+
+def _clean(value: Any) -> Any:
+    """JSON-safe: non-finite numbers become None (PoB uses inf for 'no limit')."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    if isinstance(value, dict):
+        return {k: _clean(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_clean(v) for v in value]
+    return value
+
+
+def _request(command: str, timeout: float = 20.0, **params: Any) -> Dict[str, Any]:
+    with Bridge(timeout=timeout) as bridge:
+        reply = bridge.request(command, timeout=timeout, **params)
+    return {k: v for k, v in reply.items() if k not in ("id", "ok")}
+
+
+def _pick(output: Dict[str, float], fields: Optional[List[str]]) -> Dict[str, Any]:
+    if fields == ["*"]:
+        return _clean(dict(output))
+    keys = fields or HEADLINE
+    return _clean({key: output[key] for key in keys if key in output})
+
+
+def _calc(xml: str, fields: Optional[List[str]] = None) -> Dict[str, Any]:
+    result = calculate(xml, groups=False)
+    return {"stats": _pick(result.output, fields), "level": result.level, "class": result.class_name,
+            "ascendancy": result.ascendancy, "main_skill_group": result.main_group}
+
+
+def _open_xml() -> str:
+    with Bridge() as bridge:
+        return bridge.read()
+
+
+def _library_file(path: str) -> str:
+    """XML of a saved build, by its path inside PoB's build folder (read-only)."""
+    root = _request("lib_list", recursive=False)["root"]
+    rel = path.replace("\\", "/").lstrip("/")
+    if ".." in rel:
+        raise ValueError("path must stay inside PoB's build folder")
+    if not rel.lower().endswith(".xml"):
+        rel += ".xml"
+    return (Path(root) / rel).read_text(encoding="utf-8")
+
+
+def _item_text(text: str) -> str:
+    """Item text as PoB shows it: one stripped line per row (the XML indents them)."""
+    return "\n".join(line.strip() for line in str(text).strip().splitlines())
+
+
+def _apply_changes(build: Build, changes: List[Dict[str, Any]], bridge: Optional[Bridge] = None) -> List[Any]:
+    """Apply change dicts to a parsed build (in memory). See edit_build for the shapes."""
+    done: List[Any] = []
+    for change in changes:
+        kind = change.get("type")
+        if kind == "item":
+            done.append(live_edit.set_item(build, change["slot"], _item_text(change["text"])))
+        elif kind == "remove_item":
+            done.append(live_edit.remove_item(build, change["slot"]))
+        elif kind == "level":
+            done.append(live_edit.set_level(build, int(change["value"])))
+        elif kind == "config":
+            done.append(live_edit.set_config(build, change["name"], change["value"]))
+        elif kind in ("allocate", "deallocate"):
+            fn = build.allocate if kind == "allocate" else build.deallocate
+            nodes = [int(n) for n in change["nodes"]]
+            done.append({kind: [n for n in nodes if fn(n)]})
+        elif kind in ("add_gem", "replace_gem"):
+            if bridge is None:
+                raise ValueError("gem changes need Path of Building running")
+            gem = resolve_gem(bridge, change["name"])
+            options = {"level": change.get("level"), "quality": change.get("quality")}
+            if kind == "add_gem":
+                done.append(live_gems.add_gem(build, int(change["group"]), gem, position=change.get("position"),
+                                              **options))
+            else:
+                done.append(live_gems.replace_gem(build, int(change["group"]), int(change["index"]), gem,
+                                                  **options))
+        elif kind == "remove_gem":
+            done.append(live_gems.remove_gem(build, int(change["group"]), int(change["index"])))
+        elif kind == "main_group":
+            done.append(live_gems.set_main_group(build, int(change["group"])))
+        else:
+            raise ValueError(f"unknown change type {kind!r}")
+    return done
+
+
+def _delta(before: Dict[str, Any], after: Dict[str, Any]) -> Dict[str, Any]:
+    out = {}
+    for key in sorted(set(before) | set(after)):
+        a, b = before.get(key), after.get(key)
+        row: Dict[str, Any] = {"before": a, "after": b}
+        if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+            row["change"] = b - a
+            if a:
+                row["change_percent"] = round((b - a) / abs(a) * 100, 2)
+        out[key] = row
+    return out
+
+
+def _safe(fn, *args: Any, **kwargs: Any) -> Dict[str, Any]:
+    try:
+        return _clean(fn(*args, **kwargs))
+    except BridgeCommandError as exc:
+        return {"error": f"Path of Building refused: {exc}"}
+    except (PoBUnavailable, LiveError) as exc:
+        return {"error": f"Path of Building is not reachable: {exc}",
+                "hint": "call pob_status; PoB may be closed, the hooks missing, or the bridge switched off"}
+    except (PoBCalcError, PoB2Error, ValueError, KeyError, FileNotFoundError, RuntimeError) as exc:
+        return {"error": str(exc)}
+    except Exception as exc:  # noqa: BLE001 - a tool answers, it does not crash the server
+        return {"error": f"{type(exc).__name__}: {exc}"}
+
+
+# ---------------------------------------------------------------------------
+# control
+# ---------------------------------------------------------------------------
+
+
+@mcp.tool()
+def pob_status() -> Dict[str, Any]:
+    """Is PoB running, are our hooks injected, is the bridge answering and switched on?"""
+    def run() -> Dict[str, Any]:
+        repaired = control.auto_reinject()
+        result = control.status()
+        if repaired:
+            result["auto_reinjected"] = repaired["message"]
+        if result["bridge_listening"]:
+            try:
+                ping = _request("ping", timeout=5)
+                result["bridge"] = {k: ping.get(k) for k in ("bridge", "enabled", "clients", "last_cmd",
+                                                              "last_cmd_at", "app", "lookups")}
+                on_disk = control.bridge_file_version()
+                if on_disk and ping.get("bridge") != on_disk:
+                    result["reason"] = (f"PoB runs bridge {ping.get('bridge')} but {on_disk} is installed; "
+                                        "restart PoB (pob_restart) to load it")
+            except LiveError as exc:
+                result["bridge"] = {"error": str(exc)}
+        return result
+    return _safe(run)
+
+
+def _guard() -> None:
+    """Refuse changes when PoB and our hooks or bridge are out of step (version guard)."""
+    repaired = control.auto_reinject()
+    if repaired:
+        raise RuntimeError(repaired["message"] + "; nothing was changed")
+    info = control.version(check_latest=False)
+    applied, installed = info.get("hooks_applied_to"), info.get("installed")
+    if applied and installed and applied != installed:
+        raise RuntimeError(f"Path of Building was updated ({applied} -> {installed}) since the hooks were set "
+                           "up; call pob_inject, then pob_restart. Nothing was changed")
+    on_disk = control.bridge_file_version()
+    if on_disk and control.port_open():
+        running = _request("ping", timeout=5).get("bridge")
+        if running and running != on_disk:
+            raise RuntimeError(f"PoB runs an older bridge ({running}, installed {on_disk}); call pob_restart "
+                               "first. Nothing was changed")
+
+
+def _backup_library_file(path: str) -> Optional[str]:
+    """Copy a build from PoB's build folder aside before it is deleted or overwritten."""
+    try:
+        source = Path(_request("lib_list", recursive=False)["root"]) / (
+            path if path.lower().endswith(".xml") else path + ".xml")
+    except (KeyError, LiveError):
+        return None
+    if not source.is_file():
+        return None
+    return str(backup_build_file(source))
+
+
+@mcp.tool()
+def pob_inject() -> Dict[str, Any]:
+    """Add or repair the PoBLink hooks in PoB's Modules/Main.lua. Takes effect after a PoB restart."""
+    return _safe(control.inject)
+
+
+@mcp.tool()
+def pob_detach() -> Dict[str, Any]:
+    """Remove the PoBLink hooks from PoB's Modules/Main.lua. Takes effect after a PoB restart."""
+    return _safe(control.detach)
+
+
+@mcp.tool()
+def pob_start() -> Dict[str, Any]:
+    """Start Path of Building if it is not running, and wait for the bridge."""
+    return _safe(control.start)
+
+
+@mcp.tool()
+def pob_stop(force: bool = False) -> Dict[str, Any]:
+    """Close Path of Building. PoB asks about unsaved work; force=true kills it (unsaved work is lost)."""
+    return _safe(control.stop, force=force)
+
+
+@mcp.tool()
+def pob_restart(force: bool = False) -> Dict[str, Any]:
+    """Close and start Path of Building again (needed after pob_inject / pob_detach)."""
+    return _safe(control.restart, force=force)
+
+
+@mcp.tool()
+def pob_version(check_latest: bool = True) -> Dict[str, Any]:
+    """Installed PoB version, the version the hooks were applied to, and the latest release on GitHub."""
+    return _safe(control.version, check_latest=check_latest)
+
+
+@mcp.tool()
+def bridge_switch(on: bool) -> Dict[str, Any]:
+    """Switch the bridge on or off. Off: PoB stays open but refuses every build command."""
+    return _safe(_request, "enable" if on else "disable")
+
+
+# ---------------------------------------------------------------------------
+# library (PoB's build folder)
+# ---------------------------------------------------------------------------
+
+
+@mcp.tool()
+def list_builds(folder: str = "", recursive: bool = True) -> Dict[str, Any]:
+    """Builds and folders in PoB's build folder (paths are relative to it)."""
+    def run() -> Dict[str, Any]:
+        reply = _request("lib_list", folder=folder, recursive=recursive)
+        for entry in reply.get("entries", []):
+            stamp = entry.pop("modified", None)  # Windows FILETIME (100 ns since 1601)
+            if isinstance(stamp, (int, float)) and stamp > 0:
+                entry["modified"] = datetime.fromtimestamp(stamp / 1e7 - 11644473600).isoformat(timespec="seconds")
+        return reply
+    return _safe(run)
+
+
+@mcp.tool()
+def open_build(path: str, discard_unsaved: bool = False) -> Dict[str, Any]:
+    """Open a saved build in PoB, e.g. path="guides/Ice Shot". Refuses if the open build has unsaved changes."""
+    return _safe(_request, "lib_open", path=path, discard=discard_unsaved)
+
+
+@mcp.tool()
+def new_build(name: str = "Unnamed build", xml: str = "", discard_unsaved: bool = False) -> Dict[str, Any]:
+    """Open a new build in PoB: empty, or from build XML. Not saved until save_build_as."""
+    return _safe(_request, "lib_new", name=name, xml=xml or None, discard=discard_unsaved)
+
+
+@mcp.tool()
+def save_build_as(path: str, overwrite: bool = False) -> Dict[str, Any]:
+    """Save the open build under a new path in PoB's build folder, e.g. "my builds/Ice Shot v2".
+    With overwrite=true an existing file is copied to the backups first."""
+    def run() -> Dict[str, Any]:
+        _guard()
+        backup = _backup_library_file(path) if overwrite else None
+        result = _request("lib_save_as", path=path, overwrite=overwrite)
+        return {**result, "backup": backup} if backup else result
+    return _safe(run)
+
+
+@mcp.tool()
+def move_build(path: str, to: str) -> Dict[str, Any]:
+    """Rename or move a saved build inside PoB's build folder."""
+    def run() -> Dict[str, Any]:
+        _guard()
+        return _request("lib_move", path=path, to=to)
+    return _safe(run)
+
+
+@mcp.tool()
+def delete_build(path: str, confirm: bool = False) -> Dict[str, Any]:
+    """Delete a saved build file; a copy goes to the backups. Ask the user, then pass confirm=true."""
+    if not confirm:
+        return {"error": "not deleted: ask the user, then pass confirm=true (a backup copy is kept)"}
+
+    def run() -> Dict[str, Any]:
+        _guard()
+        backup = _backup_library_file(path)
+        return {**_request("lib_delete", path=path), "backup": backup}
+    return _safe(run)
+
+
+@mcp.tool()
+def create_folder(path: str) -> Dict[str, Any]:
+    """Create a folder in PoB's build folder."""
+    return _safe(_request, "lib_new_folder", path=path)
+
+
+@mcp.tool()
+def delete_folder(path: str, confirm: bool = False) -> Dict[str, Any]:
+    """Delete an empty folder in PoB's build folder. Ask the user, then pass confirm=true."""
+    if not confirm:
+        return {"error": "not deleted: ask the user, then pass confirm=true"}
+    return _safe(_request, "lib_delete_folder", path=path)
+
+
+# ---------------------------------------------------------------------------
+# the open build
+# ---------------------------------------------------------------------------
+
+
+@mcp.tool()
+def get_build() -> Dict[str, Any]:
+    """The open build: file, name, class, ascendancy, level, unsaved changes, skill groups and item slots."""
+    def run() -> Dict[str, Any]:
+        with LiveSession() as session:
+            info = session.info()
+            build = Build.loads(session.read_xml())
+        items = {}
+        for slot, item_id in build.items.slots().items():
+            item = build.items.get_item(slot) if item_id not in ("0", "") else None
+            if item is not None:
+                items[slot] = " / ".join(x for x in (getattr(item, "name", None), getattr(item, "base_type", None)) if x)
+        return {"info": info.raw, "skills": live_gems.read_skill_groups(build),
+                "items": items, "passive_nodes": len(build.tree.nodes())}
+    return _safe(run)
+
+
+@mcp.tool()
+def get_build_xml() -> Dict[str, Any]:
+    """The open build as the XML PoB would save."""
+    return _safe(lambda: {"xml": _open_xml()})
+
+
+@mcp.tool()
+def get_item(slot: str) -> Dict[str, Any]:
+    """The full item text in a slot of the open build (e.g. "Helmet", "Weapon 1", "Ring 2")."""
+    def run() -> Dict[str, Any]:
+        item = Build.loads(_open_xml()).items.get_item(slot)
+        return {"slot": slot, "text": _item_text(item.raw_text) if item else None}
+    return _safe(run)
+
+
+@mcp.tool()
+def get_stats(fields: Optional[List[str]] = None, xml: str = "") -> Dict[str, Any]:
+    """PoB's numbers for the open build (or for build XML you pass).
+
+    fields: keys of PoB's output (e.g. ["TotalDPS", "Life"]); default is a headline
+    set; ["*"] returns everything.
+    """
+    return _safe(lambda: {"source": "Path of Building", **_calc(xml or _open_xml(), fields)})
+
+
+@mcp.tool()
+def edit_build(changes: List[Dict[str, Any]], save: bool = False) -> Dict[str, Any]:
+    """Apply changes to the open build in PoB, then return PoB's new numbers.
+
+    Each change is one of:
+      {"type": "item", "slot": "Helmet", "text": "<full item text>"}
+      {"type": "remove_item", "slot": "Ring 2"}
+      {"type": "level", "value": 90}
+      {"type": "allocate" | "deallocate", "nodes": [12345, ...]}
+      {"type": "config", "name": "enemyLevel", "value": 84}
+      {"type": "add_gem", "group": 1, "name": "Martial Tempo", "level": 20, "quality": 0}
+      {"type": "replace_gem", "group": 1, "index": 2, "name": "...", "level": 20}
+      {"type": "remove_gem", "group": 1, "index": 3}
+      {"type": "main_group", "group": 2}
+    Groups and indexes are 1-based (see get_build). save=true also writes the file.
+    """
+    def run() -> Dict[str, Any]:
+        _guard()
+        with LiveSession() as session:
+            original = session.read_xml()
+            before = _calc(original)["stats"]
+            build = Build.loads(original)
+            applied = _apply_changes(build, changes, session.bridge)
+            info = session.info()
+            try:
+                pushed = session.push(build, save=save)
+            except Exception:
+                _rollback(session, original)
+                raise
+            snapshot = undo.push(original, file=info.file, name=info.name, changes=applied)
+            after = _calc(session.read_xml())["stats"]
+        return {"applied": applied, "saved": bool(pushed.saved), "notes": pushed.notes,
+                "undo": f"undo_edit restores the build as it was (step {snapshot})",
+                "stats": _delta(before, after)}
+    return _safe(run)
+
+
+def _rollback(session: LiveSession, original: str) -> None:
+    """Put the build back after a failed push, so a half-applied edit never stays."""
+    try:
+        session.push(Build.loads(original), save=False, verify=False)
+    except Exception:  # noqa: BLE001 - the original error is the one to report
+        pass
+
+
+@mcp.tool()
+def undo_edit() -> Dict[str, Any]:
+    """Undo the last edit_build / set_config on the open build (several steps are kept).
+
+    Restores the build as it was before that edit, in PoB; not written to disk.
+    Refuses if a different build is open now.
+    """
+    def run() -> Dict[str, Any]:
+        step = undo.peek()
+        if step is None:
+            return {"error": "nothing to undo"}
+        _guard()
+        with LiveSession() as session:
+            info = session.info()
+            if (info.file or None) != (step.get("file") or None):
+                return {"error": f"the last edit was made to {step.get('name') or 'another build'}, "
+                                 f"but {info.name or 'a different build'} is open now; open that build first"}
+            current = session.read_xml()
+            before = _calc(current)["stats"]
+            session.push(Build.loads(step["xml"]), save=False)
+            undo.pop()
+            after = _calc(session.read_xml())["stats"]
+        return {"undone": step.get("changes"), "steps_left": undo.count(), "stats": _delta(before, after)}
+    return _safe(run)
+
+
+@mcp.tool()
+def save_build() -> Dict[str, Any]:
+    """Write the open build to its file (PoB's own save; a backup copy is kept)."""
+    def run() -> Dict[str, Any]:
+        _guard()
+        with LiveSession() as session:
+            return session.save()
+    return _safe(run)
+
+
+# ---------------------------------------------------------------------------
+# compare (never touches the open build)
+# ---------------------------------------------------------------------------
+
+
+@mcp.tool()
+def compare_changes(changes: List[Dict[str, Any]], fields: Optional[List[str]] = None) -> Dict[str, Any]:
+    """What-if: PoB's numbers for the open build before and after `changes` (same shapes as edit_build).
+
+    The open build is not changed; PoB calculates a hidden copy.
+    """
+    def run() -> Dict[str, Any]:
+        with Bridge() as bridge:
+            xml = bridge.read()
+            build = Build.loads(xml)
+            applied = _apply_changes(build, changes, bridge)
+        before = _calc(xml, fields)["stats"]
+        after = _calc(build.to_xml(), fields)["stats"]
+        return {"source": "Path of Building", "applied": applied, "stats": _delta(before, after)}
+    return _safe(run)
+
+
+@mcp.tool()
+def compare_options(options: Dict[str, List[Dict[str, Any]]], fields: Optional[List[str]] = None,
+                    sort_by: str = "") -> Dict[str, Any]:
+    """Try several alternatives at once: {"option name": [changes...], ...} (shapes as edit_build).
+
+    PoB calculates each on a hidden copy of the open build; nothing is changed. Returns
+    the current numbers and each option's numbers and difference, best first when
+    sort_by names a stat (e.g. "CombinedDPS", "Life").
+    """
+    def run() -> Dict[str, Any]:
+        with Bridge() as bridge:
+            xml = bridge.read()
+            variants = {}
+            for name, changes in options.items():
+                build = Build.loads(xml)
+                variants[name] = (_apply_changes(build, changes, bridge), build.to_xml())
+        current = _calc(xml, fields)["stats"]
+        results = []
+        for name, (applied, variant_xml) in variants.items():
+            stats = _calc(variant_xml, fields)["stats"]
+            results.append({"option": name, "applied": applied, "stats": _delta(current, stats)})
+        if sort_by:
+            def key(row: Dict[str, Any]) -> float:
+                value = row["stats"].get(sort_by, {}).get("after")
+                return value if isinstance(value, (int, float)) else float("-inf")
+            results.sort(key=key, reverse=True)
+        return {"source": "Path of Building", "current": current, "options": results}
+    return _safe(run)
+
+
+@mcp.tool()
+def compare_builds(a: str, b: str = "open", fields: Optional[List[str]] = None) -> Dict[str, Any]:
+    """PoB's numbers for two builds side by side. Each is a path in PoB's build folder, or "open"."""
+    def run() -> Dict[str, Any]:
+        first = _calc(_open_xml() if a == "open" else _library_file(a), fields)
+        second = _calc(_open_xml() if b == "open" else _library_file(b), fields)
+        return {"source": "Path of Building", "a": a, "b": b, "stats": _delta(first["stats"], second["stats"])}
+    return _safe(run)
+
+
+# ---------------------------------------------------------------------------
+# game data (read live from PoB's own tables; nothing is stored here)
+# ---------------------------------------------------------------------------
+
+
+def _look(command: str, **params: Any) -> Dict[str, Any]:
+    return _safe(_request, command, **{k: v for k, v in params.items() if v is not None})
+
+
+@mcp.tool()
+def find_gems(query: str = "", support: Optional[bool] = None, in_description: bool = False,
+              limit: int = 30) -> Dict[str, Any]:
+    """Search PoB's skill and support gems by name, tags or type ("cold projectile", "minion").
+
+    support=true for supports only, false for skills only. Every word must match.
+    """
+    return _look("look_gems", query=query, support=support, in_description=in_description, limit=limit)
+
+
+@mcp.tool()
+def gem_info(name: str) -> Dict[str, Any]:
+    """One gem from PoB's data: description, tags, skill types, requirements, max level;
+    for supports, the skill types they support."""
+    return _look("look_gem", name=name)
+
+
+@mcp.tool()
+def find_uniques(query: str = "", slot: str = "", full: bool = False, limit: int = 20) -> Dict[str, Any]:
+    """Search PoB's unique items by name, base or mod text ("minion", "spirit").
+
+    slot narrows by item type or base ("ring", "bow", "body armour"). full=true adds
+    variants, requirements and the item text, which edit_build's item change accepts.
+    """
+    return _look("look_uniques", query=query, slot=slot or None, full=full, limit=limit)
+
+
+@mcp.tool()
+def find_mods(query: str = "", item_type: str = "", affix: str = "", kind: str = "",
+              limit: int = 30) -> Dict[str, Any]:
+    """Search the item mods PoB knows ("maximum life", "attack speed"), with tiers and levels.
+
+    item_type: e.g. "ring", "boots", "bow"; affix: "Prefix" or "Suffix"; kind: the mod
+    list (Item, Jewel, Flask, Charm, Runes, Corruption, Desecrated, ...; default: those).
+    """
+    return _look("look_mods", query=query, item_type=item_type or None, affix=affix or None,
+                 kind=kind or None, limit=limit)
+
+
+@mcp.tool()
+def find_passives(query: str = "", type: str = "", ascendancy: str = "", unallocated: bool = False,
+                  limit: int = 25) -> Dict[str, Any]:
+    """Search the passive tree by name or stat text ("life", "projectile speed").
+
+    type: "Notable", "Keystone", "Normal" or "Socket"; ascendancy: an ascendancy name.
+    With a build open, each result says whether it is allocated and how many points it
+    needs, nearest first.
+    """
+    return _look("look_passives", query=query, type=type or None, ascendancy=ascendancy or None,
+                 unallocated=unallocated, limit=limit)
+
+
+@mcp.tool()
+def passive_path(node: str) -> Dict[str, Any]:
+    """The shortest path PoB finds from the open build's tree to a passive (name or id):
+    the points needed and every node on the way. Allocate them with edit_build."""
+    return _look("look_path", node=node)
+
+
+# ---------------------------------------------------------------------------
+# build codes and links (PoB's own format and build-site list)
+# ---------------------------------------------------------------------------
+
+
+def _http(url: str, data: Optional[bytes] = None) -> str:
+    import urllib.request
+
+    request = urllib.request.Request(url, data=data, headers={"User-Agent": "poblink"})
+    if data is not None:
+        request.add_header("Content-Type", "application/x-www-form-urlencoded")
+    import urllib.error
+
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310 - https sites from PoB's list
+            return response.read().decode("utf-8", errors="replace").strip()
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            raise ValueError(f"the site has no build at {url} (it may have been removed or the link is wrong)") from exc
+        raise ValueError(f"the site answered {exc.code} {exc.reason} for {url}") from exc
+    except urllib.error.URLError as exc:
+        raise ValueError(f"could not reach {url}: {exc.reason}") from exc
+
+
+def _code_from(code_or_link: str) -> str:
+    text = code_or_link.strip()
+    if not text.lower().startswith(("http://", "https://")):
+        return text
+    site = _request("code_site", link=text)
+    if not site.get("download_url"):
+        raise ValueError("Path of Building does not know that site; it reads links from: "
+                         + ", ".join(site.get("sites") or []))
+    return _http(site["download_url"])
+
+
+@mcp.tool()
+def export_build_code(path: str = "") -> Dict[str, Any]:
+    """The build code (as PoB's Import/Export tab makes it) for the open build, or for a
+    saved build given its path in PoB's build folder. Paste it into PoB or a build site."""
+    def run() -> Dict[str, Any]:
+        if path:
+            return {"path": path, **_request("code_encode", xml=_library_file(path))}
+        return _request("code_encode")
+    return _safe(run)
+
+
+@mcp.tool()
+def import_build(code_or_link: str, name: str = "Imported build", save_as: str = "",
+                 discard_unsaved: bool = False) -> Dict[str, Any]:
+    """Open a build from a build code or a link from a build site PoB knows (pobb.in,
+    poe.ninja, Maxroll, pob.codes, poe2db, pastebin, ...). It opens as a new build in PoB;
+    save_as also saves it into PoB's build folder (e.g. "guides/Ice Shot")."""
+    def run() -> Dict[str, Any]:
+        code = _code_from(code_or_link)
+        xml = _request("code_decode", code=code)["xml"]
+        opened = _request("lib_new", name=name, xml=xml, discard=discard_unsaved)
+        result: Dict[str, Any] = {"opened": opened}
+        if save_as:
+            result["saved"] = _request("lib_save_as", path=save_as)
+        with Bridge() as bridge:
+            result["build"] = {k: v for k, v in bridge.info().items() if k in ("name", "class", "ascendancy", "level")}
+        return result
+    return _safe(run)
+
+
+@mcp.tool()
+def share_build(site: str = "pobb.in", confirm: bool = False) -> Dict[str, Any]:
+    """Upload the open build to a build site and return its public link (as PoB's
+    Export does). Anyone with the link can see the build: ask the user, then pass confirm=true."""
+    if not confirm:
+        return {"error": "not uploaded: the link is public; ask the user, then pass confirm=true"}
+
+    def run() -> Dict[str, Any]:
+        target = _request("code_site", label=site)
+        if not target.get("post_url"):
+            raise ValueError(f"PoB has no upload address for {site}")
+        code = _request("code_encode")["code"]
+        reply = _http(target["post_url"], data=(target.get("post_fields") or "").encode() + code.encode())
+        return {"site": target["label"], "link": (target.get("code_out") or "") + reply}
+    return _safe(run)
+
+
+# ---------------------------------------------------------------------------
+# character import (PoB's own Import tab, its login and the game's API)
+# ---------------------------------------------------------------------------
+
+
+def _wait_import_tab(done, timeout: float = 45.0) -> Dict[str, Any]:
+    """Poll PoB's Import tab until done(status) is true; PoB works in the background."""
+    import time
+
+    deadline = time.monotonic() + timeout
+    status = _request("char_status")
+    while not done(status):
+        if time.monotonic() > deadline:
+            raise RuntimeError(f"Path of Building did not finish in time: {status.get('status')}")
+        time.sleep(0.4)
+        status = _request("char_status")
+    return status
+
+
+def _wait_out_rate_limit(status: Dict[str, Any]) -> bool:
+    """The game's API limits how often PoB may ask; PoB says how long to wait."""
+    import re
+    import time
+
+    match = re.search(r"try again in (\d+) seconds", str(status.get("status") or ""))
+    if not match:
+        return False
+    time.sleep(min(int(match.group(1)), 60) + 1)
+    return True
+
+
+def _character_list() -> Dict[str, Any]:
+    status = _wait_import_tab(lambda st: st["mode"] not in ("AUTHENTICATION",) or not st["logged_in"], 10)
+    if not status["logged_in"]:
+        raise RuntimeError("not logged in to the Path of Exile API: call character_login, let the user log in "
+                           "on pathofexile.com in the browser, then try again")
+    for _attempt in range(3):
+        if status["mode"] == "SELECTCHAR":
+            break
+        _request("char_list")
+        status = _wait_import_tab(lambda st: not st["busy"] and st["mode"] != "DOWNLOADCHARLIST")
+        _wait_out_rate_limit(status)
+    if status["mode"] != "SELECTCHAR":
+        raise RuntimeError(f"Path of Building could not get the character list: {status.get('status')}")
+    return status
+
+
+@mcp.tool()
+def character_login() -> Dict[str, Any]:
+    """Log Path of Building in to the Path of Exile API (needed once for character import;
+    PoB keeps the login). Opens pathofexile.com in the user's browser: the user must log
+    in there and allow Path of Building. Then call list_characters."""
+    return _safe(_request, "char_login")
+
+
+@mcp.tool()
+def list_characters() -> Dict[str, Any]:
+    """The characters on the logged-in Path of Exile account (name, class, level, league),
+    fetched by Path of Building's Import tab."""
+    def run() -> Dict[str, Any]:
+        status = _character_list()
+        return {"characters": status.get("characters", []), "status": status.get("status")}
+    return _safe(run)
+
+
+@mcp.tool()
+def import_character(name: str, tree: bool = True, items: bool = True, new_build: bool = True,
+                     save_as: str = "", delete_jewels: bool = True, delete_skills: bool = True,
+                     delete_equipment: bool = True, ignore_weapon_swap: bool = False,
+                     discard_unsaved: bool = False) -> Dict[str, Any]:
+    """Import a character from the game, as PoB's Import tab does ("Passive Tree and Jewels",
+    "Items and Skills", the same tick boxes). PoB also sets the quest-reward config from it.
+
+    new_build=true (default) opens a fresh build named after the character first, so no
+    saved build is touched; false imports into the open build (undo_edit can revert it).
+    save_as saves the result into PoB's build folder (e.g. "imports/MyChar"). Needs
+    character_login once.
+    """
+    def run() -> Dict[str, Any]:
+        _guard()
+        original = None
+        if new_build:
+            _request("lib_new", name=name, discard=discard_unsaved)
+        else:
+            with LiveSession() as session:
+                original, info = session.read_xml(), session.info()
+        status = _character_list()
+        names = {c["name"].lower(): c for c in status.get("characters", [])}
+        if name.lower() not in names:
+            raise ValueError(f"no character called {name!r}; the account has: "
+                             + ", ".join(c["name"] for c in status.get("characters", [])))
+        steps = []
+        for part, wanted in (("tree", tree), ("items", items)):
+            if not wanted:
+                continue
+            for _attempt in range(3):
+                started = _request("char_import", name=name, part=part, delete_jewels=delete_jewels,
+                                   delete_skills=delete_skills, delete_equipment=delete_equipment,
+                                   ignore_weapon_swap=ignore_weapon_swap)
+                finished = _wait_import_tab(lambda st: not st["busy"])
+                if (finished.get("last_import") or {}).get("done") or not _wait_out_rate_limit(finished):
+                    break
+                _character_list()  # a rate-limited import leaves the tab without its list
+            record = finished.get("last_import") or {}
+            if not record.get("done"):
+                raise RuntimeError(f"Path of Building could not import the {part}: {finished.get('status')}")
+            steps.append({"part": part, "character": started.get("character"), "pob_says": finished.get("status")})
+        result: Dict[str, Any] = {"imported": steps, "character": names[name.lower()]}
+        if original is not None:
+            undo.push(original, file=info.file, name=info.name, changes=[{"import_character": name}])
+            result["undo"] = "undo_edit restores the build as it was before the import"
+        if save_as:
+            result["saved"] = _request("lib_save_as", path=save_as)
+        result["stats"] = _calc(_open_xml())["stats"]
+        return result
+    return _safe(run)
+
+
+# ---------------------------------------------------------------------------
+# config (PoB's Configuration tab of the open build)
+# ---------------------------------------------------------------------------
+
+
+@mcp.tool()
+def list_config(query: str = "", relevant_only: bool = True, changed_only: bool = False,
+                limit: int = 60) -> Dict[str, Any]:
+    """The open build's Configuration options as PoB lists them: quest rewards, enemy
+    (boss, level, resistances), charges, conditions ("always moving", "on full life"), ...
+
+    Each has var (pass it to set_config), label, section, value, default and, for lists,
+    the options. relevant_only keeps what PoB shows for this build; changed_only keeps
+    options that differ from the default (e.g. quest rewards switched off).
+    """
+    return _look("look_config", query=query, relevant_only=relevant_only, changed_only=changed_only, limit=limit)
+
+
+def _config_value(option: Dict[str, Any], value: Any) -> Any:
+    kind = option.get("type")
+    if kind == "check":
+        if isinstance(value, str):
+            if value.lower() not in ("true", "false", "yes", "no", "on", "off", "1", "0"):
+                raise ValueError(f"{option['var']} is a tick box: give true or false")
+            return value.lower() in ("true", "yes", "on", "1")
+        return bool(value)
+    if kind == "list":
+        for entry in option.get("options") or []:
+            if value == entry["value"] or str(value).lower() in (str(entry["value"]).lower(), entry["label"].lower()):
+                return entry["value"]
+        choices = ", ".join(f"{e['label']} ({e['value']})" for e in option.get("options") or [])
+        raise ValueError(f"{option['var']} has no option {value!r}; choose one of: {choices}")
+    if kind in ("count", "integer", "countAllowZero", "float"):
+        number = float(value)
+        return int(number) if number.is_integer() else number
+    return value
+
+
+@mcp.tool()
+def set_config(settings: Dict[str, Any], save: bool = False) -> Dict[str, Any]:
+    """Change Configuration options of the open build, e.g.
+    {"enemyIsBoss": "Uber", "conditionMoving": true, "questAct 1ClearfellBeira": true}.
+
+    Keys are vars from list_config; list options take their value or label. Returns
+    PoB's numbers before and after. Not written to disk unless save=true.
+    """
+    def changes() -> List[Dict[str, Any]]:
+        known = _request("look_config", vars=list(settings), limit=200)
+        options = {option["var"]: option for option in known.get("options", [])}
+        unknown = [var for var in settings if var not in options]
+        if unknown:
+            raise ValueError(f"PoB has no config option {', '.join(unknown)}; use list_config to find the var")
+        return [{"type": "config", "name": var, "value": _config_value(options[var], value)}
+                for var, value in settings.items()]
+    prepared = _safe(lambda: {"changes": changes()})
+    if "error" in prepared:
+        return prepared
+    return edit_build(prepared["changes"], save=save)
+
+
+def run(transport: str = "stdio", port: int = 49572) -> None:
+    if transport == "stdio":
+        mcp.run("stdio")
+    else:
+        mcp.run(transport, host="127.0.0.1", port=port)  # type: ignore[arg-type]

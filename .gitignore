@@ -1,0 +1,32 @@
+# Python
+.venv/
+venv/
+api/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.coverage
+
+# runtime state: Main.lua backups, install state, bridge status and log
+.state/
+
+
+# secrets
+.env
+.env.*
+
+# OS / editor
+.DS_Store
+Thumbs.db
+desktop.ini
+*.tmp
+*.bak
+
+# local notes, never committed
+docs/todo.md
+*.cmd
+*.spec

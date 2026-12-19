@@ -1,0 +1,385 @@
+"""Skill-group and gem primitives for the live-PoB path.
+
+Pure XML manipulation on a parsed :class:`poblink_mcp.api.Build`; nothing here talks to
+PoB or the network, so the same code runs in a dry run, a test, or right before
+``LiveSession.push``.
+
+The element shape matches what ``Classes/SkillsTab.lua`` reads and writes:
+
+    <Skill enabled="true" includeInFullDPS="false" label="Group 1"
+           set1="true" set2="true" set3="true"
+           mainActiveSkill="1" mainActiveSkillCalcs="1">
+      <Gem nameSpec="Fireball" skillId="FireballPlayer"
+           gemId="Metadata/Items/Gem/SkillGemFireball" variantId="Fireball"
+           level="20" quality="0" enabled="true" enableGlobal1="true"
+           enableGlobal2="false" count="1" corrupted="false" corruptLevel="0"/>
+    </Skill>
+
+PoB resolves a gem by ``gemId`` (against ``data.gemsByGameId``) and falls back to
+``skillId`` (against ``data.skills``); a gem that resolves to neither is dropped
+silently, which is why callers must pass a *resolved* gem record (see
+:func:`poblink_mcp.live_validate.resolve_gem`) rather than a bare name.
+
+Indices are **1-based everywhere** (group 1 = first ``<Skill>``, gem 1 = first
+``<Gem>`` in that group), matching how PoB talks about socket groups.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Dict, List, Optional
+
+from lxml import etree
+
+from .api import Build
+from .exceptions import EditError, NotFoundError
+from .xmlio import append_child, set_attribute
+
+__all__ = [
+    "read_skill_groups",
+    "gem_element",
+    "create_group",
+    "add_gem",
+    "replace_gem",
+    "remove_gem",
+    "set_gem",
+    "set_main_group",
+    "set_active_skill_set",
+]
+
+_SKILL_ATTR_DEFAULTS = {
+    "enabled": "true",
+    "includeInFullDPS": "false",
+    "set1": "true",
+    "set2": "true",
+    "set3": "true",
+    "mainActiveSkill": "1",
+    "mainActiveSkillCalcs": "1",
+}
+
+_GEM_ATTR_DEFAULTS = {
+    "quality": "0",
+    "enabled": "true",
+    "enableGlobal1": "true",
+    "enableGlobal2": "false",
+    "count": "1",
+    "corrupted": "false",
+    "corruptLevel": "0",
+}
+
+
+# ---------------------------------------------------------------------------
+# helpers
+# ---------------------------------------------------------------------------
+
+
+def _touch(build: Build) -> None:
+    build._touch()  # noqa: SLF001 - documented internal
+
+
+def _skills_section(build: Build) -> etree._Element:
+    return build.document.ensure_section("Skills")
+
+
+def _skill_sets(build: Build) -> List[etree._Element]:
+    return [child for child in _skills_section(build) if child.tag == "SkillSet"]
+
+
+def _active_set(build: Build, create: bool = False) -> Optional[etree._Element]:
+    section = _skills_section(build)
+    active_id = section.get("activeSkillSet") or "1"
+    sets = _skill_sets(build)
+    for element in sets:
+        if (element.get("id") or "") == active_id:
+            return element
+    if sets:
+        return sets[0]
+    if not create:
+        return None
+    element = append_child(section, etree.Element("SkillSet"))
+    element.set("id", active_id)
+    element.set("title", "Default")
+    _touch(build)
+    return element
+
+
+def _groups(build: Build) -> List[etree._Element]:
+    active = _active_set(build)
+    if active is None:
+        return []
+    return [child for child in active if child.tag == "Skill"]
+
+
+def _group_at(build: Build, group: int) -> etree._Element:
+    groups = _groups(build)
+    index = _check_index(group, len(groups), "skill group")
+    return groups[index - 1]
+
+
+def _gems(group_element: etree._Element) -> List[etree._Element]:
+    return [child for child in group_element if child.tag == "Gem"]
+
+
+def _gem_at(group_element: etree._Element, gem: int) -> etree._Element:
+    gems = _gems(group_element)
+    index = _check_index(gem, len(gems), "gem")
+    return gems[index - 1]
+
+
+def _check_index(value: Any, count: int, what: str) -> int:
+    try:
+        index = int(value)
+    except (TypeError, ValueError):
+        raise EditError(f"{what} index must be a whole number, got {value!r}") from None
+    if index < 1 or index > count:
+        raise NotFoundError(
+            f"no {what} {index}: this build has {count} {what}(s) (indices are 1-based)"
+        )
+    return index
+
+
+def _bool(value: Any, default: bool = True) -> bool:
+    if value is None:
+        return default
+    return bool(value)
+
+
+def _int_or_none(value: Any) -> Optional[int]:
+    if value is None or value == "":
+        return None
+    try:
+        return int(float(value))
+    except (TypeError, ValueError):
+        return None
+
+
+# ---------------------------------------------------------------------------
+# read
+# ---------------------------------------------------------------------------
+
+
+def _gem_dict(element: etree._Element, index: int) -> Dict[str, Any]:
+    return {
+        "index": index,
+        "name": element.get("nameSpec") or "",
+        "level": _int_or_none(element.get("level")),
+        "quality": _int_or_none(element.get("quality")) or 0,
+        "enabled": (element.get("enabled") or "true") == "true",
+        "gem_id": element.get("gemId"),
+        "variant_id": element.get("variantId"),
+        "skill_id": element.get("skillId"),
+        "corrupted": (element.get("corrupted") or "false") == "true",
+    }
+
+
+def read_skill_groups(build: Build) -> Dict[str, Any]:
+    """Skill sets, their groups and every gem, as plain JSON-able data."""
+    section = _skills_section(build)
+    active_id = section.get("activeSkillSet") or "1"
+    build_element = build.document.ensure_section("Build")
+    main_group = _int_or_none(build_element.get("mainSocketGroup")) or 1
+
+    sets_payload: List[Dict[str, Any]] = []
+    for skill_set in _skill_sets(build):
+        groups_payload: List[Dict[str, Any]] = []
+        for group_index, group in enumerate(
+            [child for child in skill_set if child.tag == "Skill"], start=1
+        ):
+            gems = [_gem_dict(gem, position) for position, gem in enumerate(_gems(group), start=1)]
+            groups_payload.append(
+                {
+                    "index": group_index,
+                    "label": group.get("label") or "",
+                    "enabled": (group.get("enabled") or "true") == "true",
+                    "main": group_index == main_group,
+                    "main_active_skill": _int_or_none(group.get("mainActiveSkill")) or 1,
+                    "include_in_full_dps": (group.get("includeInFullDPS") or "false") == "true",
+                    "gem_count": len(gems),
+                    "gems": gems,
+                }
+            )
+        sets_payload.append(
+            {
+                "id": skill_set.get("id"),
+                "title": skill_set.get("title") or "",
+                "active": (skill_set.get("id") or "") == active_id,
+                "groups": groups_payload,
+            }
+        )
+
+    active_groups = next((entry["groups"] for entry in sets_payload if entry["active"]), [])
+    return {
+        "active_skill_set": active_id,
+        "main_socket_group": main_group,
+        "skill_sets": sets_payload,
+        "groups": active_groups,
+        "gem_count": sum(group["gem_count"] for group in active_groups),
+    }
+
+
+# ---------------------------------------------------------------------------
+# write
+# ---------------------------------------------------------------------------
+
+
+def gem_element(gem: Dict[str, Any], *, level: Optional[int] = None, quality: Optional[int] = None,
+                enabled: Optional[bool] = None) -> etree._Element:
+    """Build a ``<Gem>`` from a resolved gem record (see live_validate.resolve_gem)."""
+    if not gem or not gem.get("gem_id"):
+        raise EditError("gem record is missing its gemId; resolve the gem through PoB data first")
+
+    element = etree.Element("Gem")
+    element.set("nameSpec", str(gem.get("name") or gem.get("nameSpec") or ""))
+    element.set("gemId", str(gem["gem_id"]))
+    if gem.get("variant_id"):
+        element.set("variantId", str(gem["variant_id"]))
+    if gem.get("skill_id"):
+        element.set("skillId", str(gem["skill_id"]))
+    element.set("level", str(int(level if level is not None else gem.get("default_level") or gem.get("max_level") or 20)))
+    element.set("quality", str(int(quality if quality is not None else 0)))
+    element.set("enabled", "true" if _bool(enabled, True) else "false")
+    for name, default in _GEM_ATTR_DEFAULTS.items():
+        if name not in ("quality", "enabled"):
+            element.set(name, default)
+    return element
+
+
+def create_group(build: Build, label: Optional[str] = None, *, enabled: bool = True) -> Dict[str, Any]:
+    """Append a new socket group to the active skill set."""
+    active = _active_set(build, create=True)
+    assert active is not None
+    group = etree.Element("Skill")
+    for name, default in _SKILL_ATTR_DEFAULTS.items():
+        group.set(name, default)
+    group.set("enabled", "true" if enabled else "false")
+    groups = [child for child in active if child.tag == "Skill"]
+    group.set("label", label if label is not None else f"Group {len(groups) + 1}")
+    append_child(active, group)
+    _touch(build)
+    index = len(groups) + 1
+    return {"field": "skill_group", "added": index, "label": group.get("label")}
+
+
+def add_gem(
+    build: Build,
+    group: int,
+    gem: Dict[str, Any],
+    *,
+    level: Optional[int] = None,
+    quality: Optional[int] = None,
+    position: Optional[int] = None,
+    enabled: Optional[bool] = None,
+) -> Dict[str, Any]:
+    """Insert a gem into a group; ``position`` is 1-based, append when omitted."""
+    group_element = _group_at(build, group)
+    element = gem_element(gem, level=level, quality=quality, enabled=enabled)
+    gems = _gems(group_element)
+    if position is None or position > len(gems):
+        append_child(group_element, element)
+        inserted = len(gems) + 1
+    else:
+        index = _check_index(position, max(len(gems), 1), "gem position")
+        gems[index - 1].addprevious(element)
+        inserted = index
+    _touch(build)
+    return {
+        "field": f"skill_group[{group}].gem",
+        "added": inserted,
+        "name": element.get("nameSpec"),
+        "group": group,
+    }
+
+
+def replace_gem(
+    build: Build,
+    group: int,
+    index: int,
+    gem: Dict[str, Any],
+    *,
+    level: Optional[int] = None,
+    quality: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Swap the gem in ``index`` for another, keeping its position."""
+    group_element = _group_at(build, group)
+    existing = _gem_at(group_element, index)
+    old_name = existing.get("nameSpec")
+    old_level = existing.get("level")
+    element = gem_element(gem, level=level, quality=quality)
+    existing.addprevious(element)
+    group_element.remove(existing)
+    _touch(build)
+    return {
+        "field": f"skill_group[{group}].gem[{index}]",
+        "old": old_name,
+        "new": element.get("nameSpec"),
+        "level_before": _int_or_none(old_level),
+        "level_after": _int_or_none(element.get("level")),
+    }
+
+
+def remove_gem(build: Build, group: int, index: int) -> Dict[str, Any]:
+    group_element = _group_at(build, group)
+    existing = _gem_at(group_element, index)
+    name = existing.get("nameSpec")
+    group_element.remove(existing)
+    _touch(build)
+    return {"field": f"skill_group[{group}].gem[{index}]", "removed": name, "group": group}
+
+
+def set_gem(
+    build: Build,
+    group: int,
+    index: int,
+    *,
+    level: Optional[int] = None,
+    quality: Optional[int] = None,
+    enabled: Optional[bool] = None,
+) -> Dict[str, Any]:
+    if level is None and quality is None and enabled is None:
+        raise EditError("set_gem needs at least one of level, quality, enabled")
+    element = _gem_at(_group_at(build, group), index)
+    before = {
+        "level": _int_or_none(element.get("level")),
+        "quality": _int_or_none(element.get("quality")),
+        "enabled": (element.get("enabled") or "true") == "true",
+    }
+    if level is not None:
+        element.set("level", str(int(level)))
+    if quality is not None:
+        element.set("quality", str(int(quality)))
+    if enabled is not None:
+        element.set("enabled", "true" if enabled else "false")
+    _touch(build)
+    return {
+        "field": f"skill_group[{group}].gem[{index}]",
+        "name": element.get("nameSpec"),
+        "before": before,
+        "after": {
+            "level": _int_or_none(element.get("level")),
+            "quality": _int_or_none(element.get("quality")),
+            "enabled": (element.get("enabled") or "true") == "true",
+        },
+    }
+
+
+def set_main_group(build: Build, group: int) -> Dict[str, Any]:
+    """Point ``<Build mainSocketGroup>`` at group ``group`` (1-based)."""
+    groups = _groups(build)
+    index = _check_index(group, len(groups), "skill group")
+    build_element = build.document.ensure_section("Build")
+    before = _int_or_none(build_element.get("mainSocketGroup")) or 1
+    set_attribute(build_element, "mainSocketGroup", str(index))
+    _touch(build)
+    return {"field": "mainSocketGroup", "old": before, "new": index}
+
+
+def set_active_skill_set(build: Build, skill_set: str) -> Dict[str, Any]:
+    section = _skills_section(build)
+    known = {element.get("id") for element in _skill_sets(build)}
+    if str(skill_set) not in known:
+        raise NotFoundError(
+            f"no skill set with id {skill_set!r}; known: {', '.join(sorted(k for k in known if k))}"
+        )
+    before = section.get("activeSkillSet")
+    set_attribute(section, "activeSkillSet", str(skill_set))
+    _touch(build)
+    return {"field": "activeSkillSet", "old": before, "new": str(skill_set)}

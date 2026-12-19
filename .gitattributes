@@ -1,0 +1,13 @@
+* text=auto eol=lf
+
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+*.png binary
+*.zip binary
+*.dll binary
+*.exe binary
+
+# PoB saves build files with CRLF; tests need the exact bytes
+fixtures/*.xml -text
