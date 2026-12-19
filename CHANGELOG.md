@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-19
+
 ### Added
 
 - `optimize_build` also searches spare items stored in the build (worn by id through the new `equip` change, so the replaced item stays stored) and crafted mods (one mod from PoB's affix list for the item's base, at the best tier the item and character level allow; `craft_roll` sets the roll). Needs bridge 1.27.
@@ -105,7 +107,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Version guard and automatic re-injection after a Path of Building update.
 - Release workflow building a standalone Windows executable.
 
-[Unreleased]: https://github.com/pfrancug/poblink-mcp/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/pfrancug/poblink-mcp/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/pfrancug/poblink-mcp/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/pfrancug/poblink-mcp/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/pfrancug/poblink-mcp/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/pfrancug/poblink-mcp/compare/v0.3.0...v0.3.1

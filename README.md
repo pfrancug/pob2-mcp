@@ -33,6 +33,8 @@ by the AI.
   use there.
 * **Play support**: see what a support build gives its party, and put it into your
   Party tab with the numbers before and after.
+* **Use what you already have**: the build optimiser also tries the spare items stored in
+  your build and one crafted mod on your magic and rare items.
 * **Look up spectres and beasts**: PoB's own library with resistances, reservation and skills.
 * **Get a one-call report**: PoB's warnings, your gaps and what closes them, your weakest
   items and least valuable passives, and how the build fares against mapping, boss and
