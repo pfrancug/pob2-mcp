@@ -46,7 +46,9 @@ file that is never committed and never mentioned in other docs.
   stop/restart/version; `app.py` the window (tkinter, closes to a pystray tray icon,
   settings in `.state/app-settings.json`); `agents.py` the HTTP link server
   (127.0.0.1:49572) and desktop shortcut; `undo.py` edit history in `.state/undo/`;
-  `live*.py` bridge client and verified push; `pob_calc.py`, `pob_whatif.py`; the
+  `live*.py` bridge client and verified push; `framepump.py` (while a reply is awaited,
+  posts `WM_MOUSEMOVE` to a minimised or background PoB so its frame loop keeps polling
+  the bridge; `POBLINK_FRAME_PUMP=0` turns it off); `pob_calc.py`, `pob_whatif.py`; the
   byte-faithful file layer `xmlio.py`, `parser.py`, `models.py`, `api.py`, `itemtext.py`,
   `validation.py`, `diff.py` (PoB's `"nil"` values mean "not set").
 

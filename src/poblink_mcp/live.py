@@ -23,7 +23,7 @@ Typed failures (never a bare ``RuntimeError``)::
      +- PoBNotRunningError      no PoB process, nothing listening
      +- BridgeNotLoadedError    port answers but the bridge protocol does not
      +- BridgeClosedError       PoB dropped the connection mid-request
-     +- BridgeTimeoutError      bridge alive, command unanswered (busy/minimised)
+     +- BridgeTimeoutError      bridge alive, command unanswered (busy or a dialog open)
      +- BridgeProtocolError     reply was not the documented JSON shape
      +- BridgeCommandError      PoB answered {"ok": false, "error": "..."}
      +- NoBuildOpenError        bridge alive, no build open in PoB
@@ -47,6 +47,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
 from .exceptions import EditError, PoB2Error
+from .framepump import FramePump
 
 __all__ = [
     "HOST",
@@ -294,6 +295,7 @@ class Bridge:
         connect_timeout: float = CONNECT_TIMEOUT,
         *,
         autohandshake: bool = True,
+        frame_pump: bool = True,
     ) -> None:
         self.host = host
         self.port = port
@@ -305,6 +307,8 @@ class Bridge:
         self._buf = b""
         self._next_id = 0
         self._handshaked = False
+        #: wakes a minimised PoB while a reply is awaited (see framepump.py)
+        self.pump: Optional[FramePump] = FramePump(port) if frame_pump and host in ("127.0.0.1", "localhost") else None
 
     # -- lifecycle ---------------------------------------------------------
     @property
@@ -390,13 +394,24 @@ class Bridge:
     # -- wire --------------------------------------------------------------
     def _recv_line(self, timeout: float) -> bytes:
         deadline = time.monotonic() + timeout
+        first = True
         while b"\n" not in self._buf:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise socket.timeout()
             assert self._sock is not None
+            pumping = self.pump is not None and self.pump.active
+            if pumping:
+                self.pump.nudge(force=first)
+                first = False
+                remaining = min(remaining, self.pump.interval)
             self._sock.settimeout(remaining)
-            chunk = self._sock.recv(65536)
+            try:
+                chunk = self._sock.recv(65536)
+            except socket.timeout:
+                if pumping and time.monotonic() < deadline:
+                    continue
+                raise
             if not chunk:
                 raise ConnectionResetError("peer closed the connection")
             self._buf += chunk
@@ -437,8 +452,8 @@ class Bridge:
             f"PoB did not answer '{command}' within {timeout:g}s.",
             endpoint=self.endpoint,
             hint=(
-                "The bridge is polled from PoB's frame loop: a minimised window, a "
-                "modal dialog or a running calculation can delay it. Raise --timeout."
+                "The bridge is polled from PoB's frame loop: a modal dialog or a "
+                "running calculation can delay it. Raise --timeout."
             ),
         )
 
