@@ -47,7 +47,11 @@ file that is never committed and never mentioned in other docs.
   on/off, build summary).
 * **Python** (`src/poblink_mcp`): `server.py` MCP tools; `control.py` inject/detach/start/
   stop/restart/version; `app.py` the window (tkinter, closes to a pystray tray icon,
-  settings in `.state/app-settings.json`); `agents.py` the HTTP link server
+  settings in `.state/app-settings.json`); `updater.py` (exe self-update from this repo's
+  GitHub releases: public API, no token; verifies size, the asset's `digest` SHA-256 and the
+  `MZ` header; swaps by renaming the running exe to `.old`, relaunches with
+  `POBLINK_UPDATED_FROM`/`POBLINK_WAIT_PID`, the new instance waits, deletes `.old` and
+  re-injects); `agents.py` the HTTP link server
   (127.0.0.1:49572) and desktop shortcut; `undo.py` edit history in `.state/undo/`;
   `live*.py` bridge client and verified push; `framepump.py` (while a reply is awaited,
   posts `WM_MOUSEMOVE` to a minimised or background PoB so its frame loop keeps polling

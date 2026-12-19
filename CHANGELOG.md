@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- PoBLink.exe updates itself: it checks GitHub for a new release on launch and every few hours, shows it in the window, and on **Update** downloads it, checks its size and checksum, restarts into it and re-applies the hooks. Checking can be switched off; installing without a click is a separate opt-in.
+
 ## [0.3.0] - 2026-12-19
 
 ### Added

@@ -6,6 +6,10 @@ as an MCP server. Closing the window hides it to a tray icon and the link keeps
 working (a tick box in the window turns that off, then the X quits); the tray
 icon's menu has Open and Exit (Exit stops the link). Settings: .state/app-settings.json.
 
+Updates: the window checks GitHub for a newer PoBLink on launch and every few hours
+(a tick box turns that off) and offers an Update button; it installs without a click
+only when "Install updates automatically" is ticked. See :mod:`poblink_mcp.updater`.
+
 The window is tkinter (part of Python); the tray icon is pystray.
 """
 
@@ -13,12 +17,15 @@ from __future__ import annotations
 
 import json
 import queue
+import sys
 import threading
+import time
 import tkinter as tk
+from pathlib import Path
 from tkinter import ttk
-from typing import Any, Callable, Dict
+from typing import Any, Callable, Dict, Optional
 
-from . import agents, control
+from . import __version__, agents, control, updater
 from .live import Bridge, LiveError
 
 SETTINGS_FILE = control.STATE_DIR / "app-settings.json"
@@ -130,6 +137,32 @@ class App:
                   foreground=GREY, wraplength=470, justify="left").grid(
             row=9, column=0, columnspan=3, sticky="w", pady=(2, 0))
 
+        # updates
+        settings = _load_settings()
+        ttk.Label(frame, text="Updates", font=("Segoe UI", 10, "bold")).grid(
+            row=10, column=0, sticky="w", pady=(12, 0))
+        self.update_label = ttk.Label(frame, text=f"PoBLink {__version__}", wraplength=300, justify="left")
+        self.update_label.grid(row=11, column=0, sticky="w", pady=(2, 0))
+        update_buttons = ttk.Frame(frame)
+        update_buttons.grid(row=11, column=1, columnspan=2, sticky="e", pady=(2, 0))
+        self.btn_check = ttk.Button(update_buttons, text="Check now", width=12,
+                                    command=lambda: self.check_updates(manual=True))
+        self.btn_update = ttk.Button(update_buttons, text="Update", width=12, command=self.start_update)
+        self.btn_check.grid(row=0, column=0, padx=(0, 6))
+        self.btn_update.grid(row=0, column=1)
+        self.btn_update.state(["disabled"])
+        self.auto_check = tk.BooleanVar(value=settings.get("check_updates", True))
+        self.auto_install = tk.BooleanVar(value=settings.get("install_updates", False))
+        ttk.Checkbutton(frame, text="Check for updates automatically", variable=self.auto_check,
+                        command=self._save_update_settings).grid(row=12, column=0, columnspan=3, sticky="w",
+                                                                pady=(6, 0))
+        ttk.Checkbutton(frame, text="Install updates automatically", variable=self.auto_install,
+                        command=self._save_update_settings).grid(row=13, column=0, columnspan=3, sticky="w")
+        self.update_info: Dict[str, Any] = {}
+        self.last_check = 0.0
+        self.updating = False
+        self.notified_version: Optional[str] = None
+
         self.tasks: "queue.Queue[Callable[[], None]]" = queue.Queue()
         self.tray = self._make_tray()
         self.told_about_tray = False
@@ -137,6 +170,7 @@ class App:
         self.root.after(100, self.start_link)
         self.root.after(200, self.refresh)
         self.root.after(200, self._run_tasks)
+        self.root.after(3000, self._auto_check)
 
     # -- tray icon ---------------------------------------------------------
     def _make_tray(self):
@@ -173,6 +207,10 @@ class App:
     # -- actions -----------------------------------------------------------
     def start_link(self) -> None:
         def work():
+            # a fresh update: wait for the old copy to exit (it held the link), tidy, re-apply hooks
+            note = updater.finish_update(self._reinject_after_update)
+            if note:
+                self.root.after(0, lambda: self.message.config(text=note, foreground=""))
             result = self.link.start()
             self.root.after(0, lambda: self.link_note.config(
                 text="Paste it into your agent as an MCP server."
@@ -234,6 +272,137 @@ class App:
         self.busy = False
         self.message.config(text=text[:1].upper() + text[1:], foreground=colour)
         self.refresh(reschedule=False)
+
+    # -- updates -----------------------------------------------------------
+    def _save_update_settings(self) -> None:
+        settings = _load_settings()
+        settings["check_updates"] = bool(self.auto_check.get())
+        settings["install_updates"] = bool(self.auto_install.get())
+        _save_settings(settings)
+        if self.auto_install.get() and self.update_info.get("available"):
+            self.start_update()
+
+    def _auto_check(self) -> None:
+        """On launch, then every CHECK_INTERVAL while the tick box is on (one small request)."""
+        if self.auto_check.get() and time.time() - self.last_check >= updater.CHECK_INTERVAL:
+            self.check_updates(manual=False)
+        self.root.after(10 * 60 * 1000, self._auto_check)
+
+    def check_updates(self, manual: bool) -> None:
+        if self.updating:
+            return
+        self.last_check = time.time()
+        if manual:
+            self.update_label.config(text="Checking for updates...", foreground=GREY)
+
+        def work():
+            result = updater.check()
+            self.root.after(0, lambda: self.show_update(result, manual))
+        threading.Thread(target=work, daemon=True).start()
+
+    def show_update(self, result: Dict[str, Any], manual: bool) -> None:
+        if self.updating:
+            return
+        if result.get("error"):
+            if manual:  # automatic checks fail quietly (offline, rate limit)
+                error = result["error"]
+                self.update_label.config(text=f"PoBLink {__version__}. {error[:1].upper()}{error[1:]}.",
+                                         foreground=GREY)
+            return
+        self.update_info = result
+        if not result["available"]:
+            self.update_label.config(text=f"PoBLink {__version__} is up to date.", foreground="")
+            self.btn_update.state(["disabled"])
+            return
+        latest = result["latest"]
+        if not updater.can_self_update():
+            self.update_label.config(text=f"PoBLink {latest} is available (you have {__version__}). This copy "
+                                          "runs from source: update it with git or pip.", foreground=AMBER)
+            return
+        self.update_label.config(text=f"PoBLink {latest} is available (you have {__version__}).",
+                                 foreground=AMBER)
+        self.btn_update.state(["!disabled"])
+        if self.auto_install.get():
+            self.start_update()
+            return
+        if self.tray is not None and self.notified_version != latest and self.root.state() == "withdrawn":
+            self.notified_version = latest
+            try:
+                self.tray.notify(f"PoBLink {latest} is available. Open PoBLink and click Update.", "PoBLink")
+            except Exception:  # noqa: BLE001 - notifications are optional
+                pass
+
+    def start_update(self) -> None:
+        """Download, verify and swap in the new exe, then restart into it."""
+        info = self.update_info
+        if self.updating or self.busy or not info.get("available") or not updater.can_self_update():
+            return
+        self.updating = True
+        self.busy = True
+        self.btn_update.state(["disabled"])
+        self.btn_check.state(["disabled"])
+        self.update_label.config(text=f"Downloading PoBLink {info['latest']}...", foreground=GREY)
+        exe = Path(sys.executable)
+
+        def progress(done: int, total: int) -> None:
+            self.root.after(0, lambda: self.update_label.config(
+                text=f"Downloading PoBLink {info['latest']}... {done * 100 // total}%"))
+
+        def work():
+            try:
+                new = updater.download(info["asset"], exe.with_name(exe.name + ".download"), progress)
+                old = updater.install(new, exe)
+            except updater.UpdateError as exc:
+                text = str(exc)
+                self.root.after(0, lambda: self._update_failed(text))
+                return
+            self.root.after(0, lambda: self._restart_into(exe, old))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _update_failed(self, text: str) -> None:
+        self.updating = False
+        self.busy = False
+        self.btn_check.state(["!disabled"])
+        self.btn_update.state(["!disabled"])
+        self.update_label.config(text=f"Update failed: {text}.", foreground=RED)
+
+    def _restart_into(self, exe: Path, old: Path) -> None:
+        self.update_label.config(text="Restarting PoBLink...", foreground=GREY)
+        self.root.update_idletasks()
+        self.link.stop()  # the new copy serves the link once this one is gone
+        try:
+            updater.relaunch(exe)
+        except OSError as exc:
+            try:
+                updater.rollback(exe, old)
+            except OSError:
+                pass
+            self.start_link()
+            self._update_failed(f"the new version could not be started ({exc})")
+            return
+        if self.tray is not None:
+            self.tray.stop()
+        self.root.destroy()
+
+    @staticmethod
+    def _reinject_after_update() -> Optional[str]:
+        """Put the hooks back after an update (unless they were detached on purpose)."""
+        if not control._read_state().get("hooks"):
+            return None
+        result = control.inject()
+        on_disk = control.bridge_file_version()
+        running = None
+        if control.port_open():
+            try:
+                with Bridge(timeout=3) as bridge:
+                    running = bridge.ping(timeout=3).get("bridge")
+            except LiveError:
+                running = None
+        if running and on_disk and running != on_disk:
+            return "Click Restart PoB to load the new bridge."
+        if result.get("changed") and control.pob_processes():
+            return "Hooks re-applied: click Restart PoB to load them."
+        return "Hooks are in place."
 
     # -- status ------------------------------------------------------------
     def refresh(self, reschedule: bool = True) -> None:

@@ -56,6 +56,10 @@ That's it. The dot in the window turns green when Path of Building is connected.
 link works while PoBLink is running: closing the window keeps it in the tray, and
 right-clicking the tray icon lets you exit.
 
+PoBLink checks for new versions on its own. When one is out, the window shows it: click
+**Update** and PoBLink downloads it, checks it and restarts, with Path of Building still
+connected. You can switch off the check, or let updates install without a click.
+
 ## Tools
 
 60+ tools in groups: control, build library, open build, compare, rankings, tree optimiser, goals and
