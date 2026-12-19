@@ -386,3 +386,23 @@ def test_whatif_eval_sends_large_requests_with_global_dedupe(monkeypatch):
     assert "offset" not in evals[0] and "dedupe_keep" not in evals[0]
     assert [p.get("offset") for p in evals[1:]] == [3, 6]
     assert all(p.get("dedupe_keep") for p in evals[1:])
+
+
+def test_set_and_check_tools_are_registered():
+    assert {"list_sets", "switch_set"} <= _tool_names()
+
+
+def test_switch_set_sends_only_given_names(monkeypatch):
+    sent = {}
+
+    def fake_request(command, timeout=20.0, **params):
+        sent.update(command=command, **params)
+        return {"changed": ["tree"]}
+
+    monkeypatch.setattr(server, "_guard", lambda: None)
+    monkeypatch.setattr(server, "_request", fake_request)
+    monkeypatch.setattr(server, "_open_xml", lambda: "<xml/>")
+    monkeypatch.setattr(server, "_calc", lambda xml, fields=None: {"stats": {"Life": 1}})
+    answer = server.switch_set(tree="Boss tree", config="2")
+    assert sent == {"command": "set_switch", "tree": "Boss tree", "config": "2"}
+    assert answer["stats"] == {"Life": 1}

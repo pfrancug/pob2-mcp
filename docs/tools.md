@@ -140,6 +140,13 @@ your PoB version. Every word of a query must match (case ignored).
 | `find_passives(query="", type="", ascendancy="", unallocated=false, limit=25)` | Passives by name or stat text. With a build open: allocated or not, points needed, nearest first. |
 | `passive_path(node)` | PoB's shortest path from the open build's tree to a passive (name or id): points and each node, ready for an `allocate` change. |
 
+## Sets (the open build's trees, item sets, skill sets, config sets)
+
+| Tool | Does |
+|---|---|
+| `list_sets()` | The build's passive trees, item sets, skill sets and config sets with the active one marked, and PoB's loadouts. A tree shows its class, ascendancy, tree version and points used. |
+| `switch_set(tree="", items="", skills="", config="", loadout="")` | Makes another set the active one, as PoB's own dropdowns do. Give a name (exact, or a part that matches only one set) or the id from `list_sets`; several kinds can be given at once, or one `loadout` name. Returns the lists and PoB's headline numbers for the build as it is now. Changes the open build only (`save_build` writes it); switch back the same way. |
+
 ## Config (the open build's Configuration tab)
 
 | Tool | Does |

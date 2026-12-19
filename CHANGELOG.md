@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `list_sets` and `switch_set`: see and switch the open build's passive trees, item sets,
+  skill sets, config sets and loadouts.
+
 ## [0.1.1] - 2026-12-19
 
 ### Added

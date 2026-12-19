@@ -1302,6 +1302,40 @@ def import_character(name: str, tree: bool = True, items: bool = True, new_build
 
 
 # ---------------------------------------------------------------------------
+# sets (passive trees, item sets, skill sets, config sets, loadouts)
+# ---------------------------------------------------------------------------
+
+
+@mcp.tool()
+def list_sets() -> Dict[str, Any]:
+    """The open build's passive trees, item sets, skill sets and config sets, and which
+    one is active in each. A tree also shows its class, ascendancy, tree version and the
+    points it uses. `loadouts` are PoB's named loadouts (a tree, item set, skill set and
+    config set that share a name); switch with switch_set."""
+    return _look("set_list")
+
+
+@mcp.tool()
+def switch_set(tree: str = "", items: str = "", skills: str = "", config: str = "",
+               loadout: str = "") -> Dict[str, Any]:
+    """Make another passive tree, item set, skill set or config set of the open build the
+    active one, as PoB's own dropdowns do, or switch a whole loadout. Give a name (exact,
+    or a part that matches one set) or the id from list_sets. Several can be given at once.
+
+    Returns the lists again and PoB's headline numbers for the build as it is now. The
+    switch changes the open build only; save_build writes it. Switch back the same way.
+    """
+    def run() -> Dict[str, Any]:
+        _guard()
+        wanted = {key: value for key, value in (("tree", tree), ("items", items), ("skills", skills),
+                                                ("config", config), ("loadout", loadout)) if value != ""}
+        answer = _request("set_switch", **wanted)
+        answer["stats"] = _calc(_open_xml())["stats"]
+        return answer
+    return _safe(run)
+
+
+# ---------------------------------------------------------------------------
 # config (PoB's Configuration tab of the open build)
 # ---------------------------------------------------------------------------
 

@@ -7,7 +7,7 @@
 -- Loaded by bridge.lua, which passes its handler table in:
 --   dofile(".../lua/lookup.lua")(handlers)
 -- Commands: look_gems | look_gem | look_uniques | look_mods | look_passives |
---           look_path | look_anoints | look_config | code_encode | code_decode | code_site
+--           look_path | look_anoints | look_config | set_list | set_switch | code_encode | code_decode | code_site
 ------------------------------------------------------------------------------
 
 return function(handlers)
@@ -476,6 +476,113 @@ function handlers.look_config(req)
     end
   end
   return { total = total, options = out }
+end
+
+
+-- ------------------------------------------------------------------ sets ----
+-- The open build's passive trees, item sets, skill sets and config sets, and
+-- PoB's loadouts (sets that share a name). Switching goes through PoB's own
+-- SetActive* functions, exactly what its dropdowns call.
+
+local SET_KINDS = { tree = true, items = true, skills = true, config = true }
+
+local function setLists(bm)
+  local lists = {}
+  local specs = {}
+  for id, spec in ipairs(bm.treeTab.specList) do
+    local used, ascUsed = spec:CountAllocNodes()
+    specs[#specs + 1] = { id = id, name = spec.title or "Default", active = id == bm.treeTab.activeSpec,
+                          class = spec.curClassName, ascendancy = spec.curAscendClassName,
+                          tree_version = spec.treeVersion, points_used = used, ascendancy_points_used = ascUsed }
+  end
+  lists.tree = specs
+  local function plainSets(order, sets, activeId)
+    local out = {}
+    for _, id in ipairs(order) do
+      out[#out + 1] = { id = id, name = sets[id].title or "Default", active = id == activeId }
+    end
+    return out
+  end
+  lists.items = plainSets(bm.itemsTab.itemSetOrderList, bm.itemsTab.itemSets, bm.itemsTab.activeItemSetId)
+  lists.skills = plainSets(bm.skillsTab.skillSetOrderList, bm.skillsTab.skillSets, bm.skillsTab.activeSkillSetId)
+  lists.config = plainSets(bm.configTab.configSetOrderList, bm.configTab.configSets, bm.configTab.activeConfigSetId)
+  return lists
+end
+
+local function openBuildMode()
+  local bm = buildMode()
+  if not bm or not bm.treeTab or not bm.itemsTab or not bm.skillsTab or not bm.configTab then
+    error("no build is open in PoB", 0)
+  end
+  return bm
+end
+
+function handlers.set_list(_req)
+  local bm = openBuildMode()
+  local out = setLists(bm)
+  local loadouts = {}
+  if bm.GetLoadoutByName and bm.treeTab.GetSpecList then
+    for _, name in ipairs(bm.treeTab:GetSpecList()) do
+      local ok, loadout = pcall(bm.GetLoadoutByName, bm, name)
+      if ok and loadout then loadouts[#loadouts + 1] = name end
+    end
+  end
+  out.loadouts = loadouts
+  return out
+end
+
+-- Pick one entry of a list by id (number) or name (exact, then case-insensitive, then unique word match).
+local function pickSet(list, which, kind)
+  if type(which) == "number" or tonumber(which) then
+    local id = tonumber(which)
+    for _, entry in ipairs(list) do if entry.id == id then return entry end end
+  end
+  local text = lower(which)
+  for _, entry in ipairs(list) do if entry.name == which then return entry end end
+  for _, entry in ipairs(list) do if lower(entry.name) == text then return entry end end
+  local found
+  for _, entry in ipairs(list) do
+    if lower(entry.name):find(text, 1, true) then
+      if found then error("more than one " .. kind .. " matches '" .. tostring(which) .. "'; use its id", 0) end
+      found = entry
+    end
+  end
+  if found then return found end
+  local names = {}
+  for _, entry in ipairs(list) do names[#names + 1] = entry.id .. " " .. entry.name end
+  error("no " .. kind .. " matches '" .. tostring(which) .. "'; the build has: " .. table.concat(names, ", "), 0)
+end
+
+function handlers.set_switch(req)
+  local bm = openBuildMode()
+  if main.mode ~= "BUILD" then error("PoB is not showing a build", 0) end
+  local lists = setLists(bm)
+  local changed = {}
+  local function change(kind, which)
+    local entry = pickSet(lists[kind], which, kind == "tree" and "passive tree" or (kind .. " set"))
+    if entry.active then return end
+    if kind == "tree" then bm.treeTab:SetActiveSpec(entry.id)
+    elseif kind == "items" then bm.itemsTab:SetActiveItemSet(entry.id)
+    elseif kind == "skills" then bm.skillsTab:SetActiveSkillSet(entry.id)
+    else bm.configTab:SetActiveConfigSet(entry.id) end
+    changed[#changed + 1] = kind
+  end
+  if req.loadout and req.loadout ~= "" then
+    local loadout = bm:GetLoadoutByName(tostring(req.loadout))
+    if not loadout then error("no loadout named '" .. tostring(req.loadout) .. "'", 0) end
+    bm:SetActiveLoadout(loadout)
+    changed[1] = "loadout"
+  else
+    local any = false
+    for kind in pairs(SET_KINDS) do
+      if req[kind] ~= nil and req[kind] ~= "" then any = true; change(kind, req[kind]) end
+    end
+    if not any then error("name what to switch: tree, items, skills, config or loadout", 0) end
+  end
+  if #changed > 0 then bm.modFlag = true; bm.buildFlag = true end
+  local out = setLists(bm)
+  out.changed = changed
+  return out
 end
 
 
