@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `rank_items` (what each equipped item is worth), `rank_item_mods` (what each mod on one item is worth) and `rank_allocated` (what each allocated passive is worth, least valuable first), each re-checked with PoB's full calculation.
 - `evaluate_many` trials can empty an item slot (`remove_item`). A `deallocate` trial now also removes the passives that would lose their connection to the tree, the way PoB does, lists them in `orphaned`, and refuses a passive that is not allocated.
 - Goals and limits for `evaluate_many` and every `rank_*` tool: rank by a weighted score over several stats (`goals`, e.g. damage and EHP together) and keep conditions such as resistances capped, life above a value or EHP dropping at most 5% (`limits`).
+- `optimize_tree`: finds a better passive tree (spend unspent points, or move points with `respec`; with `require`, `avoid`, `keep`, goals and limits) on hidden copies and returns the best few trees, each checked with PoB's full calculation and with a change list ready for `edit_build`. `edit_build` takes a new `attributes` change that chooses what an Attribute passive gives.
 
 ## [0.2.0] - 2026-12-19
 

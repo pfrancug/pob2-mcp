@@ -823,7 +823,56 @@ class TreeHandle(_Handle):
             return False
         nodes.remove(node)
         self.set_nodes(nodes)
+        if node in self.attribute_choices():
+            self.set_attribute_choice(node, None)
         return True
+
+    _ATTRIBUTE_LISTS = {"Strength": "strNodes", "Dexterity": "dexNodes", "Intelligence": "intNodes"}
+
+    def _attribute_override(self, create: bool) -> Optional[etree._Element]:
+        spec = self._active_spec_element()
+        overrides = spec.find("Overrides")
+        if overrides is None:
+            if not create:
+                return None
+            overrides = append_child(spec, etree.Element("Overrides"))
+        element = overrides.find("AttributeOverride")
+        if element is None and create:
+            element = append_child(overrides, etree.Element("AttributeOverride"))
+            for name in ("dexNodes", "intNodes", "strNodes"):
+                element.set(name, "")
+        return element
+
+    def attribute_choices(self) -> Dict[int, str]:
+        """Attribute passives with a chosen attribute: node id -> Strength/Dexterity/Intelligence
+        (PoB's ``Overrides/AttributeOverride`` of the active spec)."""
+        element = self._attribute_override(create=False)
+        out: Dict[int, str] = {}
+        if element is None:
+            return out
+        for attribute, name in self._ATTRIBUTE_LISTS.items():
+            for part in (element.get(name, "") or "").split(","):
+                if part.strip().isdigit():
+                    out[int(part)] = attribute
+        return out
+
+    def set_attribute_choice(self, node_id: int, attribute: Optional[str]) -> None:
+        """Choose the attribute an Attribute passive gives (None clears the choice)."""
+        if attribute is not None and attribute not in self._ATTRIBUTE_LISTS:
+            raise ValueError("attribute must be Strength, Dexterity or Intelligence")
+        node = int(node_id)
+        element = self._attribute_override(create=attribute is not None)
+        if element is None:
+            return
+        for name, key in self._ATTRIBUTE_LISTS.items():
+            ids = [int(p) for p in (element.get(key, "") or "").split(",") if p.strip().isdigit()]
+            had = node in ids
+            ids = [i for i in ids if i != node]
+            if name == attribute:
+                ids = sorted(ids + [node])
+            if had or name == attribute:
+                element.set(key, ",".join(str(i) for i in ids))
+        self._touch()
 
     def is_allocated(self, node_id: int) -> bool:
         return int(node_id) in self.nodes()

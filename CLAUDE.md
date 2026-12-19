@@ -36,7 +36,8 @@ file that is never committed and never mentioned in other docs.
   `info`, `read`, `write`, `save`, `reload`, `calc` (hidden build object), `wi_*`
   (what-if with PoB's fast calculator), `lib_*` (build folder via `main.buildPath`, `..`
   refused, unsaved-change guard), `enable`/`disable`, `eval` (debug, CPU-limited),
-  `quit`. `wi_eval` runs as a frame-sliced job (`M.jobHandlers`, `M:runJobs`): a coroutine
+  `quit`. `wi_tree` gives a what-if session's own tree (reachable paths, allocated nodes) for
+  the tree search. `wi_eval` runs as a frame-sliced job (`M.jobHandlers`, `M:runJobs`): a coroutine
   that yields between trials after `M.sliceMs` per frame, with PoB's calc caches swapped for
   its own while it runs, so PoB keeps drawing and the build on screen needs no recalc. It loads `lua/lookup.lua` (`look_*` game-data searches over PoB's loaded
   tables, `look_config`, `code_*` build codes and PoB's build-site list) and
@@ -51,7 +52,9 @@ file that is never committed and never mentioned in other docs.
   `live*.py` bridge client and verified push; `framepump.py` (while a reply is awaited,
   posts `WM_MOUSEMOVE` to a minimised or background PoB so its frame loop keeps polling
   the bridge; `POBLINK_FRAME_PUMP=0` turns it off); `pob_calc.py`, `pob_whatif.py`; `objective.py` (goals and limits for
-  `evaluate_many` and `rank_*`: weighted percent score, limit checks); the
+  `evaluate_many` and `rank_*`: weighted percent score, limit checks); `tree_opt.py`
+  (`optimize_tree`'s search: greedy steps and respec swaps in a what-if session, then the
+  change list checked with PoB's full calculation); the
   byte-faithful file layer `xmlio.py`, `parser.py`, `models.py`, `api.py`, `itemtext.py`,
   `validation.py`, `diff.py` (PoB's `"nil"` values mean "not set").
 

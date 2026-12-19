@@ -1,0 +1,239 @@
+"""optimize_tree's search on a toy tree: a fake what-if session whose 'calculator' sums
+node values (the real one is PoB's; this only checks the search's decisions)."""
+
+from __future__ import annotations
+
+from collections import deque
+
+import pytest
+
+from poblink_mcp.api import Build
+from poblink_mcp.objective import Objective
+from poblink_mcp.server import _apply_changes
+from poblink_mcp import tree_opt
+
+#        start(1) - 2 - 3 - 4(notable, 50)
+#                  \
+#                   5(10) - 6(notable, 30)
+#        1 - 7(1) (allocated, weak) - 8(1) (allocated, hangs off 7)
+EDGES = [(1, 2), (2, 3), (3, 4), (2, 5), (5, 6), (1, 7), (7, 8)]
+VALUES = {2: 1, 3: 1, 4: 50, 5: 10, 6: 30, 7: 1, 8: 1}
+TYPES = {4: "Notable", 6: "Notable"}
+ATTRIBUTE_NODES = {3}
+
+
+class FakeWhatIf:
+    def __init__(self, allocated=(1, 2, 7, 8), max_points=100):
+        self.alloc = set(allocated)
+        self.attr = {}
+        self.links = {}
+        for a, b in EDGES:
+            self.links.setdefault(a, set()).add(b)
+            self.links.setdefault(b, set()).add(a)
+        self.max_points = max_points
+        self.base = self._stats(self.alloc, self.attr)
+        self.applied = []
+
+    @property
+    def points(self):
+        return {"normal_used": len(self.alloc) - 1, "normal_max": self.max_points}
+
+    def _stats(self, alloc, attr):
+        dps = sum(VALUES.get(n, 0) for n in alloc)
+        dex = sum(5 for n in alloc if n in ATTRIBUTE_NODES and attr.get(str(n)) == "Dexterity")
+        return {"CombinedDPS": float(dps + dex), "Life": 100.0 - (10 if 6 in alloc else 0)}
+
+    def _path(self, target, alloc):
+        seen, queue = {target: None}, deque([target])
+        while queue:
+            n = queue.popleft()
+            for m in self.links.get(n, ()):
+                if m in seen:
+                    continue
+                seen[m] = n
+                if m in alloc:
+                    path, step = [], n
+                    while step is not None:
+                        path.append(step)
+                        step = seen[step]
+                    return path, m
+                queue.append(m)
+        return None, None
+
+    def _orphans(self, alloc, gone):
+        keep, queue = {1}, deque([1])
+        while queue:
+            n = queue.popleft()
+            for m in self.links.get(n, ()):
+                if m in alloc and m not in gone and m not in keep:
+                    keep.add(m)
+                    queue.append(m)
+        return [n for n in alloc if n not in keep and n not in gone]
+
+    def tree(self, max_cost=0, types=None, nodes=None):
+        reach = []
+        for n in VALUES:
+            if n in self.alloc:
+                continue
+            path, anchor = self._path(n, self.alloc)
+            if path and len(path) <= max_cost:
+                reach.append({"id": n, "name": f"n{n}", "type": TYPES.get(n, "Normal"), "path": path,
+                              "attr": [p for p in path if p in ATTRIBUTE_NODES], "anchors": [anchor]})
+        allocated = [{"id": n, "name": f"n{n}", "type": TYPES.get(n, "Normal"), "removable": n != 1}
+                     for n in sorted(self.alloc) if n != 1]
+        wanted = []
+        for ref in nodes or []:
+            ids = [int(ref)] if str(ref).isdigit() else [n for n in VALUES if f"n{n}" == ref]
+            entries = []
+            for n in ids:
+                entry = {"id": n, "name": f"n{n}", "allocated": n in self.alloc}
+                if n not in self.alloc:
+                    entry["path"], anchor = self._path(n, self.alloc)
+                    entry["attr"] = [p for p in entry["path"] or [] if p in ATTRIBUTE_NODES]
+                entries.append(entry)
+            wanted.append({"ref": ref, "nodes": entries})
+        return {"reach": reach, "allocated": allocated, "wanted": wanted, "points": self.points}
+
+    def _after(self, change):
+        alloc, attr = set(self.alloc), dict(self.attr)
+        orphans = []
+        if change.get("remove"):
+            gone = set(change["remove"])
+            orphans = self._orphans(alloc, gone)
+            alloc -= gone | set(orphans)
+        alloc |= set(change.get("add") or [])
+        attr.update(change.get("attributes") or {})
+        return alloc, attr, orphans
+
+    def eval(self, trials):
+        out = []
+        for t in trials:
+            alloc, attr, orphans = self._after(t)
+            row = {"ok": True, "out": self._stats(alloc, attr)}
+            if orphans:
+                row["orphaned"] = [{"id": n, "name": f"n{n}"} for n in orphans]
+            out.append(row)
+        return out
+
+    def apply(self, change):
+        self.alloc, self.attr, _ = self._after(change)
+        self.applied.append(change)
+        self.base = self._stats(self.alloc, self.attr)
+        return self.base
+
+    def export(self):
+        return "xml"
+
+
+def settings(**kw):
+    objective = Objective.parse(kw.pop("metric", "CombinedDPS"), kw.pop("goals", None), kw.pop("limits", None))
+    args = dict(budget=0, respec=0, max_path_cost=4, types=["Normal", "Notable", "Keystone"])
+    args.update(kw)
+    return tree_opt.Settings(objective, **args)
+
+
+def run(wi, s, seed=None):
+    s.objective.check(wi.base)
+    tree_opt.resolve(wi, s)
+    return tree_opt.Run(wi, s, wi.base, lambda xml: wi).run(seed)
+
+
+def test_spends_points_on_best_gain_per_point():
+    wi = FakeWhatIf()
+    done = run(wi, settings(budget=2))
+    # path 3-4 gives 51 for 2 points (25.5 per point); 5-6 gives 40 (20 per point)
+    assert [s["node"] for s in done.steps] == [4]
+    assert done.used == 2
+
+
+def test_stops_when_points_run_out_and_avoid_is_respected():
+    wi = FakeWhatIf()
+    done = run(wi, settings(budget=3, avoid=["n4"]))
+    assert all(4 not in s["allocate"] for s in done.steps)
+    assert [s["node"] for s in done.steps] == [6, 3]
+
+
+def test_attribute_variant_is_chosen_when_it_helps():
+    wi = FakeWhatIf()
+    done = run(wi, settings(budget=2))
+    assert done.steps[0]["attributes"] == {"3": "Dexterity"}
+
+
+def test_limit_blocks_a_step():
+    wi = FakeWhatIf()
+    done = run(wi, settings(budget=4, limits=[{"stat": "Life", "at_least": 100}]))
+    assert all(6 not in s["allocate"] for s in done.steps)
+
+
+def test_require_comes_first_and_counts_against_points():
+    wi = FakeWhatIf()
+    done = run(wi, settings(budget=2, require=["n6"]))
+    assert done.steps[0]["kind"] == "require" and done.steps[0]["node"] == 6
+    assert done.used == 2 and len(done.steps) == 1
+    with pytest.raises(tree_opt.SearchError):
+        run(FakeWhatIf(), settings(budget=1, require=["n6"]))
+
+
+def test_respec_swaps_weak_points_for_better_ones():
+    wi = FakeWhatIf()
+    done = run(wi, settings(budget=0, respec=2))
+    assert done.steps and done.steps[0]["kind"] == "swap"
+    step = done.steps[0]
+    assert set(step["deallocate"]) == {7, 8}  # 8 hangs off 7 and goes with it
+    assert step["node"] == 4 and done.used == 0
+
+
+def test_keep_protects_allocated_passives():
+    wi = FakeWhatIf()
+    done = run(wi, settings(budget=0, respec=2, keep=["n7"]))
+    assert all(7 not in s["deallocate"] for s in done.steps)
+
+
+def test_net_change_and_verify_trim():
+    steps = [{"allocate": [3, 4], "deallocate": [], "attributes": {"3": "Dexterity"}},
+             {"allocate": [5], "deallocate": [7, 8], "attributes": {}}]
+    change = tree_opt.net_change([1, 2, 7, 8], steps)
+    assert change["allocate"] == [3, 4, 5] and change["deallocate"] == [7, 8]
+    assert change["points"] == 1
+    assert change["changes"][0] == {"type": "deallocate", "nodes": [7, 8]}
+    assert change["changes"][2] == {"type": "attributes", "nodes": {"3": "Dexterity"}}
+
+    class R:
+        pass
+    r = R()
+    r.steps = steps
+    objective = Objective.parse("CombinedDPS")
+    base = {"CombinedDPS": 10.0}
+    objective.check(base)
+    calls = []
+
+    def full_calc(changes):
+        calls.append(changes)
+        # the whole tree is worse in the "full calculation"; without the swap it is better
+        dealloc = any(c["type"] == "deallocate" for c in changes)
+        return {"CombinedDPS": 5.0 if dealloc else 60.0}
+    out = tree_opt.verify_runs([r], [1, 2, 7, 8], objective, base, full_calc)
+    assert len(out) == 1 and out[0]["dropped_steps"] == 1
+    assert out[0]["change"]["allocate"] == [3, 4] and len(calls) == 2
+
+
+def test_attributes_change_writes_pob_override(minimal_xml):
+    build = Build.loads(minimal_xml)
+    _apply_changes(build, [{"type": "allocate", "nodes": [10, 11]},
+                           {"type": "attributes", "nodes": {"10": "dex", "11": "Intelligence"}}])
+    assert build.tree.attribute_choices() == {10: "Dexterity", 11: "Intelligence"}
+    text = build.serialize()
+    assert 'dexNodes="10"' in text and 'intNodes="11"' in text
+    _apply_changes(build, [{"type": "deallocate", "nodes": [10]}])
+    assert build.tree.attribute_choices() == {11: "Intelligence"}
+    with pytest.raises(ValueError):
+        _apply_changes(build, [{"type": "attributes", "nodes": {"11": "Luck"}}])
+
+
+def test_optimize_tree_checks_its_arguments_before_reaching_pob():
+    from poblink_mcp import server
+
+    assert "candidates" in server.optimize_tree(candidates=9)["error"]
+    assert "max_path_cost" in server.optimize_tree(max_path_cost=0)["error"]
+    assert "unknown passive type" in server.optimize_tree(types=["Wheel"])["error"]
+    assert "goals" in server.optimize_tree(goals={"CombinedDPS": 0})["error"]

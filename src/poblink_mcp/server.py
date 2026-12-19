@@ -45,8 +45,8 @@ Edits change the build open in PoB but are not written to disk until save_build
 or save_build_as. Deleting builds or folders needs confirm=true: ask the user first.
 A good order for changing a build: inspect (get_build, get_stats, build_warnings,
 audit_config), compare on a hidden copy (compare_options, evaluate_many, rank_*,
-solve_for, fix_gaps), apply the winner (edit_build), verify (get_stats again), undo_edit
-if it got worse."""
+solve_for, fix_gaps, optimize_tree), apply the winner (edit_build), verify
+(get_stats again), undo_edit if it got worse."""
 
 mcp = MCPServer(name="poblink", instructions=INSTRUCTIONS)
 prompts.register(mcp)
@@ -153,6 +153,18 @@ def _apply_changes(build: Build, changes: List[Dict[str, Any]], bridge: Optional
             fn = build.allocate if kind == "allocate" else build.deallocate
             nodes = [int(n) for n in change["nodes"]]
             done.append({kind: [n for n in nodes if fn(n)]})
+        elif kind == "attributes":
+            choices = change.get("nodes")
+            if not isinstance(choices, dict) or not choices:
+                raise ValueError('attributes needs nodes: {"node id": "Strength"|"Dexterity"|"Intelligence"}')
+            chosen = {}
+            for node, attr in choices.items():
+                name = _ATTRIBUTES.get(str(attr).strip().lower())
+                if not name:
+                    raise ValueError(f"attribute for node {node} must be Strength, Dexterity or Intelligence")
+                build.tree.set_attribute_choice(int(node), name)
+                chosen[str(int(node))] = name
+            done.append({"attributes": chosen})
         elif kind in ("add_gem", "replace_gem"):
             if bridge is None:
                 raise ValueError("gem changes need Path of Building running")
@@ -436,6 +448,8 @@ def edit_build(changes: List[Dict[str, Any]], save: bool = False) -> Dict[str, A
       {"type": "remove_item", "slot": "Ring 2"}
       {"type": "level", "value": 90}
       {"type": "allocate" | "deallocate", "nodes": [12345, ...]}
+      {"type": "attributes", "nodes": {"12345": "Dexterity"}}: the attribute an
+          Attribute passive gives (Strength, Dexterity or Intelligence)
       {"type": "config", "name": "enemyLevel", "value": 84}
       {"type": "add_gem", "group": 1, "name": "Martial Tempo", "level": 20, "quality": 0}
       {"type": "replace_gem", "group": 1, "index": 2, "name": "...", "level": 20}
@@ -1420,6 +1434,185 @@ def rank_allocated(metric: str = "CombinedDPS", types: Optional[List[str]] = Non
         rows.sort(key=lambda r: (r.get("needed_for_limits", False), r["worth"]))
         _fix_verified_worth(rows, metric, objective)
         return _worth_answer(answer, metric, {"order": "least valuable first"}, rows, failed, limit, objective)
+    return _safe(run)
+
+
+#: most seconds optimize_tree searches by default (the full-calculation checks come after)
+OPTIMIZE_SECONDS = 120
+
+
+def _node_names(ids: List[int], names: Dict[int, str]) -> List[Dict[str, Any]]:
+    return [{"id": n, "name": names.get(n)} for n in ids]
+
+
+@mcp.tool()
+def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]] = None,
+                  limits: Optional[List[Dict[str, Any]]] = None, points: Optional[int] = None,
+                  respec: int = 0, require: Optional[List[str]] = None, avoid: Optional[List[str]] = None,
+                  keep: Optional[List[str]] = None, max_path_cost: int = 4, types: Optional[List[str]] = None,
+                  candidates: int = 3, fields: Optional[List[str]] = None,
+                  max_seconds: int = OPTIMIZE_SECONDS) -> Dict[str, Any]:
+    """Find a better passive tree for the open build: spend points (and, with `respec`,
+    move points) where PoB says they help most. Works on hidden copies; the open build is
+    not changed and nothing is saved. Returns the best few trees, each with a change list
+    ready for edit_build.
+
+    How it searches: every passive reachable within `max_path_cost` points is measured
+    with its whole path (PoB's fast calculator); the path with the best gain per point
+    that keeps the limits is allocated in the hidden copy, and the search repeats until
+    the points run out or nothing gains. With `respec`, it also tries swaps: take back an
+    allocated passive (and any passive that would lose its connection) and spend the
+    points elsewhere, while that gains. Each further candidate starts from a different
+    first notable or keystone. Every finished tree is checked with PoB's full calculation
+    of the build with the change list applied; a tree that comes out worse loses its last
+    steps until it is not. The configuration is never changed.
+
+    metric / goals / limits: what "better" means, as evaluate_many (goals replace metric;
+      limits are kept by every step, e.g. [{"capped": "elemental"}]).
+    points: how many more points the tree may use than now (default: the unspent points
+      PoB counts; more than that plans ahead).
+    respec: most allocated points the search may take back and spend elsewhere (0 = only
+      spend points).
+    require: passives (names or ids) the tree must have; their paths are allocated first
+      and count against points. avoid: passives never to allocate (every passive of that
+      name). keep: allocated passives a respec must not take back.
+    max_path_cost: longest path measured in one step. types: passive types a step may
+      aim for and a respec may take back (default Normal, Notable, Keystone).
+    candidates: how many different trees to return (1 to 5). fields: stats to report
+      (default the get_stats headline list). max_seconds: time for the search (10 to 600).
+
+    Each candidate has `changes` (pass to edit_build as is: deallocate, allocate, and the
+    attribute chosen for each Attribute passive), the points it uses, the steps in order,
+    PoB's full numbers after the change (`stats`) and their `change` against `base`, and
+    `score`/`gain`. Apply one with edit_build, then get_stats to confirm.
+    """
+    def run() -> Dict[str, Any]:
+        import time
+
+        from . import tree_opt
+
+        objective = Objective.parse(metric, goals, limits)
+        if not 1 <= candidates <= 5:
+            raise ValueError("candidates is 1 to 5")
+        if max_path_cost < 1 or max_path_cost > 10:
+            raise ValueError("max_path_cost is 1 to 10")
+        if respec < 0:
+            raise ValueError("respec is 0 or more points")
+        if points is not None and points < 0:
+            raise ValueError("points is 0 or more")
+        if not 10 <= max_seconds <= 600:
+            raise ValueError("max_seconds is 10 to 600")
+        known = {"notable": "Notable", "keystone": "Keystone", "normal": "Normal"}
+        wanted = [t.strip().lower() for t in (types or list(known))]
+        bad = [t for t in wanted if t not in known]
+        if bad:
+            raise ValueError(f"unknown passive type {', '.join(bad)}; use Notable, Keystone or Normal")
+        keys = objective.keys(fields or HEADLINE)
+        started = time.monotonic()
+        with Bridge(timeout=180.0) as bridge:
+            xml = bridge.read()
+            original_build = Build.loads(xml)
+            chosen = list(original_build.tree.attribute_choices().values())
+            default_attribute = max(("Strength", "Dexterity", "Intelligence"), key=chosen.count) if chosen else "Strength"
+            settings = tree_opt.Settings(objective, 0, respec, max_path_cost, [known[t] for t in wanted],
+                                         require=list(require or []), avoid=list(avoid or []), keep=list(keep or []),
+                                         default_attribute=default_attribute,
+                                         deadline=started + max_seconds)
+
+            def open_session(source: str) -> WhatIf:
+                return WhatIf(source, fields=keys, bridge=bridge)
+
+            runs: List[tree_opt.Run] = []
+            wi = open_session(xml)
+            try:
+                base = dict(wi.base)
+                objective.check(base)
+                tree = tree_opt.resolve(wi, settings)
+                pts = tree.get("points") or wi.points or {}
+                unspent = max(0, int(pts.get("normal_max", 0)) - int(pts.get("normal_used", 0)))
+                settings.budget = unspent if points is None else int(points)
+                original = [int(a["id"]) for a in tree.get("allocated") or []]
+                names = {int(a["id"]): a.get("name") for a in tree.get("allocated") or []}
+                if settings.budget == 0 and respec == 0 and not require:
+                    raise ValueError("the build has no unspent passive points; give points (to plan ahead) "
+                                     "or respec (to move points)")
+                first = tree_opt.Run(wi, settings, base, open_session).run()
+                wi = first.wi
+                runs.append(first)
+            finally:
+                wi.close()
+            while len(runs) < candidates and not settings.out_of_time():
+                seed = tree_opt.next_seed(first, runs)
+                if seed is None:
+                    break
+                wi = open_session(xml)
+                try:
+                    current = tree_opt.Run(wi, settings, base, open_session).run(seed, start=first)
+                    wi = current.wi
+                finally:
+                    wi.close()
+                runs.append(current)
+            searched = round(time.monotonic() - started, 1)
+
+            full_base = _pick(calculate(xml, groups=False, bridge=bridge).output, keys)
+
+            def full_calc(changes: List[Dict[str, Any]]) -> Dict[str, Any]:
+                build = Build.loads(xml)
+                _apply_changes(build, changes)
+                return _pick(calculate(build.serialize(), groups=False, bridge=bridge).output, keys)
+            checked = tree_opt.verify_runs(runs, original, objective, full_base, full_calc)
+        for found in runs:
+            for step in found.steps:
+                names.setdefault(step["node"], step.get("name"))
+                for n, name in zip(step["deallocate"], step.get("deallocate_names") or []):
+                    names.setdefault(n, name)
+        results = []
+        for entry in checked:
+            if entry["breaks"] or entry["score"] <= tree_opt.EPS:
+                continue
+            stats, change = entry["stats"], entry["change"]
+            row: Dict[str, Any] = {"rank": len(results) + 1, "points": change["points"],
+                                   "changes": change["changes"]}
+            if objective.weighted:
+                row["score"] = round(entry["score"], 4)
+            else:
+                gain = stats.get(metric, 0) - full_base.get(metric, 0)
+                row["gain"] = gain
+                row["gain_percent"] = _percent(gain, full_base.get(metric, 0))
+            if objective.limits:
+                row["meets_limits"] = True
+            row["change"] = {k: {"before": full_base[k], "after": v, "change": v - full_base[k]}
+                             for k, v in stats.items() if k in full_base and not _same(v, full_base[k])}
+            row["stats"] = stats
+            row["steps"] = [{"take": s["name"], "type": s["type"], "points": s["points"],
+                             **({"required": True} if s["kind"] == "require" else {}),
+                             **({"give_up": [n for n in s["deallocate_names"] if n]} if s["deallocate"] else {})}
+                            for s in entry["steps"]]
+            if change["deallocate"]:
+                row["taken_back"] = _node_names(change["deallocate"], names)
+            if entry["dropped_steps"]:
+                row["dropped_steps"] = entry["dropped_steps"]
+                row["note"] = (f"PoB's full calculation found the whole tree worse, so its last "
+                               f"{entry['dropped_steps']} step(s) were dropped")
+            results.append(row)
+            if len(results) >= candidates:
+                break
+        answer: Dict[str, Any] = _head(metric, objective, {"objective": objective.summary(base)}
+                                       if objective.active else {})
+        answer.update({
+            "base": full_base,
+            "points": {"available": settings.budget, "unspent_now": unspent, "respec": respec},
+            "searched_seconds": searched, "trials": sum(r.trials for r in runs),
+            "results": results,
+        })
+        if any(r.stopped_early for r in runs):
+            answer["stopped_early"] = (f"the search used its {max_seconds} s before it finished; raise "
+                                       "max_seconds for a fuller search")
+        if not results:
+            answer["note"] = ("PoB found no passive change that helps within these points and limits"
+                              if not checked else
+                              "PoB's full calculation found none of the trees better than the build as it is")
+        return answer
     return _safe(run)
 
 

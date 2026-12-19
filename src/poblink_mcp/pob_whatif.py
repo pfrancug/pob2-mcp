@@ -111,6 +111,15 @@ class WhatIf:
             out += reply.get("results") or []
         return base, out
 
+    def tree(self, max_cost: int = 0, types: Sequence[str] | None = None,
+             nodes: Sequence[Any] | None = None) -> dict[str, Any]:
+        """The session's passive tree from PoB's own path data: `reach` (unallocated nodes
+        of `types` within `max_cost` points, each with its path, anchor first), `allocated`
+        (with `removable`), `wanted` (each of `nodes`, a name or id, whatever its distance)
+        and `points`."""
+        return self._call("wi_tree", session=self.id, max_cost=max_cost,
+                          types=list(types) if types else None, nodes=list(nodes) if nodes else None)
+
     def group_outputs(self) -> list[dict[str, Any]]:
         """PoB's numbers for every socket group and each of its stat sets (e.g. a herald's explosion)."""
         return self._call("wi_groups", session=self.id, fields=self.fields).get("groups") or []

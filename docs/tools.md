@@ -57,6 +57,7 @@ its own build list does.
 {"type": "remove_item", "slot": "Ring 2"}
 {"type": "level", "value": 90}
 {"type": "allocate", "nodes": [12345]}        {"type": "deallocate", "nodes": [12345]}
+{"type": "attributes", "nodes": {"12345": "Dexterity"}}
 {"type": "config", "name": "enemyLevel", "value": 84}
 {"type": "add_gem", "group": 1, "name": "Martial Tempo", "level": 20, "quality": 0}
 {"type": "replace_gem", "group": 1, "index": 2, "name": "Lightning Arrow", "level": 20}
@@ -66,6 +67,8 @@ its own build list does.
 
 Groups and gem indexes are 1-based, as `get_build` lists them. Gem names are resolved
 by PoB's own gem data.
+`attributes` chooses what an Attribute passive gives (Strength, Dexterity or
+Intelligence); an allocated Attribute passive without a choice gives nothing in PoB.
 
 ## Compare (the open build is not touched)
 
@@ -173,6 +176,29 @@ that keep the limits are re-checked with the full calculation. In `rank_items` a
 a passive comes last, so the passives at the top are the ones you can take out without
 breaking anything. A re-checked row whose full numbers differ gets its full `score` and
 limit check (or `worth` and `needed_for_limits`) under `verified`.
+
+## Optimise the passive tree (the open build is not touched)
+
+| Tool | Does |
+|---|---|
+| `optimize_tree(metric="CombinedDPS", goals=None, limits=None, points=None, respec=0, require=None, avoid=None, keep=None, max_path_cost=4, types=None, candidates=3, fields=None, max_seconds=120)` | Finds a better passive tree and returns the best few, each with a change list ready for `edit_build`. Every passive within `max_path_cost` points is measured with its whole path; the path with the best gain per point that keeps the `limits` is allocated in a hidden copy, and the search repeats until the points run out or nothing gains. `points` is how many more points the tree may use than now (default: the unspent points PoB counts; more plans ahead). With `respec` (a number of points) it also takes back weak allocated passives, with any passive that would lose its connection, and spends the points elsewhere while that gains. `require` lists passives the tree must have (their paths come first and count against `points`), `avoid` passives never to take (every passive of that name), `keep` allocated passives a respec must leave. `types` limits what a step aims for and a respec may take back (default Normal, Notable, Keystone). The configuration is never changed. |
+
+`metric`, `goals` and `limits` work as in the ranking tools. Each further candidate starts
+from a different first notable or keystone, so the answer offers different trees (with
+only `respec` and no points to spend there is one). Every tree is then checked with PoB's
+full calculation of the build with its change list applied, the same numbers `edit_build`
+reports; a tree that comes out worse loses its last steps until it is better
+(`dropped_steps`), and a tree that is not better or breaks a limit is left out.
+
+Each result has `changes` (deallocate, allocate and the attribute chosen for each new
+Attribute passive: pass it to `edit_build` as is), `points` (net points it uses), `gain`
+and `gain_percent` (or `score` with goals), `change` (every stat that moved, before and
+after), `stats` (all reported stats after), `steps` in the order the search took them
+(`take`, `points`, and `give_up` for a respec swap) and `taken_back` (passives it
+removes). The answer also has `base`, `points` (`available`, `unspent_now`, `respec`) and
+`trials`. The search stops after `max_seconds` and says so (`stopped_early`); spending
+30 points takes about 30 to 40 s per candidate, a few points a few seconds. Apply a result
+with `edit_build`, then `get_stats` to confirm; `undo_edit` puts it back.
 
 ## Goals and gaps (the open build is not touched)
 

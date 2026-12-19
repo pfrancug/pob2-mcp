@@ -7,7 +7,7 @@
 --   -> {"id":1,"cmd":"read"}
 --   <- {"id":1,"ok":true,"xml":"<PathOfBuilding2 ...>"}
 --
--- Commands: ping | info | read | write | save | eval | calc | wi_open | wi_eval |
+-- Commands: ping | info | read | write | save | eval | calc | wi_open | wi_eval | wi_tree |
 --           wi_apply | wi_check | wi_groups | wi_export | wi_close | reload | enable |
 --           disable | quit | lib_list | lib_open | lib_new | lib_save_as |
 --           lib_move | lib_delete | lib_new_folder | lib_delete_folder |
@@ -26,7 +26,7 @@
 local M = {
   host = "127.0.0.1",
   port = 49571,
-  version = "1.23",
+  version = "1.24",
   clients = {},
   enabled = true,
   projectDir = "",
@@ -1188,6 +1188,85 @@ function handlers.wi_groups(req)
   wiCalculator(sess)
   restoreVisible(visible)
   return { groups = out }
+end
+
+-- The session's own passive tree, for a tree search (optimize_tree): what it could add
+-- next and what it could take out, from PoB's own path data on the session's spec
+-- (PassiveSpec:BuildAllDependsAndPaths keeps node.path / pathDist current after every
+-- allocation). Nothing changes.
+--   req.max_cost: unallocated nodes whose path needs at most this many points
+--   req.types:    node types to offer ({"Normal", "Notable", "Keystone"} by default)
+--   req.nodes:    names or ids to look up whatever their distance (`wanted`)
+-- reach: { id, name, type, path = {ids, anchor first}, attr = {attribute node ids on the
+--          path}, anchors = {allocated neighbours of the path's first node} }
+-- allocated: { id, name, type, removable } (removable: not an ascendancy, class start or
+--          weapon-set passive, and of one of `types`)
+local function wiTreeNode(spec, node)
+  return { id = node.id, name = node.dn or node.name, type = node.type }
+end
+
+function handlers.wi_tree(req)
+  local sess = wiSession(req)
+  local spec = sess.bm.spec
+  local types = {}
+  for _, t in ipairs(req.types or { "Normal", "Notable", "Keystone" }) do types[t] = true end
+  local maxCost = tonumber(req.max_cost) or 0
+  local skip = { ClassStart = true, AscendClassStart = true, OnlyImage = true }
+  local reach, allocated = {}, {}
+  local function pathOf(node)
+    if not node.path or not node.pathDist or node.pathDist >= 1000 then return nil end
+    local ids, attr = {}, {}
+    for i = #node.path, 1, -1 do
+      local step = node.path[i]
+      ids[#ids + 1] = step.id
+      if step.isAttribute then attr[#attr + 1] = step.id end
+    end
+    local anchors = {}
+    local first = node.path[#node.path]
+    for _, other in ipairs(first and first.linked or {}) do
+      if other.alloc then anchors[#anchors + 1] = other.id end
+    end
+    return ids, attr, anchors
+  end
+  for id, node in pairs(spec.nodes) do
+    if type(node) == "table" and node.id and not skip[node.type] and not node.ascendancyName then
+      if node.alloc then
+        allocated[#allocated + 1] = wiTreeNode(spec, node)
+        allocated[#allocated].removable = types[node.type] and (node.allocMode or 0) == 0 or false
+      elseif types[node.type] and node.pathDist and node.pathDist <= maxCost then
+        local ids, attr, anchors = pathOf(node)
+        if ids then
+          local entry = wiTreeNode(spec, node)
+          entry.path, entry.attr, entry.anchors = ids, attr, anchors
+          reach[#reach + 1] = entry
+        end
+      end
+    end
+  end
+  table.sort(reach, function(a, b) return a.id < b.id end)
+  table.sort(allocated, function(a, b) return a.id < b.id end)
+  local wanted = {}
+  for i, ref in ipairs(req.nodes or {}) do
+    local matches = {}
+    local byId = spec.nodes[tonumber(ref) or -1]
+    local want = tostring(ref):lower()
+    for _, node in pairs(spec.nodes) do
+      if type(node) == "table" and node.id and not skip[node.type]
+          and (node == byId or (not byId and tostring(node.dn or node.name):lower() == want)) then
+        local entry = wiTreeNode(spec, node)
+        entry.allocated = node.alloc and true or false
+        entry.ascendancy = node.ascendancyName
+        if not node.alloc then
+          local ids, attr, anchors = pathOf(node)
+          entry.path, entry.attr, entry.anchors = ids, attr, anchors
+        end
+        matches[#matches + 1] = entry
+      end
+    end
+    table.sort(matches, function(a, b) return a.id < b.id end)
+    wanted[i] = { ref = ref, nodes = matches }
+  end
+  return { reach = reach, allocated = allocated, wanted = wanted, points = wiPoints(sess.bm) }
 end
 
 function handlers.wi_export(req)
