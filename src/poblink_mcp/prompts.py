@@ -40,7 +40,8 @@ Improve the open build in Path of Building. Goal: {goal}
 Work in four steps and stop after each to say what you found.
 
 1. Inspect: get_build, get_stats, build_warnings, audit_config. Note the starting numbers.
-2. Compare: look for options with rank_passives, rank_supports, rank_anoints, compare_options
+2. Compare: look for options with rank_passives, rank_supports, rank_anoints, compare_options,
+   rank_items, rank_item_mods or rank_allocated (what items, item mods and passives are worth)
    or evaluate_many (use verify so the best ones are re-checked with a full calculation).
    For uncapped resistances, unmet attribute requirements or over-reserved pools use
    fix_gaps; for "how much of X do I need" use solve_for.

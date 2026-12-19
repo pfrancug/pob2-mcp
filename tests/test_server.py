@@ -578,3 +578,108 @@ def test_fix_gaps_reports_modifier_amounts_and_passives(monkeypatch):
     assert fire["allocate"] == [3, 7] and fire["closes"] is False and fire["verified"]["matches"] is True
     assert gaps["strength"]["passives"][0]["attributes"] == {"3": "Strength"}
     assert "fix_gaps" in _tool_names() and "solve_for" in _tool_names()
+
+
+class _FakeItem:
+    def __init__(self, raw_text):
+        self.raw_text = raw_text
+
+
+class _FakeItems:
+    def __init__(self, items):
+        self._items = items
+
+    def slots(self):
+        return {slot: ("1" if text else "0") for slot, text in self._items.items()}
+
+    def get_item(self, slot):
+        text = self._items.get(slot)
+        return _FakeItem(text) if text else None
+
+
+class _FakeBuild:
+    def __init__(self, items):
+        self.items = _FakeItems(items)
+
+
+def _worth_rows_for(trials, changes, base=200.0, orphaned=None):
+    rows = []
+    for i, (trial, delta) in enumerate(zip(trials, changes), 1):
+        row = {"index": i, "name": trial["name"], "ok": delta is not None,
+               "change": {"CombinedDPS": {"after": base + delta, "change": delta}} if delta else {}}
+        if delta is None:
+            row["error"] = "nope"
+        if orphaned and trial["name"] in orphaned:
+            row["orphaned"] = orphaned[trial["name"]]
+        rows.append(row)
+    return {"base": {"CombinedDPS": base}, "rows": rows,
+            "verification": {"checked": 1, "mismatched": 0, "base_matches": True}}
+
+
+def test_rank_items_measures_each_slot_without_its_item(monkeypatch):
+    items = {"Helmet": "Rarity: RARE\nCorpse Glance\nPlumed Cap\nImplicits: 0\n+1 to Life",
+             "Ring 1": "Rarity: RARE\nGale\nRing\nImplicits: 0\n+1 to Life", "Ring 2": None}
+    monkeypatch.setattr(server, "_open_xml", lambda: "<PathOfBuilding2/>")
+    monkeypatch.setattr(server.Build, "loads", staticmethod(lambda xml: _FakeBuild(items)))
+    sent = {}
+
+    def fake_evaluate(trials, fields=None, config=None, **kw):
+        sent["trials"] = trials
+        return _worth_rows_for(trials, [-50.0, 30.0])
+
+    monkeypatch.setattr(server, "_evaluate", fake_evaluate)
+    out = server.rank_items()
+    assert sent["trials"] == [{"name": "Helmet", "remove_item": "Helmet"},
+                              {"name": "Ring 1", "remove_item": "Ring 1"}]
+    assert [r["slot"] for r in out["results"]] == ["Helmet", "Ring 1"]
+    assert out["results"][0]["worth"] == 50.0 and out["results"][0]["worth_percent"] == 25.0
+    assert out["results"][0]["item"] == "Corpse Glance / Plumed Cap"
+    assert out["results"][1]["worth"] == -30.0  # better off without it
+    assert [t["name"] for t in sent["trials"]] == ["Helmet", "Ring 1"]
+    server.rank_items(slots=["helmet"])
+    assert [t["name"] for t in sent["trials"]] == ["Helmet"]
+    assert "no item in Ring 2" in server.rank_items(slots=["Ring 2"])["error"]
+
+
+def test_rank_item_mods_takes_each_line_off_on_its_own(monkeypatch):
+    raw = "Rarity: RARE\nGale\nRing\nImplicits: 1\n+28% to Cold Resistance\n+19 to maximum Life\n+5 to Dexterity"
+    monkeypatch.setattr(server, "_open_xml", lambda: "<PathOfBuilding2/>")
+    monkeypatch.setattr(server.Build, "loads", staticmethod(lambda xml: _FakeBuild({"Ring 1": raw})))
+    sent = {}
+
+    def fake_evaluate(trials, fields=None, config=None, **kw):
+        sent["trials"] = trials
+        return _worth_rows_for(trials, [0, -40.0, -10.0])
+
+    monkeypatch.setattr(server, "_evaluate", fake_evaluate)
+    out = server.rank_item_mods("Ring 1")
+    assert [t["name"] for t in sent["trials"]] == ["+28% to Cold Resistance", "+19 to maximum Life", "+5 to Dexterity"]
+    assert "Implicits: 0" in sent["trials"][0]["item"]["text"]
+    assert "+19 to maximum Life" not in sent["trials"][1]["item"]["text"]
+    assert [(r["mod"], r["kind"], r["worth"]) for r in out["results"]] == [
+        ("+19 to maximum Life", "explicit", 40.0), ("+5 to Dexterity", "explicit", 10.0),
+        ("+28% to Cold Resistance", "implicit", 0)]
+    assert out["item"] == "Gale / Ring"
+    assert "no item in Belt" in server.rank_item_mods("Belt")["error"]
+
+
+def test_rank_allocated_lists_the_least_valuable_first(monkeypatch):
+    nodes = [{"id": 1, "name": "Big", "type": "Notable", "allocated": True, "stats": ["a"]},
+             {"id": 2, "name": "Dud", "type": "Normal", "allocated": True},
+             {"id": 3, "name": "Gate", "type": "Normal", "allocated": True},
+             {"id": 4, "name": "Free", "type": "Notable", "allocated": False}]
+    monkeypatch.setattr(server, "Bridge", _fake_bridge(lambda c, p: {"passives": nodes}))
+    sent = {}
+
+    def fake_evaluate(trials, fields=None, config=None, **kw):
+        sent["trials"] = trials
+        return _worth_rows_for(trials, [-80.0, 0, -20.0], orphaned={"Gate": [{"id": 9, "name": "Child"}]})
+
+    monkeypatch.setattr(server, "_evaluate", fake_evaluate)
+    out = server.rank_allocated()
+    assert sent["trials"][0] == {"name": "Big", "deallocate": [1]}
+    assert [r["name"] for r in out["results"]] == ["Dud", "Gate", "Big"]
+    assert out["results"][1]["also_removed"] == [{"id": 9, "name": "Child"}]
+    server.rank_allocated(types=["Notable"])
+    assert [t["name"] for t in sent["trials"]] == ["Big"]
+    assert "unknown passive type" in server.rank_allocated(types=["Wheel"])["error"]

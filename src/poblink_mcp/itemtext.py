@@ -320,3 +320,54 @@ class ItemText:
 
     def __str__(self) -> str:  # pragma: no cover - trivial
         return self.to_text()
+
+
+# ---------------------------------------------------------------------------
+# PoB's own item text: one block of lines, "Implicits: N", then the N implicit lines
+# and the explicit lines (no separator lines)
+# ---------------------------------------------------------------------------
+_TAG_RE = re.compile(r"^(\{[^}]*\})+")
+
+
+def pob_item_mods(raw: str) -> list[tuple[str, int, str]]:
+    """The modifier lines of an item in PoB's own text, as ``(kind, line index, shown text)``;
+    kind is "implicit" or "explicit". PoB's `{tags}` prefixes are left out of the text."""
+    lines = (raw or "").split("\n")
+    start = next((i for i, line in enumerate(lines) if _IMPLICIT_RE.match(line.strip())), None)
+    if start is None:
+        return []
+    implicit = int(_IMPLICIT_RE.match(lines[start].strip()).group(1))  # type: ignore[union-attr]
+    out: list[tuple[str, int, str]] = []
+    for position, index in enumerate(range(start + 1, len(lines))):
+        text = lines[index].strip()
+        if text:
+            out.append(("implicit" if position < implicit else "explicit", index, _TAG_RE.sub("", text).strip()))
+    return out
+
+
+def pob_item_without(raw: str, index: int) -> str:
+    """The item's text with the modifier line at `index` taken off (`Implicits: N` follows)."""
+    lines = (raw or "").split("\n")
+    kind = next((k for k, i, _ in pob_item_mods(raw) if i == index), None)
+    if kind is None:
+        raise ValueError(f"line {index} is not a modifier line")
+    del lines[index]
+    if kind == "implicit":
+        for i, line in enumerate(lines):
+            match = _IMPLICIT_RE.match(line.strip())
+            if match:
+                lines[i] = f"Implicits: {max(0, int(match.group(1)) - 1)}"
+                break
+    return "\n".join(lines)
+
+
+def pob_item_title(raw: str) -> str:
+    """The item's name lines in PoB's own text ("Name / Base"; just the base for a plain item)."""
+    lines = (raw or "").split("\n")
+    names: list[str] = []
+    for line in lines[1:]:
+        text = line.strip()
+        if not text or ":" in text or _IMPLICIT_RE.match(text):
+            break
+        names.append(text)
+    return " / ".join(dict.fromkeys(names))

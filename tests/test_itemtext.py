@@ -227,3 +227,36 @@ def test_blank_blocks_are_skipped():
     text = "Rarity: RARE\nX\nY\n--------\n\n--------\n+1 to Strength\n"
     item = ItemText(text)
     assert item.mods() == ["+1 to Strength"]
+
+
+POB_RING = (
+    "Rarity: RARE\nGale Circle\nSapphire Ring\nUnique ID: abc\nItem Level: 80\nImplicits: 1\n"
+    "{tags:cold}+28% to Cold Resistance\n+19 to maximum Life\n\n+26% to Fire Resistance"
+)
+
+
+def test_pob_item_title_stops_at_the_first_property():
+    from poblink_mcp.itemtext import pob_item_title
+    assert pob_item_title(POB_RING) == "Gale Circle / Sapphire Ring"
+    assert pob_item_title("Rarity: NORMAL\nUltimate Life Flask\nUnique ID: x\nImplicits: 0") == "Ultimate Life Flask"
+
+
+def test_pob_item_mods_split_implicit_and_explicit_lines():
+    from poblink_mcp.itemtext import pob_item_mods
+    mods = pob_item_mods(POB_RING)
+    assert [(k, t) for k, _, t in mods] == [("implicit", "+28% to Cold Resistance"),
+                                            ("explicit", "+19 to maximum Life"),
+                                            ("explicit", "+26% to Fire Resistance")]
+    assert pob_item_mods("Rarity: NORMAL\nPlain") == []
+
+
+def test_pob_item_without_drops_one_line_and_fixes_the_implicit_count():
+    from poblink_mcp.itemtext import pob_item_mods, pob_item_without
+    index = {t: i for _, i, t in pob_item_mods(POB_RING)}
+    no_implicit = pob_item_without(POB_RING, index["+28% to Cold Resistance"])
+    assert "Implicits: 0" in no_implicit and "Cold Resistance" not in no_implicit
+    assert "+19 to maximum Life" in no_implicit
+    no_life = pob_item_without(POB_RING, index["+19 to maximum Life"])
+    assert "Implicits: 1" in no_life and "maximum Life" not in no_life and "Fire Resistance" in no_life
+    with pytest.raises(ValueError):
+        pob_item_without(POB_RING, 0)

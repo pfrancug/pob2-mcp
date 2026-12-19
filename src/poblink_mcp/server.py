@@ -31,6 +31,7 @@ from . import control, live_edit, live_gems, prompts, undo
 from .api import Build
 from .build_diff import describe_diff
 from .exceptions import PoB2Error
+from .itemtext import pob_item_mods, pob_item_title, pob_item_without
 from .live import Bridge, BridgeCommandError, LiveError, LiveSession, backup_build_file
 from .live_validate import resolve_gem
 from .pob_calc import PoBCalcError, PoBUnavailable, calculate
@@ -1086,6 +1087,184 @@ def rank_anoints(metric: str = "CombinedDPS", slot: str = "Amulet", query: str =
         if "verification" in answer:
             out["verification"] = answer["verification"]
         return out
+    return _safe(run)
+
+
+def _worth_rows(answer: Dict[str, Any], metric: str, describe: Callable[[int, Dict[str, Any]], Dict[str, Any]]
+                ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Rows for the "what is it worth" tools: how much of `metric` the build loses without
+    the thing (`worth`, positive when it helps; negative when removing it makes the build
+    better), and the other stats that moved. Rows PoB could not calculate go to `failed`."""
+    base = answer["base"]
+    rows, failed = [], []
+    for position, row in enumerate(answer["rows"]):
+        entry = describe(position, row)
+        if not row.get("ok"):
+            failed.append({**entry, "error": row.get("error")})
+            continue
+        worth = -_gain(row, metric)
+        entry["worth"] = worth
+        entry["worth_percent"] = _percent(worth, base[metric])
+        entry["without"] = row["change"]
+        if row.get("orphaned"):
+            entry["also_removed"] = row["orphaned"]
+        rows.append(_with_verified(entry, row))
+    rows.sort(key=lambda r: r["worth"], reverse=True)
+    return rows, failed
+
+
+def _worth_answer(answer: Dict[str, Any], metric: str, head: Dict[str, Any], rows: List[Dict[str, Any]],
+                  failed: List[Dict[str, Any]], limit: int) -> Dict[str, Any]:
+    out = {"source": "Path of Building", "metric": metric, **head, "base": answer["base"],
+           "measured": len(answer["rows"]), "results": rows[:limit] if limit > 0 else rows}
+    if failed:
+        out["could_not_calculate"] = failed[:10]
+    if "verification" in answer:
+        out["verification"] = answer["verification"]
+    return out
+
+
+def _fix_verified_worth(rows: List[Dict[str, Any]], metric: str) -> None:
+    """A re-checked row whose full numbers differ gets its worth from the full calculation."""
+    for row in rows:
+        verified = row.get("verified")
+        if verified and "change" in verified:
+            verified["worth"] = -verified["change"].get(metric, {}).get("change", 0)
+
+
+@mcp.tool()
+def rank_items(metric: str = "CombinedDPS", slots: Optional[List[str]] = None,
+               fields: Optional[List[str]] = None, config: Optional[Dict[str, Any]] = None,
+               limit: int = 0, verify: int = 5) -> Dict[str, Any]:
+    """What each equipped item is worth: the item in every slot (or in `slots`) is taken
+    off on its own and PoB's numbers are compared with the build as it is now. `worth` is
+    how much of `metric` the build loses without it (largest first; negative when the build
+    is better off without the item), `worth_percent` the same against the current value, and
+    `without` every reported stat that moves. Nothing is changed or saved.
+
+    metric: a PoB stat ("CombinedDPS", "TotalEHP", "Life", ...). slots: e.g. ["Helmet",
+    "Ring 1"] (default: every slot that holds an item, jewels and flasks included).
+    fields / config: as evaluate_many. verify: the biggest N are re-checked with PoB's full
+    calculation (see evaluate_many). Use rank_item_mods for what each mod on one item is worth.
+    """
+    def run() -> Dict[str, Any]:
+        build = Build.loads(_open_xml())
+        wanted = None
+        if slots:
+            wanted = {str(s).strip().lower(): str(s).strip() for s in slots}
+        found = []
+        for slot, item_id in build.items.slots().items():
+            if item_id in ("0", "", None) or (wanted is not None and slot.lower() not in wanted):
+                continue
+            item = build.items.get_item(slot)
+            if item is not None:
+                found.append((slot, _item_text(item.raw_text)))
+        if wanted is not None:
+            have = {slot.lower() for slot, _ in found}
+            missing = [name for key, name in wanted.items() if key not in have]
+            if missing:
+                raise ValueError(f"no item in {', '.join(missing)}")
+        if not found:
+            return {"source": "Path of Building", "metric": metric, "measured": 0, "results": []}
+        keys = list(dict.fromkeys([metric] + list(fields or HEADLINE)))
+        trials = [{"name": slot, "remove_item": slot} for slot, _ in found]
+
+        def score(i: int, stats: Dict[str, Any], base: Dict[str, Any]) -> Optional[float]:
+            value = stats.get(metric)
+            return base[metric] - value if isinstance(value, (int, float)) and metric in base else None
+        answer = _rank_rows(_evaluate(trials, keys, config, verify=_verify_count(verify, limit), score=score),
+                            metric)
+
+        def describe(position: int, row: Dict[str, Any]) -> Dict[str, Any]:
+            slot, raw = found[position]
+            return {"slot": slot, "item": pob_item_title(raw) or None}
+        rows, failed = _worth_rows(answer, metric, describe)
+        _fix_verified_worth(rows, metric)
+        return _worth_answer(answer, metric, {}, rows, failed, limit)
+    return _safe(run)
+
+
+@mcp.tool()
+def rank_item_mods(slot: str, metric: str = "CombinedDPS", fields: Optional[List[str]] = None,
+                   config: Optional[Dict[str, Any]] = None, verify: int = 5) -> Dict[str, Any]:
+    """Which mods on one item matter: each implicit and explicit line of the item in `slot`
+    (e.g. "Helmet", "Ring 2") is left off on its own and PoB's numbers are compared with the
+    build as it is now. `worth` is how much of `metric` the build loses without that line
+    (largest first; a line that changes nothing shows 0, so expensive mods that do little
+    stand out), `without` every reported stat that moves. Nothing is changed or saved.
+
+    metric, fields, config and verify: as rank_items.
+    """
+    def run() -> Dict[str, Any]:
+        item = Build.loads(_open_xml()).items.get_item(slot)
+        if item is None:
+            raise ValueError(f"no item in {slot}")
+        raw = _item_text(item.raw_text)
+        lines = pob_item_mods(raw)
+        if not lines:
+            raise ValueError(f"the item in {slot} has no modifiers to measure")
+        keys = list(dict.fromkeys([metric] + list(fields or HEADLINE)))
+        trials, kept = [], []
+        for kind, index, text in lines:
+            trials.append({"name": text, "item": {"slot": slot, "text": pob_item_without(raw, index)}})
+            kept.append((kind, text))
+
+        def score(i: int, stats: Dict[str, Any], base: Dict[str, Any]) -> Optional[float]:
+            value = stats.get(metric)
+            return base[metric] - value if isinstance(value, (int, float)) and metric in base else None
+        answer = _rank_rows(_evaluate(trials, keys, config, verify=verify, score=score), metric)
+
+        def describe(position: int, row: Dict[str, Any]) -> Dict[str, Any]:
+            return {"mod": kept[position][1], "kind": kept[position][0]}
+        rows, failed = _worth_rows(answer, metric, describe)
+        _fix_verified_worth(rows, metric)
+        return _worth_answer(answer, metric, {"slot": slot, "item": pob_item_title(raw) or None}, rows, failed, 0)
+    return _safe(run)
+
+
+@mcp.tool()
+def rank_allocated(metric: str = "CombinedDPS", types: Optional[List[str]] = None,
+                   fields: Optional[List[str]] = None, config: Optional[Dict[str, Any]] = None,
+                   limit: int = 20, verify: int = 5) -> Dict[str, Any]:
+    """What each allocated passive is worth, to find wasted points: every allocated
+    passive (Notable, Keystone and Normal by default) is removed on its own, together with
+    any passives that would lose their connection to the tree (`also_removed`), and PoB's
+    numbers are compared with the build as it is now. `worth` is how much of `metric` the
+    build loses without it, `without` every reported stat that moves. Results are sorted
+    least valuable first, so the weakest points come first; a passive that is needed to
+    reach others shows their loss too. Nothing is changed or saved.
+
+    types: any of Notable, Keystone, Normal (default all three). metric, fields, config and
+    verify: as rank_items (verify re-checks the least valuable N, the likely waste).
+    """
+    def run() -> Dict[str, Any]:
+        known = {"notable": "Notable", "keystone": "Keystone", "normal": "Normal"}
+        wanted = [t.strip().lower() for t in (types or list(known))]
+        bad = [t for t in wanted if t not in known]
+        if bad:
+            raise ValueError(f"unknown passive type {', '.join(bad)}; use Notable, Keystone or Normal")
+        kinds = {known[t] for t in wanted}
+        with Bridge(timeout=60.0) as bridge:
+            reply = bridge.request("look_passives", limit=5000, rank=True)
+        nodes = [n for n in reply.get("passives", []) if n.get("allocated") and n.get("type") in kinds]
+        if not nodes:
+            return {"source": "Path of Building", "metric": metric, "measured": 0, "results": []}
+        keys = list(dict.fromkeys([metric] + list(fields or HEADLINE)))
+        trials = [{"name": str(n["name"]), "deallocate": [n["id"]]} for n in nodes]
+
+        def score(i: int, stats: Dict[str, Any], base: Dict[str, Any]) -> Optional[float]:
+            value = stats.get(metric)
+            return value - base[metric] if isinstance(value, (int, float)) and metric in base else None
+        answer = _rank_rows(_evaluate(trials, keys, config, verify=_verify_count(verify, limit), score=score,
+                                      max_trials=MAX_RANK_TRIALS), metric)
+
+        def describe(position: int, row: Dict[str, Any]) -> Dict[str, Any]:
+            node = nodes[position]
+            return {"node": node["id"], "name": node["name"], "type": node["type"], "stats": node.get("stats")}
+        rows, failed = _worth_rows(answer, metric, describe)
+        rows.sort(key=lambda r: r["worth"])
+        _fix_verified_worth(rows, metric)
+        return _worth_answer(answer, metric, {"order": "least valuable first"}, rows, failed, limit)
     return _safe(run)
 
 
