@@ -45,9 +45,9 @@ file that is never committed and never mentioned in other docs.
   back as `result_id`/`result_ok`. Status and log: `.state/bridge-status.txt`, `.state/bridge.log`.
 * **Plugin** (`lua/plugin/main.lua`): the "PoBLink" button in PoB's build tab (status,
   on/off, build summary).
-* **Python** (`src/poblink_mcp`): `server.py` MCP tools; `control.py` inject/detach/start/
+* **Python** (`src/poblink_mcp`): `server.py` MCP tools (`analyze_build` composes `build_warnings`, `fix_gaps`, `rank_items`, `rank_allocated` and `evaluate_scenarios`); `control.py` inject/detach/start/
   stop/restart/version; `app.py` the window (tkinter, closes to a pystray tray icon,
-  settings in `.state/app-settings.json`); `updater.py` (exe self-update from this repo's
+  settings in `.state/app-settings.json`; shows the PoBLink version, the installed bridge version and the one PoB runs, flagging a mismatch); `updater.py` (exe self-update from this repo's
   GitHub releases: public API, no token; verifies size, the asset's `digest` SHA-256 and the
   `MZ` header; swaps by renaming the running exe to `.old`, relaunches with
   `POBLINK_UPDATED_FROM`/`POBLINK_WAIT_PID`, the new instance waits, deletes `.old` and
@@ -62,7 +62,7 @@ file that is never committed and never mentioned in other docs.
   measured once and shortlisted, then gem and item swaps in a what-if session alternating with
   `tree_opt` passive phases, full-calc check and trim; later runs ban earlier runs' biggest swap); the
   byte-faithful file layer `xmlio.py`, `parser.py`, `models.py`, `api.py`, `itemtext.py`,
-  `validation.py`, `diff.py` (PoB's `"nil"` values mean "not set").
+  `validation.py`, `diff.py`, `build_diff.py` (`diff_builds`) (PoB's `"nil"` values mean "not set").
 
 ## Working here
 

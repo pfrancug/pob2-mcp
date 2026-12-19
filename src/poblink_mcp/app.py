@@ -71,6 +71,7 @@ def probe() -> Dict[str, Any]:
                 info = bridge.info(timeout=3)
             state["enabled"] = bool(ping.get("enabled", True))
             state["build"] = info.get("name") if info.get("open") else None
+            state["bridge_running"] = ping.get("bridge")
         except LiveError as exc:
             state["error"] = str(exc)
     return state
@@ -143,6 +144,9 @@ class App:
             row=10, column=0, sticky="w", pady=(12, 0))
         self.update_label = ttk.Label(frame, text=f"PoBLink {__version__}", wraplength=300, justify="left")
         self.update_label.grid(row=11, column=0, sticky="w", pady=(2, 0))
+        self.bridge_label = ttk.Label(frame, text=control.bridge_version_text(control.bridge_file_version(), None),
+                                      foreground=GREY, wraplength=300, justify="left")
+        self.bridge_label.grid(row=14, column=0, columnspan=3, sticky="w", pady=(6, 0))
         update_buttons = ttk.Frame(frame)
         update_buttons.grid(row=11, column=1, columnspan=2, sticky="e", pady=(2, 0))
         self.btn_check = ttk.Button(update_buttons, text="Check now", width=12,
@@ -431,6 +435,10 @@ class App:
             text += f"   (version {state['version']})"
         if state.get("notice"):
             self.message.config(text=state["notice"], foreground="")
+        on_disk = control.bridge_file_version()
+        running = state.get("bridge_running")
+        self.bridge_label.config(text=control.bridge_version_text(on_disk, running),
+                                 foreground=AMBER if running and on_disk and running != on_disk else GREY)
         self.dot.itemconfig(self.dot_id, fill=colour)
         self.status.config(text=text)
         if self.tray is not None:

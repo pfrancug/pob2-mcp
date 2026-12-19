@@ -23,6 +23,12 @@ by the AI.
   limits such as "resistances capped" or "EHP drops at most 5%".
 * **Optimise your passive tree**: spend unspent points or move points elsewhere, and get
   the best few trees back, each checked with PoB's full calculation and ready to apply.
+* **Optimise the whole build**: passives, support gems, unique items and the amulet
+  anoint searched together, with the best few builds returned, each checked with PoB's
+  full calculation and ready to apply.
+* **Get a one-call report**: PoB's warnings, your gaps and what closes them, your weakest
+  items and least valuable passives, and how the build fares against mapping, boss and
+  pinnacle enemies, all from PoB's own numbers.
 * **Answer "what do I need?"**: how much resistance, life or damage a goal takes, what
   closes your resistance and attribute gaps, and how PoB arrived at any number.
 * **See how it holds up**: your build against mapping, boss, pinnacle and uber enemies side
@@ -62,7 +68,7 @@ connected. You can switch off the check, or let updates install without a click.
 
 ## Tools
 
-60+ tools in groups: control, build library, open build, compare, rankings, tree optimiser, goals and
+60 tools in groups: control, build library, open build, compare, rankings, tree and build optimisers, build report, goals and
 gaps, checks, sets, config, character import, build codes and game data, plus ready-made
 workflow prompts. The full list: [docs/tools.md](docs/tools.md).
 

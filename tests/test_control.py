@@ -129,3 +129,10 @@ def test_auto_reinject_restores_hooks_wiped_by_an_update(monkeypatch):
     monkeypatch.setattr(control, "pob_processes", lambda: [123])
     result = control.auto_reinject()
     assert calls == [1] and result["restart_needed"] and "0.27.0" in result["message"]
+
+
+def test_bridge_version_text_flags_a_mismatch_plainly():
+    assert "Restart PoB" in control.bridge_version_text("1.24", "1.23")
+    assert control.bridge_version_text("1.24", "1.24") == "Bridge 1.24 (running in PoB)"
+    assert "not connected" in control.bridge_version_text("1.24", None)
+    assert control.bridge_version_text(None, None) == "Bridge version unknown"

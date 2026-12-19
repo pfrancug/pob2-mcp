@@ -22,7 +22,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Optional, Union
 
-__version__ = "0.3.1"
+__version__ = "0.4.0"
 
 from .api import (  # noqa: E402
     Build,

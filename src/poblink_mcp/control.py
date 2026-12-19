@@ -364,6 +364,18 @@ def bridge_file_version() -> Optional[str]:
     return match.group(1) if match else None
 
 
+def bridge_version_text(on_disk: Optional[str], running: Optional[str]) -> str:
+    """One plain line for the window: the bridge version installed and the one PoB runs."""
+    if running and on_disk and running != on_disk:
+        return (f"Bridge {on_disk} installed, but PoB is running {running}: "
+                "click Restart PoB to load the new one.")
+    if running:
+        return f"Bridge {running} (running in PoB)"
+    if on_disk:
+        return f"Bridge {on_disk} (PoB is not connected)"
+    return "Bridge version unknown"
+
+
 def inject(directory: Optional[Path] = None) -> Dict[str, Any]:
     """Add (or repair) our hooks in PoB's Modules/Main.lua. Idempotent."""
     directory = pob_dir(directory)

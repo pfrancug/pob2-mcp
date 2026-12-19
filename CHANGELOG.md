@@ -7,8 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-19
+
 ### Added
 
+- The PoBLink window shows the bridge version next to the PoBLink version: the one installed and, when PoB is connected, the one it is running, with a plain warning and a Restart PoB hint when they differ.
 - `analyze_build`: one-call report on the open build from PoB's numbers only: warnings, gaps with what closes them, the weakest items, the least valuable passives and the numbers against mapping, boss, pinnacle and uber enemies, each finding with PoB's reason. The `inspect_build` prompt now includes it.
 - `optimize_build`: improves passives, support gems, unique items and the amulet anoint together on hidden copies, one swap at a time, and returns the best few builds (each later one without the earlier ones' biggest swap), each checked with PoB's full calculation and with one change list ready for `edit_build`. By default it keeps attribute requirements met, Spirit not over-reserved, resistances capped and EHP within 10% of now.
 
