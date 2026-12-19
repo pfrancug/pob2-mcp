@@ -7,7 +7,7 @@
 -- Loaded by bridge.lua, which passes its handler table in:
 --   dofile(".../lua/lookup.lua")(handlers)
 -- Commands: look_gems | look_gem | look_uniques | look_mods | look_passives |
---           look_path | look_anoints | look_config | set_list | set_switch | code_encode | code_decode | code_site
+--           look_path | look_anoints | look_config | look_warnings | set_list | set_switch | code_encode | code_decode | code_site
 ------------------------------------------------------------------------------
 
 return function(handlers)
@@ -476,6 +476,44 @@ function handlers.look_config(req)
     end
   end
   return { total = total, options = out }
+end
+
+
+-- ------------------------------------------------------------- warnings ----
+-- What PoB itself flags about the open build: the lines of its red "Warnings"
+-- badge (unmet requirements, too many points, negative unreserved pools, DPS
+-- over the game limit, ...) and, from its own numbers, resistances below their
+-- cap and the reservation pools. Nothing is computed here.
+
+local ELEMENTS = { "Fire", "Cold", "Lightning", "Chaos" }
+local POOLS = { { "Life", "LifeUnreserved", "LifeReserved" }, { "Mana", "ManaUnreserved", "ManaReserved" },
+                { "Spirit", "SpiritUnreserved", "SpiritReserved" } }
+
+function handlers.look_warnings(_req)
+  local bm = buildMode()
+  if not bm or not bm.calcsTab or not bm.calcsTab.mainOutput then error("no build is open in PoB", 0) end
+  local out = bm.calcsTab.mainOutput
+  local lines = {}
+  local source = bm.controls and bm.controls.warnings and bm.controls.warnings.lines
+  if type(source) == "table" then
+    for _, line in pairs(source) do lines[#lines + 1] = plain(line) end
+    table.sort(lines)
+  end
+  local resists, reservation = {}, {}
+  for _, elem in ipairs(ELEMENTS) do
+    local value = out[elem .. "Resist"]
+    if type(value) == "number" then
+      resists[#resists + 1] = { type = elem, value = value, missing = out["Missing" .. elem .. "Resist"],
+                                over_cap = out[elem .. "ResistOverCap"] }
+    end
+  end
+  for _, pool in ipairs(POOLS) do
+    local total, unreserved, reserved = out[pool[1]], out[pool[2]], out[pool[3]]
+    if type(total) == "number" and type(unreserved) == "number" then
+      reservation[#reservation + 1] = { pool = pool[1], total = total, unreserved = unreserved, reserved = reserved }
+    end
+  end
+  return { warnings = lines, resists = resists, reservation = reservation }
 end
 
 

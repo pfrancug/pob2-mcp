@@ -389,7 +389,7 @@ def test_whatif_eval_sends_large_requests_with_global_dedupe(monkeypatch):
 
 
 def test_set_and_check_tools_are_registered():
-    assert {"list_sets", "switch_set"} <= _tool_names()
+    assert {"list_sets", "switch_set", "build_warnings"} <= _tool_names()
 
 
 def test_switch_set_sends_only_given_names(monkeypatch):
@@ -406,3 +406,16 @@ def test_switch_set_sends_only_given_names(monkeypatch):
     answer = server.switch_set(tree="Boss tree", config="2")
     assert sent == {"command": "set_switch", "tree": "Boss tree", "config": "2"}
     assert answer["stats"] == {"Life": 1}
+
+
+def test_build_warnings_points_out_problems(monkeypatch):
+    reply = {"warnings": ["Your unreserved Spirit is negative"],
+             "resists": [{"type": "Fire", "value": 69, "missing": 6, "over_cap": 0},
+                         {"type": "Cold", "value": 75, "missing": 0, "over_cap": 5}],
+             "reservation": [{"pool": "Spirit", "total": 100, "unreserved": -29, "reserved": 129},
+                             {"pool": "Mana", "total": 456, "unreserved": 456, "reserved": 0}]}
+    monkeypatch.setattr(server, "_request", lambda command, timeout=20.0, **params: dict(reply))
+    answer = server.build_warnings()
+    assert answer["attention"] == ["Fire resistance is 69%, 6% below its cap",
+                                   "Spirit is over-reserved (unreserved -29)"]
+    assert answer["warnings"] == reply["warnings"]

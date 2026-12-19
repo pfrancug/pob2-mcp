@@ -1302,6 +1302,40 @@ def import_character(name: str, tree: bool = True, items: bool = True, new_build
 
 
 # ---------------------------------------------------------------------------
+# sanity checks and scenarios
+# ---------------------------------------------------------------------------
+
+
+@mcp.tool()
+def build_warnings() -> Dict[str, Any]:
+    """What PoB itself flags about the open build: the lines of its red "Warnings" badge
+    (a Strength, Dexterity or Intelligence requirement you do not meet, too many passive
+    or ascendancy points, an unreserved Life, Mana or Spirit pool below zero, damage over
+    the game's limit, jewel or socket limits, ...), plus PoB's own numbers for each
+    resistance (value, how much is missing to the cap, how much is over it) and for each
+    reservation pool (total, unreserved, reserved).
+
+    `attention` lists the resistances below their cap and the pools with nothing
+    unreserved, so the problems are easy to spot. The open build is not changed.
+    """
+    def run() -> Dict[str, Any]:
+        answer = _request("look_warnings")
+        attention = []
+        for res in answer.get("resists", []):
+            if (res.get("missing") or 0) > 0:
+                attention.append(f"{res['type']} resistance is {res['value']}%, {res['missing']}% below its cap")
+        for pool in answer.get("reservation", []):
+            if pool["unreserved"] < 0:
+                attention.append(f"{pool['pool']} is over-reserved (unreserved {pool['unreserved']})")
+            elif pool["total"] and pool["unreserved"] == 0:
+                attention.append(f"{pool['pool']} is fully reserved")
+        answer["attention"] = attention
+        answer["source"] = "Path of Building"
+        return answer
+    return _safe(run)
+
+
+# ---------------------------------------------------------------------------
 # sets (passive trees, item sets, skill sets, config sets, loadouts)
 # ---------------------------------------------------------------------------
 

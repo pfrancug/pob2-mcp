@@ -147,6 +147,12 @@ your PoB version. Every word of a query must match (case ignored).
 | `list_sets()` | The build's passive trees, item sets, skill sets and config sets with the active one marked, and PoB's loadouts. A tree shows its class, ascendancy, tree version and points used. |
 | `switch_set(tree="", items="", skills="", config="", loadout="")` | Makes another set the active one, as PoB's own dropdowns do. Give a name (exact, or a part that matches only one set) or the id from `list_sets`; several kinds can be given at once, or one `loadout` name. Returns the lists and PoB's headline numbers for the build as it is now. Changes the open build only (`save_build` writes it); switch back the same way. |
 
+## Checks (the open build is not touched)
+
+| Tool | Does |
+|---|---|
+| `build_warnings()` | What PoB itself flags: the lines of its red "Warnings" badge (unmet Strength, Dexterity or Intelligence requirements, too many points, negative unreserved Life, Mana or Spirit, damage over the game limit, jewel and socket limits), PoB's own numbers for each resistance (value, how much is missing to the cap, how much is over it) and each reservation pool (total, unreserved, reserved), and `attention`: the resistances below their cap and the over-reserved pools in plain words. |
+
 ## Config (the open build's Configuration tab)
 
 | Tool | Does |
