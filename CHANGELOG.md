@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `get_stats` returns each skill group's own numbers (damage, speed, hit chance, costs) under `skills`.
+
 ## [0.2.0] - 2026-12-19
 
 ### Added

@@ -45,7 +45,7 @@ its own build list does.
 | `get_build` | File, name, class, ascendancy, level, unsaved flag, skill groups with gems, item per slot, passive count. |
 | `get_build_xml` | The XML PoB would save. |
 | `get_item(slot)` | Full item text in a slot, ready to edit and pass back. |
-| `get_stats(fields=None, xml="")` | PoB's output for the open build or for the XML given. Default is a headline set (damage, life, energy shield, effective health, resistances, attributes, ...); `["*"]` returns every key. |
+| `get_stats(fields=None, xml="", skills=true)` | PoB's output for the open build or for the XML given. Default is a headline set (damage, life, energy shield, effective health, resistances, attributes, ...); `["*"]` returns every key. `skills` adds `skills`: one entry per skill group with its main skill, whether it is enabled and the main one, and PoB's own numbers for that skill (damage, combined damage, hit, speed, crit, hit chance, costs; `fields` picks other keys). |
 | `edit_build(changes, save=false)` | Applies changes to the open build in PoB, returns what changed and PoB's numbers before and after. Not written to disk unless `save=true`. |
 | `undo_edit` | Puts the open build back as it was before the last `edit_build` / `set_config` (20 steps, shared by every agent). Refuses if another build is open. An edit PoB does not take is rolled back automatically. |
 | `save_build` | PoB saves the open build to its file; a copy of the old file goes to `~/.poblink/backups`. |

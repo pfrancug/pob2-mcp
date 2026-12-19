@@ -56,6 +56,8 @@ HEADLINE = [
     "BlockChance", "MovementSpeedMod", "Str", "Dex", "Int",
 ]
 
+SKILL_HEADLINE = ["TotalDPS", "CombinedDPS", "AverageHit", "Speed", "CritChance", "HitChance",
+                  "ManaCost", "LifeCost", "Cooldown"]
 
 # ---------------------------------------------------------------------------
 # helpers
@@ -86,10 +88,28 @@ def _pick(output: Dict[str, float], fields: Optional[List[str]]) -> Dict[str, An
     return _clean({key: output[key] for key in keys if key in output})
 
 
-def _calc(xml: str, fields: Optional[List[str]] = None) -> Dict[str, Any]:
-    result = calculate(xml, groups=False)
-    return {"stats": _pick(result.output, fields), "level": result.level, "class": result.class_name,
-            "ascendancy": result.ascendancy, "main_skill_group": result.main_group}
+def _skills(result: Any, fields: Optional[List[str]] = None) -> List[Dict[str, Any]]:
+    """Per skill group: PoB's own numbers for that group's main skill (damage, speed, ...)."""
+    keys = fields if fields and fields != ["*"] else SKILL_HEADLINE
+    out: List[Dict[str, Any]] = []
+    for group in result.groups:
+        entry: Dict[str, Any] = {"group": group.index, "label": group.label, "skill": group.skill,
+                                 "enabled": group.enabled, "main": group.index == result.main_group}
+        if group.error:
+            entry["error"] = group.error
+        else:
+            entry["stats"] = _pick(group.output, ["*"] if fields == ["*"] else keys)
+        out.append(entry)
+    return out
+
+
+def _calc(xml: str, fields: Optional[List[str]] = None, skills: bool = False) -> Dict[str, Any]:
+    result = calculate(xml, groups=skills)
+    answer = {"stats": _pick(result.output, fields), "level": result.level, "class": result.class_name,
+              "ascendancy": result.ascendancy, "main_skill_group": result.main_group}
+    if skills:
+        answer["skills"] = _skills(result, fields)
+    return answer
 
 
 def _open_xml() -> str:
@@ -393,13 +413,15 @@ def get_item(slot: str) -> Dict[str, Any]:
 
 
 @mcp.tool()
-def get_stats(fields: Optional[List[str]] = None, xml: str = "") -> Dict[str, Any]:
+def get_stats(fields: Optional[List[str]] = None, xml: str = "", skills: bool = True) -> Dict[str, Any]:
     """PoB's numbers for the open build (or for build XML you pass).
 
     fields: keys of PoB's output (e.g. ["TotalDPS", "Life"]); default is a headline
     set; ["*"] returns everything.
+    skills: also return each skill group's own numbers (damage, speed, hit chance, cost)
+    under "skills", so a build with several attacks shows what each one does.
     """
-    return _safe(lambda: {"source": "Path of Building", **_calc(xml or _open_xml(), fields)})
+    return _safe(lambda: {"source": "Path of Building", **_calc(xml or _open_xml(), fields, skills)})
 
 
 @mcp.tool()
