@@ -152,6 +152,8 @@ your PoB version. Every word of a query must match (case ignored).
 | Tool | Does |
 |---|---|
 | `build_warnings()` | What PoB itself flags: the lines of its red "Warnings" badge (unmet Strength, Dexterity or Intelligence requirements, too many points, negative unreserved Life, Mana or Spirit, damage over the game limit, jewel and socket limits), PoB's own numbers for each resistance (value, how much is missing to the cap, how much is over it) and each reservation pool (total, unreserved, reserved), and `attention`: the resistances below their cap and the over-reserved pools in plain words. |
+| `evaluate_scenarios(scenarios=None, fields=None)` | The build measured against different enemies, side by side. Default: PoB's enemy presets `mapping` (not a boss), `boss`, `pinnacle` and `uber`. A scenario can be any `{"var": value}` set of Configuration options (checked like `set_config`). Returns the stats per scenario and how each differs from the first (`vs_first`). The build and its configuration are not changed. |
+| `audit_config(limit=80)` | What the Configuration tab assumes: every option that differs from PoB's default (value and default, grouped by section) and the enemy options with the value PoB applies, so a number is not read without knowing what it was measured against. |
 
 ## Config (the open build's Configuration tab)
 

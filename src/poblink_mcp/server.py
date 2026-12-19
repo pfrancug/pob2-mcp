@@ -1335,6 +1335,77 @@ def build_warnings() -> Dict[str, Any]:
     return _safe(run)
 
 
+#: PoB's own enemy presets of the Configuration tab (the "Is the enemy a Boss?" list)
+SCENARIOS = {
+    "mapping": {"enemyIsBoss": "None"},
+    "boss": {"enemyIsBoss": "Boss"},
+    "pinnacle": {"enemyIsBoss": "Pinnacle"},
+    "uber": {"enemyIsBoss": "Uber"},
+}
+
+
+@mcp.tool()
+def evaluate_scenarios(scenarios: Optional[Dict[str, Dict[str, Any]]] = None,
+                       fields: Optional[List[str]] = None) -> Dict[str, Any]:
+    """PoB's numbers for the open build against different enemies, side by side. Each
+    scenario is the Configuration options to measure with (checked like set_config);
+    the build and its own configuration are not changed.
+
+    Without `scenarios` it runs PoB's enemy presets: mapping (not a boss), boss,
+    pinnacle and uber. A scenario may be any {"var": value} set, e.g.
+    {"pinnacle, 84": {"enemyIsBoss": "Pinnacle", "enemyLevel": 84}}. `fields` are PoB stat
+    names (default: the get_stats headline list). Returns the stats per scenario, and for
+    each one how it differs from the first.
+    """
+    def run() -> Dict[str, Any]:
+        chosen = scenarios or SCENARIOS
+        keys = list(fields) if fields else list(HEADLINE)
+        with Bridge(timeout=120.0) as bridge:
+            xml = bridge.read()
+            rows: Dict[str, Any] = {}
+            for name, config in chosen.items():
+                known = _request("look_config", vars=list(config), limit=200)
+                options = {option["var"]: option for option in known.get("options", [])}
+                unknown = [var for var in config if var not in options]
+                if unknown:
+                    raise ValueError(f"scenario {name!r}: PoB has no config option {', '.join(unknown)}; "
+                                     "use list_config to find the var")
+                settings = {var: _config_value(options[var], value) for var, value in config.items()}
+                with WhatIf(xml, fields=keys, bridge=bridge, config=settings) as wi:
+                    rows[name] = {"config": settings, "stats": _clean(dict(wi.base))}
+        first = next(iter(rows.values()))["stats"]
+        for index, row in enumerate(rows.values()):
+            if index:
+                row["vs_first"] = {k: {"after": v, "change": v - first[k]} for k, v in row["stats"].items()
+                                   if k in first and v != first[k]}
+        return {"source": "Path of Building", "scenarios": rows}
+    return _safe(run)
+
+
+@mcp.tool()
+def audit_config(limit: int = 80) -> Dict[str, Any]:
+    """What the open build's Configuration tab assumes: every option that differs from PoB's
+    default (enemy type and level, charges, conditions, quest rewards off, ...) with its
+    value and default, grouped by section, so a number is not read without knowing what it
+    was measured against. `enemy` lists the enemy options with the value PoB applies, also
+    those still at their default (`is_default`); options PoB leaves empty are left out. The build is not changed."""
+    def run() -> Dict[str, Any]:
+        changed = _request("look_config", relevant_only=False, changed_only=True, limit=limit)
+        enemy = _request("look_config", relevant_only=False, query="enemy", limit=200)
+        sections: Dict[str, List[Dict[str, Any]]] = {}
+        for option in changed.get("options", []):
+            sections.setdefault(option.get("section") or "Other", []).append(
+                {k: option[k] for k in ("var", "label", "value", "default") if k in option})
+        return {"source": "Path of Building", "changed_total": changed.get("total", 0),
+                "changed_by_section": sections,
+                "enemy": [{"var": o["var"], "label": o["label"],
+                           "value": o["value"] if o.get("value") is not None else o.get("default"),
+                           "is_default": o.get("value") is None or o.get("value") == o.get("default")}
+                          for o in enemy.get("options", []) if (o.get("section") or "").startswith("Enemy")
+                          and (o.get("value") is not None or o.get("default") is not None)]}
+    return _safe(run)
+
+
 # ---------------------------------------------------------------------------
 # sets (passive trees, item sets, skill sets, config sets, loadouts)
 # ---------------------------------------------------------------------------

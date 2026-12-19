@@ -389,7 +389,7 @@ def test_whatif_eval_sends_large_requests_with_global_dedupe(monkeypatch):
 
 
 def test_set_and_check_tools_are_registered():
-    assert {"list_sets", "switch_set", "build_warnings"} <= _tool_names()
+    assert {"list_sets", "switch_set", "build_warnings", "evaluate_scenarios", "audit_config"} <= _tool_names()
 
 
 def test_switch_set_sends_only_given_names(monkeypatch):

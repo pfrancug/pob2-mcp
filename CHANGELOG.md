@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   skill sets, config sets and loadouts.
 - `build_warnings`: PoB's own warnings (unmet requirements, too many points, over-reserved
   pools, resistances below their cap).
+- `evaluate_scenarios` (mapping, boss, pinnacle, uber or your own settings, side by side) and
+  `audit_config` (what the Configuration tab assumes).
 
 ## [0.1.1] - 2026-12-19
 
