@@ -7,7 +7,7 @@
 -- Loaded by bridge.lua, which passes its handler table in:
 --   dofile(".../lua/lookup.lua")(handlers)
 -- Commands: look_gems | look_gem | look_uniques | look_mods | look_passives |
---           look_path | look_route | look_anoints | look_config | look_warnings | set_list | set_switch | code_encode | code_decode | code_site
+--           look_path | look_route | look_anoints | look_config | look_warnings | look_breakdown | set_list | set_switch | code_encode | code_decode | code_site
 ------------------------------------------------------------------------------
 
 return function(handlers)
@@ -654,6 +654,177 @@ function handlers.look_warnings(_req)
     end
   end
   return { warnings = lines, resists = resists, reservation = reservation }
+end
+
+
+-- ------------------------------------------------------------ breakdown ----
+-- How PoB arrived at a number: the rows of its Calcs tab that show the stat, each
+-- with the value PoB displays and the breakdown PoB pops up when the row is
+-- hovered (formula lines, per-source tables, the modifiers with where they come
+-- from). PoB's own CalcBreakdownControl builds the tables, on a private instance,
+-- so the Calcs tab on screen is untouched; nothing is computed here.
+
+local breakdownControl
+
+local function outputRefs(format)
+  local refs = {}
+  for ref in tostring(format or ""):gmatch("output:([%a%.:]+)") do refs[#refs + 1] = ref end
+  return refs
+end
+
+local function cellSources(colData)
+  local names = {}
+  for _, entry in ipairs(colData) do
+    if type(entry) == "table" then
+      if entry.breakdown then names[#names + 1] = entry.breakdown end
+      if type(entry.modName) == "table" then
+        for _, name in ipairs(entry.modName) do names[#names + 1] = name end
+      elseif entry.modName then
+        names[#names + 1] = entry.modName
+      end
+    end
+  end
+  return names
+end
+
+local function cellText(value)
+  if type(value) == "number" then
+    if value ~= value or value == math.huge or value == -math.huge then return tostring(value) end
+    return value
+  end
+  if value == nil then return nil end
+  local text = plain(value):gsub("^%s+", ""):gsub("%s+$", "")
+  if text == "" then return nil end
+  return text
+end
+
+-- The sections PoB's breakdown control built for one Calcs-tab cell, as plain data.
+local function readBreakdown(calcsTab, colData, forceActor, maxRows)
+  if not breakdownControl or breakdownControl.calcsTab ~= calcsTab then
+    breakdownControl = new("CalcBreakdownControl"):CalcBreakdownControl(calcsTab)
+    breakdownControl.clearDisplayFunc = function() end
+  end
+  breakdownControl.sourceData = nil
+  breakdownControl:SetBreakdownData(colData, false, forceActor)
+  local parts = {}
+  if not breakdownControl.shown then return parts end
+  for _, section in ipairs(breakdownControl.sectionList or {}) do
+    if section.type == "TEXT" then
+      local lines = {}
+      for _, line in ipairs(section.lines or {}) do lines[#lines + 1] = cellText(line) or "" end
+      parts[#parts + 1] = { kind = "lines", lines = lines }
+    elseif section.type == "TABLE" then
+      local columns, rows = {}, {}
+      for _, col in ipairs(section.colList or {}) do columns[#columns + 1] = plain(col.label) end
+      for i, row in ipairs(section.rowList or {}) do
+        if i > maxRows then break end
+        local out = {}
+        for _, col in ipairs(section.colList or {}) do
+          local value = cellText(row[col.key])
+          if value ~= nil then out[plain(col.label)] = value end
+        end
+        rows[#rows + 1] = out
+      end
+      parts[#parts + 1] = { kind = "table", label = section.label and plain(section.label) or nil,
+                            columns = columns, rows = rows, total_rows = #(section.rowList or {}),
+                            footer = section.footer and plain(section.footer) or nil }
+    elseif section.type == "RADIUS" then
+      parts[#parts + 1] = { kind = "radius", radius = section.radius }
+    end
+  end
+  return parts
+end
+
+function handlers.look_breakdown(req)
+  local bm = buildMode()
+  local calcsTab = bm and bm.calcsTab
+  if not calcsTab or not calcsTab.calcsEnv then error("no build is open in PoB", 0) end
+  local env = calcsTab.calcsEnv
+  local minion = req.minion and true or false
+  if minion and not env.minion then error("the skill shown in PoB's Calcs tab has no minion", 0) end
+  local actor = minion and env.minion or env.player
+  local forceActor = minion and "minion" or "player"
+  local stat = tostring(req.stat or "")
+  local wanted = lower(stat)
+  local limit = limitOf(req, 6)
+  local maxRows = tonumber(req.max_rows) or 40
+
+  -- every Calcs-tab cell PoB currently shows (its flags hold for this skill)
+  local cells, order = {}, 0
+  for _, section in ipairs(calcsTab.sectionList or {}) do
+    if section.subSection and calcsTab:CheckFlag(section, actor, env.player) then
+      local group = plain(section.subSection[1].label)
+      for _, subSec in ipairs(section.subSection) do
+        for _, rowData in ipairs(subSec.data or {}) do
+          if type(rowData) == "table" and rowData.label and calcsTab:CheckFlag(rowData, actor, env.player) then
+            for _, colData in ipairs(rowData) do
+              if type(colData) == "table" and colData.format then
+                order = order + 1
+                local score = 0
+                if wanted ~= "" then
+                  for _, ref in ipairs(outputRefs(colData.format)) do
+                    if lower(ref) == wanted then score = math.max(score, 3) end
+                  end
+                  for _, name in ipairs(cellSources(colData)) do
+                    if lower(name) == wanted then score = math.max(score, 2) end
+                  end
+                end
+                cells[#cells + 1] = { section = group, subsection = plain(subSec.label), row = plain(rowData.label),
+                                      colData = colData, calcSection = section, score = score, order = order }
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+
+  local picked, exact = {}, false
+  for _, cell in ipairs(cells) do
+    if cell.score > 0 then picked[#picked + 1] = cell; exact = true end
+  end
+  if not exact and wanted ~= "" then
+    for _, cell in ipairs(cells) do
+      if matches(stat, cell.section, cell.subsection, cell.row) then picked[#picked + 1] = cell end
+    end
+  end
+  table.sort(picked, function(a, b)
+    if a.score ~= b.score then return a.score > b.score end
+    return a.order < b.order
+  end)
+
+  local function skillOf(who)
+    local skill = who and who.mainSkill
+    local effect = skill and skill.activeEffect
+    return effect and effect.grantedEffect and effect.grantedEffect.name or nil
+  end
+  local mainEnv = calcsTab.mainEnv
+  local result = { stat = stat, actor = forceActor, calcs_skill = skillOf(env.player),
+                   main_skill = mainEnv and skillOf(mainEnv.player) or nil, total = #picked,
+                   exact = exact, rows = {} }
+  if type(actor.output[stat]) == "number" then result.value = actor.output[stat] end
+  for i, cell in ipairs(picked) do
+    if i > limit then break end
+    local ok, shown = pcall(cell.calcSection.FormatStr, cell.calcSection, cell.colData.format, actor, cell.colData)
+    local ok2, parts = pcall(readBreakdown, calcsTab, cell.colData, forceActor, maxRows)
+    result.rows[#result.rows + 1] = {
+      section = cell.section, subsection = cell.subsection ~= cell.section and cell.subsection or nil,
+      row = cell.row, shows = ok and cellText(shown) or nil, stats = outputRefs(cell.colData.format),
+      sources = cellSources(cell.colData), breakdown = ok2 and parts or nil,
+      breakdown_error = not ok2 and tostring(parts) or nil,
+    }
+  end
+  if wanted == "" or #picked == 0 then
+    -- nothing asked or nothing found: list what the Calcs tab shows, to pick from
+    local rows = {}
+    for _, cell in ipairs(cells) do
+      if #rows >= 300 then break end
+      rows[#rows + 1] = { section = cell.section, row = cell.row, stats = outputRefs(cell.colData.format),
+                          sources = cellSources(cell.colData) }
+    end
+    result.available = rows
+  end
+  return result
 end
 
 

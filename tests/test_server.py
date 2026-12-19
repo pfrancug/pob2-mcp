@@ -422,6 +422,21 @@ def test_build_warnings_points_out_problems(monkeypatch):
     assert answer["warnings"] == reply["warnings"]
 
 
+def test_explain_stat_passes_the_stat_and_flags_a_different_calcs_skill(monkeypatch):
+    sent = {}
+
+    def fake_request(command, timeout=20.0, **params):
+        sent.update(command=command, **params)
+        return {"stat": "CritChance", "calcs_skill": "Spark", "main_skill": "Arc", "value": 5.9,
+                "rows": [{"row": "Crit Chance", "shows": "5.9%", "breakdown": []}]}
+
+    monkeypatch.setattr(server, "_request", fake_request)
+    answer = server.explain_stat("CritChance", limit=2)
+    assert sent == {"command": "look_breakdown", "stat": "CritChance", "minion": False, "limit": 2, "max_rows": 40}
+    assert "Spark" in answer["note"] and answer["source"] == "Path of Building"
+    assert "explain_stat" in _tool_names()
+
+
 def test_find_routes_sends_via_and_avoid_and_draws_the_route(monkeypatch, tmp_path):
     sent = {}
     shape = {"have": [{"id": 1, "x": 0, "y": 0, "type": "Normal", "name": "A"}],

@@ -1415,6 +1415,39 @@ def build_warnings() -> Dict[str, Any]:
     return _safe(run)
 
 
+@mcp.tool()
+def explain_stat(stat: str = "", minion: bool = False, limit: int = 6, max_rows: int = 40) -> Dict[str, Any]:
+    """How PoB arrived at a number: the rows of PoB's Calcs tab that show the stat, each
+    with the value PoB displays there and the breakdown PoB pops up when you hover the
+    row: its formula lines (e.g. "5 (base) x 1.18 (increased/reduced) = 5.90%"), its
+    per-source tables, and the modifiers with their value, notes and where each comes
+    from (item name, passive, gem, base, ...). Use it to answer "why is X this number"
+    and "where does X come from".
+
+    `stat` is a PoB stat name as get_stats returns it (Life, FireResist, CritChance,
+    TotalDPS, AverageDamage, ...); rows that show that stat or read its modifiers come
+    first. Plain words ("crit chance", "fire resist") match the Calcs tab's row labels
+    instead. Without a match (or with no `stat`) `available` lists the rows the Calcs tab
+    shows, with the stat names each one uses. `minion` explains the minion's numbers.
+    `limit` caps the rows, `max_rows` the lines of each table (`total_rows` gives the full
+    count).
+
+    The Calcs tab explains the skill selected in that tab (`calcs_skill`), which can
+    differ from the main skill of the sidebar (`main_skill`). The build is not changed.
+    """
+    def run() -> Dict[str, Any]:
+        answer = _request("look_breakdown", stat=stat, minion=minion, limit=limit, max_rows=max_rows)
+        answer["source"] = "Path of Building"
+        if answer.get("calcs_skill") and answer.get("main_skill") and answer["calcs_skill"] != answer["main_skill"]:
+            answer["note"] = (f"PoB's Calcs tab shows {answer['calcs_skill']}, the sidebar's main skill is "
+                              f"{answer['main_skill']}; skill numbers here are for {answer['calcs_skill']}")
+        if not answer.get("rows"):
+            answer["note"] = (f"PoB's Calcs tab shows no row for {stat!r}; " if stat else "") + \
+                "pick a row from `available` and pass one of its stat names"
+        return _clean(answer)
+    return _safe(run)
+
+
 #: PoB's own enemy presets of the Configuration tab (the "Is the enemy a Boss?" list)
 SCENARIOS = {
     "mapping": {"enemyIsBoss": "None"},

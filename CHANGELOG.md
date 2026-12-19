@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `explain_stat`: how PoB arrived at a number, from its Calcs tab (the formula, the
+  per-source tables and every modifier with where it comes from).
 - Ready-made workflow prompts (`inspect_build`, `compare_idea`, `improve_build`,
   `check_before_saving`) that walk an assistant through inspect, compare, apply and verify.
 - `find_routes`: a route to a passive that passes through chosen passives and avoids others,
