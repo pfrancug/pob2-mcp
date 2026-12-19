@@ -93,14 +93,16 @@ class Run:
     """One greedy search in its own what-if session."""
 
     def __init__(self, wi: Any, settings: Settings, base: Mapping[str, Any],
-                 reopen: Callable[[str], Any]) -> None:
+                 reopen: Callable[[str], Any], current: Optional[Mapping[str, Any]] = None) -> None:
+        """`base` is what scores and limits compare with (the build as it was); `current`
+        the session's numbers now, when earlier changes were made in it (default base)."""
         self.wi = wi
         self.s = settings
         self.base = dict(base)
         self.reopen = reopen
         self.steps: List[Dict[str, Any]] = []
-        self.cur_stats: Dict[str, Any] = dict(base)
-        self.cur = self._score(base)
+        self.cur_stats: Dict[str, Any] = dict(current if current is not None else base)
+        self.cur = self._score(self.cur_stats)
         self.used = 0          # points used beyond the build's own, net
         self.taken_back = 0    # allocated points given up in swaps
         self.added: Set[int] = set()

@@ -58,7 +58,9 @@ file that is never committed and never mentioned in other docs.
   the bridge; `POBLINK_FRAME_PUMP=0` turns it off); `pob_calc.py`, `pob_whatif.py`; `objective.py` (goals and limits for
   `evaluate_many` and `rank_*`: weighted percent score, limit checks); `tree_opt.py`
   (`optimize_tree`'s search: greedy steps and respec swaps in a what-if session, then the
-  change list checked with PoB's full calculation); the
+  change list checked with PoB's full calculation); `build_opt.py` (`optimize_build`: candidates
+  measured once and shortlisted, then gem and item swaps in a what-if session alternating with
+  `tree_opt` passive phases, full-calc check and trim; later runs ban earlier runs' biggest swap); the
   byte-faithful file layer `xmlio.py`, `parser.py`, `models.py`, `api.py`, `itemtext.py`,
   `validation.py`, `diff.py` (PoB's `"nil"` values mean "not set").
 

@@ -45,8 +45,8 @@ Edits change the build open in PoB but are not written to disk until save_build
 or save_build_as. Deleting builds or folders needs confirm=true: ask the user first.
 A good order for changing a build: inspect (get_build, get_stats, build_warnings,
 audit_config), compare on a hidden copy (compare_options, evaluate_many, rank_*,
-solve_for, fix_gaps, optimize_tree), apply the winner (edit_build), verify
-(get_stats again), undo_edit if it got worse."""
+solve_for, fix_gaps, optimize_tree, optimize_build), apply the winner (edit_build),
+verify (get_stats again), undo_edit if it got worse."""
 
 mcp = MCPServer(name="poblink", instructions=INSTRUCTIONS)
 prompts.register(mcp)
@@ -1612,6 +1612,327 @@ def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
             answer["note"] = ("PoB found no passive change that helps within these points and limits"
                               if not checked else
                               "PoB's full calculation found none of the trees better than the build as it is")
+        return answer
+    return _safe(run)
+
+
+#: item slots optimize_build tries uniques in, and the unique item type each takes
+BUILD_SLOTS = {"Helmet": "Helmet", "Body Armour": "Body Armour", "Gloves": "Gloves", "Boots": "Boots",
+               "Belt": "Belt", "Amulet": "Amulet", "Ring 1": "Ring", "Ring 2": "Ring"}
+BUILD_PARTS = ("passives", "gems", "uniques", "anoints")
+#: most seconds optimize_build searches by default (the full-calculation checks come after)
+OPTIMIZE_BUILD_SECONDS = 180
+#: attribute and Spirit limits optimize_build keeps unless keep_requirements is false
+_REQUIREMENT_LIMITS = (("Str", "ReqStr", "Strength meets gem and item requirements"),
+                       ("Dex", "ReqDex", "Dexterity meets gem and item requirements"),
+                       ("Int", "ReqInt", "Intelligence meets gem and item requirements"))
+
+
+#: stats the automatic limits read
+_AUTO_LIMIT_STATS = ["Str", "Dex", "Int", "ReqStr", "ReqDex", "ReqInt", "SpiritUnreserved",
+                     "MissingFireResist", "MissingColdResist", "MissingLightningResist", "TotalEHP"]
+#: most TotalEHP may drop with protect_defences
+PROTECT_EHP_DROP_PERCENT = 10
+
+
+def _auto_limits(base: Dict[str, Any], requirements: bool, defences: bool) -> List[Any]:
+    """optimize_build's own limits, for the stats PoB reports for this build."""
+    from .objective import Limit
+
+    def has(*stats: str) -> bool:
+        return all(isinstance(base.get(s), (int, float)) for s in stats)
+    out = []
+    if requirements:
+        out += [Limit(stat, "at_least", req, name) for stat, req, name in _REQUIREMENT_LIMITS if has(stat, req)]
+        if has("SpiritUnreserved"):
+            out.append(Limit("SpiritUnreserved", "at_least", 0, "Spirit not over-reserved"))
+    if defences:
+        out += [Limit(f"Missing{e}Resist", "at_most", 0, f"{e} resistance capped")
+                for e in ("Fire", "Cold", "Lightning") if has(f"Missing{e}Resist")]
+        if has("TotalEHP"):
+            out.append(Limit("TotalEHP", "max_drop_percent", PROTECT_EHP_DROP_PERCENT))
+    return out
+
+
+def _build_step(step: Dict[str, Any]) -> Dict[str, Any]:
+    """One step of an optimize_build result in plain terms."""
+    part = step.get("part")
+    if part == "gem":
+        return {"part": "gem", "group": step["group"], "slot": step["slot"], "replace": step.get("old"),
+                "with": step["new"]}
+    if part == "item":
+        out = {"part": step["kind"], "slot": step["slot"], "item": step.get("item")}
+        if step.get("old_item"):
+            out["replaces"] = step["old_item"]
+        if step.get("notable"):
+            out["notable"] = step["notable"]
+        return out
+    out = {"part": "passive", "take": step.get("name"), "type": step.get("type"), "points": step.get("points")}
+    if step.get("kind") == "require":
+        out["required"] = True
+    if step.get("deallocate"):
+        out["give_up"] = [n for n in step.get("deallocate_names") or [] if n]
+    return out
+
+
+def _left_out(what: Tuple[Any, ...]) -> str:
+    """A support, unique or anoint a candidate was searched without, in words."""
+    if what[0] == "gem":
+        return f"support {what[1]}"
+    if what[0] == "unique":
+        return f"unique {what[2]} ({what[1]})"
+    return f"anoint {what[2]}" if what[0] == "anoint" else str(what)
+
+
+@mcp.tool()
+def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]] = None,
+                   limits: Optional[List[Dict[str, Any]]] = None, parts: Optional[List[str]] = None,
+                   points: Optional[int] = None, respec: int = 0, require: Optional[List[str]] = None,
+                   avoid: Optional[List[str]] = None, keep: Optional[List[str]] = None, max_path_cost: int = 4,
+                   types: Optional[List[str]] = None, groups: Optional[List[int]] = None,
+                   slots: Optional[List[str]] = None, keep_requirements: bool = True,
+                   protect_defences: bool = True, exclude: Optional[List[str]] = None, candidates: int = 3,
+                   fields: Optional[List[str]] = None,
+                   max_seconds: int = OPTIMIZE_BUILD_SECONDS) -> Dict[str, Any]:
+    """Improve the open build's passives, support gems and items together, one swap at a
+    time, where PoB says it helps most. Works on hidden copies; the open build is not
+    changed and nothing is saved. Returns the best few builds, each with one change list
+    ready for edit_build.
+
+    Moves it tries (`parts`, default all four):
+      passives  spend unspent points (and, with `respec`, move points), as optimize_tree
+      gems      replace one support gem in a socket group with another support; groups
+                keep their size, and a support the build already uses is not offered again
+      uniques   put a unique item PoB knows in an item slot (helmet, body armour, gloves,
+                boots, belt, amulet, rings; uniques above the character's level are skipped)
+      anoints   anoint the amulet with a notable PoB's Anoint button offers
+    First every candidate is measured once against the build as it is (each support added
+    to each group, each unique in each slot, each anoint), and the best few of each are
+    kept. Then the search alternates: the gem or item swap with the largest gain that keeps
+    the limits is made, one at a time, until none gains; then the passive tree search
+    spends the points; then gems and items again. Each further candidate does without the
+    biggest swap of every earlier one (listed in `without`), so it is a real alternative. Every finished build is checked with PoB's full calculation of the build with
+    its change list applied; one that comes out worse loses its last steps until it is not.
+    The configuration is never changed.
+
+    metric / goals / limits: what "better" means, as evaluate_many.
+    keep_requirements: also keep Strength, Dexterity and Intelligence at what the gems and
+      items need, and Spirit not over-reserved. Default true.
+    protect_defences: also keep elemental resistances capped and TotalEHP from dropping
+      more than 10%, so a damage search does not trade away the build's defences. Default
+      true; set false to search on `limits` alone.
+    (A limit the build already breaks, such as a resistance below its cap now, only may
+    not get worse.)
+    points, respec, require, avoid, keep, max_path_cost, types: the passive search, as
+      optimize_tree (points default to the unspent ones; with none and respec 0 the tree is
+      left alone).
+    groups: socket groups (1-based, as get_build lists them) whose supports may change
+      (default every enabled group with supports). slots: item slots for uniques (default
+      the eight above). exclude: support gems and uniques never to suggest, by name (e.g.
+      lineage supports or uniques you cannot get).
+    candidates: how many different builds to return (1 to 5). fields: stats to report
+      (default the get_stats headline list). max_seconds: time for the search (20 to 900).
+
+    Each candidate has `changes` (pass to edit_build as is: deallocate, allocate,
+    attributes, replace_gem and item changes), `points`, `gain`/`gain_percent` (or
+    `score`), `change` against `base` (PoB's full numbers), `stats`, and `steps` in the
+    order taken. Apply one with edit_build, then get_stats to confirm; undo_edit puts it back.
+    """
+    def run() -> Dict[str, Any]:
+        import time
+
+        from . import build_opt, tree_opt
+
+        objective = Objective.parse(metric, goals, limits)
+        wanted_parts = [str(p).strip().lower() for p in (parts or BUILD_PARTS)]
+        bad = [p for p in wanted_parts if p not in BUILD_PARTS]
+        if bad or not wanted_parts:
+            raise ValueError(f"parts are any of {', '.join(BUILD_PARTS)}" + (f" (not {', '.join(bad)})" if bad else ""))
+        if not 1 <= candidates <= 5:
+            raise ValueError("candidates is 1 to 5")
+        if max_path_cost < 1 or max_path_cost > 10:
+            raise ValueError("max_path_cost is 1 to 10")
+        if respec < 0:
+            raise ValueError("respec is 0 or more points")
+        if points is not None and points < 0:
+            raise ValueError("points is 0 or more")
+        if not 20 <= max_seconds <= 900:
+            raise ValueError("max_seconds is 20 to 900")
+        known = {"notable": "Notable", "keystone": "Keystone", "normal": "Normal"}
+        wanted_types = [t.strip().lower() for t in (types or list(known))]
+        bad = [t for t in wanted_types if t not in known]
+        if bad:
+            raise ValueError(f"unknown passive type {', '.join(bad)}; use Notable, Keystone or Normal")
+        slot_names = {s.lower(): s for s in BUILD_SLOTS}
+        chosen_slots = []
+        for s in (slots or list(BUILD_SLOTS)):
+            name = slot_names.get(str(s).strip().lower())
+            if not name:
+                raise ValueError(f"slot {s} is not one of {', '.join(BUILD_SLOTS)}")
+            chosen_slots.append(name)
+        excluded = {str(name).strip().lower() for name in exclude or [] if str(name).strip()}
+        keys = objective.keys(fields or HEADLINE)
+        if keep_requirements or protect_defences:
+            keys = list(dict.fromkeys(keys + _AUTO_LIMIT_STATS))
+        started = time.monotonic()
+        notes: List[str] = []
+        with Bridge(timeout=180.0) as bridge:
+            xml = bridge.read()
+            original_build = Build.loads(xml)
+            level = original_build.meta.level
+            chosen = list(original_build.tree.attribute_choices().values())
+            default_attribute = max(("Strength", "Dexterity", "Intelligence"), key=chosen.count) if chosen else "Strength"
+
+            supports: List[Dict[str, Any]] = []
+            if "gems" in wanted_parts:
+                reply = bridge.request("look_gems", support=True, limit=5000, rank=True)
+                for gem in reply.get("gems", []):
+                    if str(gem["name"]).lower() in excluded:
+                        continue
+                    try:
+                        supports.append({"name": gem["name"], "gem_id": resolve_gem(bridge, gem["name"])["gem_id"]})
+                    except (PoB2Error, KeyError, ValueError):
+                        continue
+                supports = list({s["gem_id"]: s for s in supports}.values())
+            uniques: Dict[str, List[Dict[str, Any]]] = {}
+            if "uniques" in wanted_parts:
+                by_type: Dict[str, List[Dict[str, Any]]] = {}
+                for slot in chosen_slots:
+                    kind = BUILD_SLOTS[slot]
+                    if kind not in by_type:
+                        found = bridge.request("look_uniques", slot=kind, full=True, in_mods=False,
+                                               limit=5000, rank=True).get("uniques", [])
+                        by_type[kind] = [u for u in found if u.get("type") == kind and u.get("text")
+                                         and (u.get("level") or 0) <= level
+                                         and str(u.get("name")).lower() not in excluded]
+                    equipped = original_build.items.get_item(slot)
+                    title = pob_item_title(_item_text(equipped.raw_text)) if equipped is not None else ""
+                    uniques[slot] = [{"name": u["name"], "text": u["text"]} for u in by_type[kind]
+                                     if not title.startswith(str(u["name"]))]
+            anoints: List[Dict[str, Any]] = []
+            if "anoints" in wanted_parts:
+                info = bridge.request("look_anoints", slot="Amulet")
+                item = info.get("item")
+                if not item or not item.get("anointable"):
+                    notes.append("anoints skipped: there is no amulet that can be anointed")
+                elif not info.get("has_list"):
+                    notes.append(f"anoints skipped: PoB has no anoint list for passive tree {info.get('tree')}")
+                else:
+                    anoints = [{"id": c["id"], "name": c["name"]} for c in info.get("candidates") or []]
+            catalog = build_opt.Catalog(supports, uniques, anoints)
+
+            tree_settings = tree_opt.Settings(objective, 0, respec, max_path_cost,
+                                              [known[t] for t in wanted_types], require=list(require or []),
+                                              avoid=list(avoid or []), keep=list(keep or []),
+                                              default_attribute=default_attribute)
+
+            def open_session(source: str) -> WhatIf:
+                return WhatIf(source, fields=keys, bridge=bridge)
+
+            runs: List[build_opt.Run] = []
+            wi = open_session(xml)
+            try:
+                base = dict(wi.base)
+                objective.limits += _auto_limits(base, keep_requirements, protect_defences)
+                objective.check(base)
+                tree = tree_opt.resolve(wi, tree_settings)
+                pts = tree.get("points") or wi.points or {}
+                unspent = max(0, int(pts.get("normal_max", 0)) - int(pts.get("normal_used", 0)))
+                tree_settings.budget = unspent if points is None else int(points)
+                original = [int(a["id"]) for a in tree.get("allocated") or []]
+                names = {int(a["id"]): a.get("name") for a in tree.get("allocated") or []}
+                use_passives = "passives" in wanted_parts and bool(tree_settings.budget or respec or require)
+                if "passives" in wanted_parts and not use_passives:
+                    notes.append("passives left alone: the build has no unspent points (give points or respec)")
+                settings = build_opt.Settings(objective, tree_settings, passives=use_passives,
+                                              gem_groups=groups, gems="gems" in wanted_parts,
+                                              deadline=started + max_seconds)
+                if not (use_passives or supports or catalog.uniques or anoints):
+                    raise ValueError("nothing to try: " + "; ".join(notes or ["no parts chosen"]))
+                catalog.prepare(wi, objective, base, settings)
+                if candidates > 1:  # the first run gets the larger share; later ones split the rest
+                    settings.deadline = started + max_seconds * (0.6 if candidates == 2 else 0.5)
+                first = build_opt.Run(wi, settings, base, catalog, open_session).run()
+                wi = first.wi
+                runs.append(first)
+            finally:
+                wi.close()
+            while len(runs) < candidates and time.monotonic() < started + max_seconds:
+                banned = build_opt.banned_after(runs)
+                if banned is None:
+                    break
+                left = started + max_seconds - time.monotonic()
+                settings.deadline = time.monotonic() + left / (candidates - len(runs))
+                wi = open_session(xml)
+                try:
+                    current = build_opt.Run(wi, settings, base, catalog, open_session).run(banned)
+                    wi = current.wi
+                finally:
+                    wi.close()
+                runs.append(current)
+            searched = round(time.monotonic() - started, 1)
+
+            full_base = _pick(calculate(xml, groups=False, bridge=bridge).output, keys)
+
+            def full_calc(changes: List[Dict[str, Any]]) -> Dict[str, Any]:
+                build = Build.loads(xml)
+                _apply_changes(build, changes, bridge)
+                return _pick(calculate(build.serialize(), groups=False, bridge=bridge).output, keys)
+            checked = build_opt.verify_runs(runs, original, objective, full_base, full_calc)
+        for found in runs:
+            for step in found.steps:
+                if step.get("part") == "passive":
+                    names.setdefault(step["node"], step.get("name"))
+                    for n, name in zip(step["deallocate"], step.get("deallocate_names") or []):
+                        names.setdefault(n, name)
+        results = []
+        for entry in checked:
+            if entry["breaks"] or entry["score"] <= build_opt.EPS:
+                continue
+            stats, change = entry["stats"], entry["change"]
+            row: Dict[str, Any] = {"rank": len(results) + 1, "points": change["points"],
+                                   "changes": change["changes"]}
+            if objective.weighted:
+                row["score"] = round(entry["score"], 4)
+            else:
+                gain = stats.get(metric, 0) - full_base.get(metric, 0)
+                row["gain"] = gain
+                row["gain_percent"] = _percent(gain, full_base.get(metric, 0))
+            if objective.limits:
+                row["meets_limits"] = True
+            row["change"] = {k: {"before": full_base[k], "after": v, "change": v - full_base[k]}
+                             for k, v in stats.items() if k in full_base and not _same(v, full_base[k])}
+            row["stats"] = stats
+            row["steps"] = [_build_step(s) for s in entry["steps"]]
+            if entry["run"].banned:
+                row["without"] = [_left_out(w) for w in sorted(entry["run"].banned, key=str)]
+            if change["deallocate"]:
+                row["taken_back"] = _node_names(change["deallocate"], names)
+            if entry["dropped_steps"]:
+                row["dropped_steps"] = entry["dropped_steps"]
+                row["note"] = (f"PoB's full calculation found the whole build worse, so its last "
+                               f"{entry['dropped_steps']} step(s) were dropped")
+            results.append(row)
+            if len(results) >= candidates:
+                break
+        answer: Dict[str, Any] = _head(metric, objective, {"objective": objective.summary(base)}
+                                       if objective.active else {})
+        answer.update({
+            "base": full_base,
+            "parts": wanted_parts,
+            "measured": {**catalog.measured, "trials": catalog.trials + sum(r.trials for r in runs)},
+            "points": {"available": tree_settings.budget, "unspent_now": unspent, "respec": respec},
+            "searched_seconds": searched,
+            "results": results,
+        })
+        if notes:
+            answer["notes"] = notes
+        if any(r.stopped_early for r in runs):
+            answer["stopped_early"] = (f"the search used its {max_seconds} s before it finished; raise "
+                                       "max_seconds for a fuller search")
+        if not results:
+            answer["note"] = ("PoB found no change that helps within these parts and limits" if not checked else
+                              "PoB's full calculation found none of the builds better than the build as it is")
         return answer
     return _safe(run)
 

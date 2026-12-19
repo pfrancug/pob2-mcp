@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `optimize_build`: improves passives, support gems, unique items and the amulet anoint together on hidden copies, one swap at a time, and returns the best few builds (each later one without the earlier ones' biggest swap), each checked with PoB's full calculation and with one change list ready for `edit_build`. By default it keeps attribute requirements met, Spirit not over-reserved, resistances capped and EHP within 10% of now.
+
 ## [0.3.1] - 2026-12-19
 
 ### Added

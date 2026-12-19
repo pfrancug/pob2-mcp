@@ -200,6 +200,41 @@ removes). The answer also has `base`, `points` (`available`, `unspent_now`, `res
 30 points takes about 30 to 40 s per candidate, a few points a few seconds. Apply a result
 with `edit_build`, then `get_stats` to confirm; `undo_edit` puts it back.
 
+## Optimise the whole build (the open build is not touched)
+
+| Tool | Does |
+|---|---|
+| `optimize_build(metric="CombinedDPS", goals=None, limits=None, parts=None, points=None, respec=0, require=None, avoid=None, keep=None, max_path_cost=4, types=None, groups=None, slots=None, keep_requirements=true, protect_defences=true, exclude=None, candidates=3, fields=None, max_seconds=180)` | Improves passives, support gems and items together, one swap at a time, and returns the best few builds, each with one change list ready for `edit_build`. `parts` picks what it may change (default all): `passives` (spend points, or move them with `respec`, as `optimize_tree`), `gems` (replace one support in a socket group with another; groups keep their size, and a support the build already uses is not offered again), `uniques` (a unique item PoB knows in the helmet, body armour, gloves, boots, belt, amulet or ring slots; uniques above the character's level are skipped) and `anoints` (an amulet anoint PoB's Anoint button offers). `groups` limits which socket groups' supports may change, `slots` which item slots get uniques, `exclude` names supports and uniques never to suggest (lineage supports or uniques you cannot get). `points`, `respec`, `require`, `avoid`, `keep`, `max_path_cost` and `types` work as in `optimize_tree`; with no unspent points and no `respec` the tree is left alone. The configuration is never changed. |
+
+`metric`, `goals` and `limits` work as in the ranking tools. Two sets of limits are on by
+default: `keep_requirements` keeps Strength, Dexterity and Intelligence at what the gems
+and items need and Spirit not over-reserved; `protect_defences` keeps elemental
+resistances capped and TotalEHP from dropping more than 10%, so a damage search does not
+trade the build's defences for damage. A limit the build already breaks (a resistance
+below its cap now) only may not get worse. Turn either off to search on your own
+`limits` alone; they are listed under `objective`.
+
+First every candidate is measured once against the build as it is (each support added to
+each group, each unique in each slot, each anoint) and the best few of each are kept.
+Then the search makes the gem or item swap with the largest gain that keeps the limits,
+one at a time, until none gains; then the passive search spends the points; then gems and
+items again. Each further candidate does without the biggest swap of every earlier one
+(`without`), so it is a real alternative rather than the same build in another order.
+Every build is then checked with PoB's full calculation of the build with its change list
+applied; one that comes out worse loses its last steps until it is better
+(`dropped_steps`), and one that is not better or breaks a limit is left out.
+
+Each result has `changes` (deallocate, allocate, attributes, `replace_gem` and `item`
+changes: pass it to `edit_build` as is), `points`, `gain` and `gain_percent` (or `score`
+with goals), `change` (every stat that moved, before and after), `stats`, `steps` in the
+order the search took them (`part` gem with `replace` and `with`, unique or anoint with
+`slot`, `item` and `replaces`, or passive with `take`), `taken_back` and, for later
+candidates, `without`. The answer also has `base`, `measured` (how many supports, uniques
+and anoints were tried, and all trials), `points`, `notes` (a part that could not be
+searched, and why) and `stopped_early` when the time ran out. A level 66 build with two
+socket groups takes about 2 minutes for three candidates. Apply a result with
+`edit_build`, then `get_stats` to confirm; `undo_edit` puts it back.
+
 ## Goals and gaps (the open build is not touched)
 
 | Tool | Does |
