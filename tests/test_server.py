@@ -7,7 +7,7 @@ import asyncio
 from poblink_mcp import server
 
 LOOKUPS = {"find_gems", "gem_info", "find_uniques", "find_mods", "find_passives", "passive_path",
-           "find_routes"}
+           "find_routes", "find_spectres", "spectre_info"}
 
 
 def _tool_names():
@@ -28,6 +28,24 @@ def test_lookups_send_only_given_arguments(monkeypatch):
     monkeypatch.setattr(server, "_request", fake_request)
     assert server.find_gems("cold", limit=5) == {"total": 0, "gems": []}
     assert sent == {"command": "look_gems", "query": "cold", "in_description": False, "limit": 5}
+
+
+def test_spectre_lookups_send_only_given_arguments(monkeypatch):
+    sent = []
+
+    def fake_request(command, timeout=20.0, **params):
+        sent.append((command, params))
+        return {"total": 0, "spectres": []}
+
+    monkeypatch.setattr(server, "_request", fake_request)
+    server.find_spectres("fire", category="Beast", limit=3)
+    server.find_spectres()
+    server.spectre_info("Lightless Abomination")
+    assert sent == [
+        ("look_spectres", {"query": "fire", "category": "Beast", "limit": 3}),
+        ("look_spectres", {"query": "", "limit": 30}),
+        ("look_spectre", {"name": "Lightless Abomination"}),
+    ]
 
 
 def test_bridge_unreachable_is_reported_not_raised(monkeypatch):

@@ -7,7 +7,7 @@
 -- Loaded by bridge.lua, which passes its handler table in:
 --   dofile(".../lua/lookup.lua")(handlers)
 -- Commands: look_gems | look_gem | look_uniques | look_mods | look_passives |
---           look_path | look_route | look_anoints | look_config | look_warnings | look_breakdown | set_list | set_switch | code_encode | code_decode | code_site
+--           look_path | look_route | look_anoints | look_spectres | look_spectre | look_config | look_warnings | look_breakdown | set_list | set_switch | code_encode | code_decode | code_site
 ------------------------------------------------------------------------------
 
 return function(handlers)
@@ -550,6 +550,97 @@ function handlers.look_anoints(req)
     end
   end
   return out
+end
+
+
+-- ------------------------------------------------------------ spectres ----
+-- PoB's spectre and beast library (data.spectres, with the stats in
+-- data.minions): what PoB's own library popup lists, searchable.
+
+local function spectreSkills(minion)
+  local names = {}
+  for _, id in ipairs(minion.skillList or {}) do
+    local skill = data.skills and data.skills[id]
+    local name = skill and skill.name
+    if name and name ~= "" then
+      local seen = false
+      for _, n in ipairs(names) do if n == name then seen = true break end end
+      if not seen then names[#names + 1] = name end
+    end
+  end
+  return names
+end
+
+local function spectreSummary(id, minion, full)
+  local flags = minion.extraFlags or {}
+  local info = {
+    id = id,
+    name = minion.name,
+    category = minion.monsterCategory,
+    life = minion.life,
+    damage = minion.damage,
+    attack_time = minion.attackTime,
+    crit_chance = minion.critChance,
+    spectre_reservation = minion.spectreReservation,
+    companion_reservation = minion.companionReservation,
+    locations = minion.spawnLocation,
+    recommended_spectre = flags.recommendedSpectre and true or false,
+    recommended_beast = flags.recommendedBeast and true or false,
+  }
+  if full then
+    info.armour = minion.armour
+    info.evasion = minion.evasion
+    info.energy_shield = minion.energyShield
+    info.accuracy = minion.accuracy
+    info.attack_range = minion.attackRange
+    info.movement_speed = minion.baseMovementSpeed
+    info.resists = { fire = minion.fireResist, cold = minion.coldResist,
+                     lightning = minion.lightningResist, chaos = minion.chaosResist }
+    info.companion_resists = { fire = minion.companionFireResist, cold = minion.companionColdResist,
+                               lightning = minion.companionLightningResist, chaos = minion.companionChaosResist }
+    info.tags = minion.monsterTags
+    info.skills = spectreSkills(minion)
+  end
+  return info
+end
+
+function handlers.look_spectres(req)
+  if type(data.spectres) ~= "table" then error("Path of Building's spectre list is not loaded", 0) end
+  local category = lower(req.category)
+  local out = {}
+  for _, id in ipairs(sortedKeys(data.spectres)) do
+    local minion = data.minions[id]
+    if minion and (category == "" or lower(minion.monsterCategory) == category)
+        and (not req.recommended or (minion.extraFlags and (minion.extraFlags.recommendedSpectre or minion.extraFlags.recommendedBeast)))
+        and matches(req.query, minion.name, id, minion.monsterCategory, table.concat(minion.spawnLocation or {}, "\n"),
+                    table.concat(spectreSkills(minion), "\n")) then
+      out[#out + 1] = spectreSummary(id, minion, false)
+    end
+  end
+  table.sort(out, function(a, b) return a.name < b.name end)
+  local limit = limitOf(req, 30)
+  local trimmed = {}
+  for i = 1, math.min(limit, #out) do trimmed[i] = out[i] end
+  return { total = #out, spectres = trimmed }
+end
+
+function handlers.look_spectre(req)
+  if type(data.spectres) ~= "table" then error("Path of Building's spectre list is not loaded", 0) end
+  local want = lower(req.name)
+  if want == "" then error("give a spectre name", 0) end
+  local exact, partial = nil, {}
+  for _, id in ipairs(sortedKeys(data.spectres)) do
+    local minion = data.minions[id]
+    if minion then
+      if lower(minion.name) == want or lower(id) == want then exact = exact or id
+      elseif lower(minion.name):find(want, 1, true) then partial[#partial + 1] = minion.name .. " (" .. id .. ")" end
+    end
+  end
+  if not exact then
+    if #partial == 0 then error("PoB has no spectre called '" .. tostring(req.name) .. "'", 0) end
+    error("'" .. tostring(req.name) .. "' matches several spectres: " .. table.concat(partial, ", ", 1, math.min(#partial, 10)), 0)
+  end
+  return { spectre = spectreSummary(exact, data.minions[exact], true) }
 end
 
 

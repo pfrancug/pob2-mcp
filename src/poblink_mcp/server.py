@@ -2488,6 +2488,26 @@ def gem_info(name: str) -> Dict[str, Any]:
 
 
 @mcp.tool()
+def find_spectres(query: str = "", category: str = "", recommended: bool = False,
+                  limit: int = 30) -> Dict[str, Any]:
+    """Search PoB's spectre and beast library by name, area, skill or category.
+
+    category: Beast, Humanoid, Eldritch, Construct, Demon or Undead. recommended=true
+    keeps only the ones PoB's own library marks as recommended spectres or beasts.
+    Every word of query must match.
+    """
+    return _look("look_spectres", query=query, category=category or None,
+                 recommended=recommended or None, limit=limit)
+
+
+@mcp.tool()
+def spectre_info(name: str) -> Dict[str, Any]:
+    """One spectre or beast from PoB's library: life and damage scaling, resistances (as a
+    spectre and as a companion), reservation costs, where it spawns and its skills."""
+    return _look("look_spectre", name=name)
+
+
+@mcp.tool()
 def find_uniques(query: str = "", slot: str = "", full: bool = False, limit: int = 20) -> Dict[str, Any]:
     """Search PoB's unique items by name, base or mod text ("minion", "spirit").
 

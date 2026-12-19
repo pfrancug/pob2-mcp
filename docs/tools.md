@@ -257,6 +257,8 @@ your PoB version. Every word of a query must match (case ignored).
 |---|---|
 | `find_gems(query="", support=None, in_description=false, limit=30)` | Gems by name, tags or type; `support` true/false narrows to supports or skills. |
 | `gem_info(name)` | Description, tags, skill types, requirements, max level; for supports, the skill types they need and exclude. |
+| `find_spectres(query="", category="", recommended=false, limit=30)` | PoB's spectre and beast library: name, category, life and damage scaling, reservation as a spectre and as a companion, where it spawns. `category` is Beast, Humanoid, Eldritch, Construct, Demon or Undead; `recommended` keeps the ones PoB's own library marks as recommended. |
+| `spectre_info(name)` | One spectre or beast: resistances (as a spectre and as a companion), armour, evasion, energy shield, speed, tags and skills. Says which spectres match when the name is ambiguous. |
 | `find_uniques(query="", slot="", full=false, limit=20)` | Uniques by name, base or mod text (current variant). `full` adds variants, requirements and item text usable in an `item` change. Right after PoB starts it may say the list is still loading. |
 | `find_mods(query="", item_type="", affix="", kind="", limit=30)` | Item mods with tier name, prefix/suffix, level and the item types that can roll them. |
 | `find_passives(query="", type="", ascendancy="", unallocated=false, limit=25)` | Passives by name or stat text. With a build open: allocated or not, points needed, nearest first. |
