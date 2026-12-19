@@ -43,6 +43,7 @@ __all__ = [
     "parse_config_value",
     "set_item",
     "remove_item",
+    "equip_item",
     "fingerprint",
     "available_slots",
 ]
@@ -381,6 +382,19 @@ def set_item(build: Build, slot: str, item_text: str) -> Dict[str, Any]:
         handle = build.items.add_item(item_text, slot=slot)
     _touch(build)
     return {"field": f"item.{slot}", "old": old, "new": _item_label(handle), "slot": slot}
+
+
+def equip_item(build: Build, slot: str, item_id: Any) -> Dict[str, Any]:
+    """Wear the stored item *item_id* in *slot*. The item that was there stays in the
+    build's item list (nothing is overwritten)."""
+    _require_slot(build, slot)
+    handle = build.items.get_item_by_id(str(item_id))
+    if handle is None:
+        raise NotFoundError(f"the build has no item with id {item_id}")
+    old = _item_label(build.items.get_item(slot))
+    build.items.assign(slot, handle)
+    _touch(build)
+    return {"field": f"item.{slot}", "old": old, "new": _item_label(handle), "slot": slot, "item_id": handle.id}
 
 
 def remove_item(build: Build, slot: str) -> Dict[str, Any]:

@@ -12,11 +12,18 @@ Moves, one swap at a time:
   its size; a support the build already uses anywhere is not offered again);
 * unique: put a unique item in an item slot;
 * anoint: anoint the amulet with a notable;
+* spare: wear an item the build stores but does not wear (PoB's own slot rules say where
+  it fits; the change list equips it by id, so the item it replaces stays stored);
+* craft: add one mod from PoB's affix list for the base to a worn magic or rare item
+  (the best tier the item level and character level allow, rolled at PoB's default
+  affix quality unless told otherwise; one craft per item, built from the item as it is,
+  so a slot whose item an earlier step changed gets no craft);
 * passive: the steps of optimize_tree's search (``tree_opt.Run``), spending points and,
   with respec, moving them.
 
 Before the search, every candidate is measured once on the build as it is: each support
-added to each group, each unique in each slot, each anoint. Only the best few of each
+added to each group, each unique in each slot, each anoint, each spare in each slot it
+fits, each craft. Only the best few of each
 (``SUPPORT_SHORTLIST``, ``ITEM_SHORTLIST``) become moves, so later rounds stay quick.
 
 Each run alternates two phases until neither finds anything: the free phase takes the
@@ -83,21 +90,27 @@ class Catalog:
     supports: [{"name", "gem_id"}] every support PoB knows.
     uniques: {slot: [{"name", "text"}]} uniques that fit each slot.
     anoints: [{"id", "name"}] notables the amulet can be anointed with (slot `anoint_slot`).
+    spares: [{"id", "name", "slots", "text"}] stored items not worn, with the slots they fit.
+    crafts: {slot: [{"id", "mod", "group", "text"}]} the item in that slot with one mod added.
     """
 
     def __init__(self, supports: Sequence[Mapping[str, Any]] = (),
                  uniques: Optional[Mapping[str, Sequence[Mapping[str, Any]]]] = None,
-                 anoints: Sequence[Mapping[str, Any]] = (), anoint_slot: str = "Amulet") -> None:
+                 anoints: Sequence[Mapping[str, Any]] = (), anoint_slot: str = "Amulet",
+                 spares: Sequence[Mapping[str, Any]] = (),
+                 crafts: Optional[Mapping[str, Sequence[Mapping[str, Any]]]] = None) -> None:
         self.supports = [dict(s) for s in supports]
         self.uniques = {slot: [dict(u) for u in items] for slot, items in (uniques or {}).items()}
         self.anoints = [dict(a) for a in anoints]
         self.anoint_slot = anoint_slot
+        self.spares = [dict(s) for s in spares]
+        self.crafts = {slot: [dict(c) for c in items] for slot, items in (crafts or {}).items()}
         #: per group: the supports worth trying there, best first
         self.shortlist: Dict[int, List[Dict[str, Any]]] = {}
         #: item moves kept after the first measurement
         self.item_moves: List[Dict[str, Any]] = []
         self.trials = 0
-        self.measured = {"supports": 0, "uniques": 0, "anoints": 0}
+        self.measured = {"supports": 0, "uniques": 0, "anoints": 0, "spares": 0, "crafts": 0}
 
     def prepare(self, wi: Any, objective: Objective, base: Mapping[str, Any], settings: Settings) -> None:
         """Measure every candidate once on the session's build (which must be the original)."""
@@ -136,6 +149,20 @@ class Catalog:
                           "slot": self.anoint_slot, "notable": a["name"],
                           "trial": {"anoint": {"slot": self.anoint_slot, "node": int(a["id"])}}})
         self.measured["anoints"] = len(self.anoints)
+        count = len(moves)
+        for spare in self.spares:
+            for slot in spare.get("slots") or []:
+                moves.append({"kind": "spare", "key": ("spare", slot, str(spare["id"])), "slot": slot,
+                              "item_id": str(spare["id"]), "item": spare.get("name"),
+                              "trial": {"item": {"slot": slot, "text": item_text(spare["text"])}}})
+        self.measured["spares"] = len(moves) - count
+        count = len(moves)
+        for slot, crafts in self.crafts.items():
+            for c in crafts:
+                moves.append({"kind": "craft", "key": ("craft", slot, str(c.get("group") or c["id"])), "slot": slot,
+                              "mod": c["mod"], "affix": c.get("affix"), "mod_id": c["id"],
+                              "trial": {"item": {"slot": slot, "text": item_text(c["text"])}}})
+        self.measured["crafts"] = len(moves) - count
         results = evaluate([m["trial"] for m in moves])
         kept: Dict[str, List[Dict[str, Any]]] = {}
         for m, r in zip(moves, results):
@@ -204,6 +231,9 @@ class Run:
         self.required_done = False
         #: supports, uniques and anoints this run must do without (see banned_after)
         self.banned: Set[Tuple[Any, ...]] = set()
+        #: item slots an item step changed, and the spares worn so far
+        self.changed_slots: Set[str] = set()
+        self.worn_spares: Set[str] = set()
 
     # -- numbers -----------------------------------------------------------------------
 
@@ -227,8 +257,17 @@ class Run:
 
     def _free_moves(self) -> List[Dict[str, Any]]:
         moves = gem_moves(self.wi.groups, self.catalog, self.s) if self.s.gems else []
-        moves += [dict(m) for m in self.catalog.item_moves]
+        moves += [dict(m) for m in self.catalog.item_moves if self._still_fits(m)]
         return [m for m in moves if m["key"] not in self.tabu and what(m) not in self.banned]
+
+    def _still_fits(self, move: Mapping[str, Any]) -> bool:
+        """A craft is built from the item a slot had at the start, so it is offered only
+        while that item is still there; a spare is worn in one slot at most."""
+        if move["kind"] == "craft":
+            return move["slot"] not in self.changed_slots
+        if move["kind"] == "spare":
+            return move["item_id"] not in self.worn_spares
+        return True
 
     def _measure(self, moves: List[Dict[str, Any]]) -> None:
         for m, r in zip(moves, self._eval([m["trial"] for m in moves])):
@@ -298,6 +337,12 @@ class Run:
                         old_item=_title(old.raw_text) if old is not None else None, item=_title(new.raw_text))
             if move["kind"] == "anoint":
                 step["notable"] = move.get("notable")
+            elif move["kind"] == "spare":
+                step["item_id"] = move["item_id"]
+                self.worn_spares.add(move["item_id"])
+            elif move["kind"] == "craft":
+                step.update(mod=move.get("mod"), affix=move.get("affix"))
+            self.changed_slots.add(slot)
         self.cur_stats, self.cur = dict(stats), score
         self.steps.append(step)
         self.tabu.add(move["key"])  # the same move again changes nothing
@@ -403,7 +448,10 @@ def change_list(original: Iterable[int], steps: Sequence[Mapping[str, Any]]) -> 
             change["quality"] = step["quality"]
         changes.append(change)
     for slot, step in items.items():
-        changes.append({"type": "item", "slot": slot, "text": step["text"]})
+        if step.get("kind") == "spare":
+            changes.append({"type": "equip", "slot": slot, "item_id": step["item_id"]})
+        else:
+            changes.append({"type": "item", "slot": slot, "text": step["text"]})
     return {"changes": changes, "points": tree["points"], "allocate": tree["allocate"],
             "deallocate": tree["deallocate"], "gems": len(gems), "items": len(items)}
 
@@ -453,6 +501,8 @@ def what(move: Mapping[str, Any]) -> Tuple[Any, ...]:
         return ("gem", str(key[3]).lower())
     if key[0] == "unique":
         return ("unique", str(key[1]).rstrip(" 0123456789"), key[2])
+    if key[0] == "spare":
+        return ("spare", key[2])
     return key
 
 
@@ -473,7 +523,8 @@ def signature(change: Mapping[str, Any]) -> Tuple[Any, ...]:
     """Two results with the same passives, the same supports brought in and the same
     items are the same build, whichever socket slot each support went to."""
     gems = sorted((c["group"], str(c["name"]).lower()) for c in change["changes"] if c.get("type") == "replace_gem")
-    items = sorted((c["slot"], c["text"]) for c in change["changes"] if c.get("type") == "item")
+    items = sorted((c["slot"], c.get("text") or "id " + str(c.get("item_id")))
+                   for c in change["changes"] if c.get("type") in ("item", "equip"))
     return (tuple(sorted(change["allocate"])), tuple(change["deallocate"]), tuple(gems), tuple(items))
 
 

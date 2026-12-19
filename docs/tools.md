@@ -54,6 +54,7 @@ its own build list does.
 
 ```json
 {"type": "item", "slot": "Helmet", "text": "<item text as PoB shows it>"}
+{"type": "equip", "slot": "Ring 2", "item_id": 7}
 {"type": "remove_item", "slot": "Ring 2"}
 {"type": "level", "value": 90}
 {"type": "allocate", "nodes": [12345]}        {"type": "deallocate", "nodes": [12345]}
@@ -67,6 +68,8 @@ its own build list does.
 
 Groups and gem indexes are 1-based, as `get_build` lists them. Gem names are resolved
 by PoB's own gem data.
+`equip` wears an item the build already stores, by its id (`optimize_build` gives it);
+the item that was in the slot stays stored. `item` replaces the item in the slot.
 `attributes` chooses what an Attribute passive gives (Strength, Dexterity or
 Intelligence); an allocated Attribute passive without a choice gives nothing in PoB.
 
@@ -204,7 +207,7 @@ with `edit_build`, then `get_stats` to confirm; `undo_edit` puts it back.
 
 | Tool | Does |
 |---|---|
-| `optimize_build(metric="CombinedDPS", goals=None, limits=None, parts=None, points=None, respec=0, require=None, avoid=None, keep=None, max_path_cost=4, types=None, groups=None, slots=None, keep_requirements=true, protect_defences=true, exclude=None, candidates=3, fields=None, apply=0, max_seconds=180)` | Improves passives, support gems and items together, one swap at a time, and returns the best few builds, each with one change list ready for `edit_build`. `parts` picks what it may change (default all): `passives` (spend points, or move them with `respec`, as `optimize_tree`), `gems` (replace one support in a socket group with another; groups keep their size, and a support the build already uses is not offered again), `uniques` (a unique item PoB knows in the helmet, body armour, gloves, boots, belt, amulet or ring slots; uniques above the character's level are skipped) and `anoints` (an amulet anoint PoB's Anoint button offers). `groups` limits which socket groups' supports may change, `slots` which item slots get uniques, `exclude` names supports and uniques never to suggest (lineage supports or uniques you cannot get). `points`, `respec`, `require`, `avoid`, `keep`, `max_path_cost` and `types` work as in `optimize_tree`; with no unspent points and no `respec` the tree is left alone. The configuration is never changed. `apply` is a result rank (1 = the best): that result is put into the open build right away, as `edit_build` would (not saved, one `undo_edit` step), and PoB's numbers before and after come back under `applied`. Default 0 changes nothing. |
+| `optimize_build(metric="CombinedDPS", goals=None, limits=None, parts=None, points=None, respec=0, require=None, avoid=None, keep=None, max_path_cost=4, types=None, groups=None, slots=None, keep_requirements=true, protect_defences=true, exclude=None, candidates=3, fields=None, apply=0, craft_roll=None, max_seconds=180)` | Improves passives, support gems and items together, one swap at a time, and returns the best few builds, each with one change list ready for `edit_build`. `parts` picks what it may change (default all): `passives` (spend points, or move them with `respec`, as `optimize_tree`), `gems` (replace one support in a socket group with another; groups keep their size, and a support the build already uses is not offered again), `uniques` (a unique item PoB knows in the helmet, body armour, gloves, boots, belt, amulet or ring slots; uniques above the character's level are skipped), `anoints` (an amulet anoint PoB's Anoint button offers), `spares` (an item the build stores but does not wear, in each slot PoB lets it go, weapons included; items above the character's level are skipped; the change is an `equip` by item id, so the item it replaces stays stored) and `crafts` (one more mod on a worn magic or rare item that is not corrupted: each mod group PoB's affix list allows on that base, at the best tier the item level and character level allow, stats the item already has left out; one craft per item). When PoB does not know which of an item's mods are prefixes or suffixes, a craft step says `check_open_affix`: check in game that the item has room. `craft_roll` is where a crafted mod rolls in its range, 0 (lowest) to 1 (highest); default PoB's own default affix quality setting. `groups` limits which socket groups' supports may change, `slots` which item slots get uniques, spares and crafts, `exclude` names supports and uniques never to suggest (lineage supports or uniques you cannot get). `points`, `respec`, `require`, `avoid`, `keep`, `max_path_cost` and `types` work as in `optimize_tree`; with no unspent points and no `respec` the tree is left alone. The configuration is never changed. `apply` is a result rank (1 = the best): that result is put into the open build right away, as `edit_build` would (not saved, one `undo_edit` step), and PoB's numbers before and after come back under `applied`. Default 0 changes nothing. |
 
 `metric`, `goals` and `limits` work as in the ranking tools. Two sets of limits are on by
 default: `keep_requirements` keeps Strength, Dexterity and Intelligence at what the gems
@@ -227,10 +230,11 @@ applied; one that comes out worse loses its last steps until it is better
 Each result has `changes` (deallocate, allocate, attributes, `replace_gem` and `item`
 changes: pass it to `edit_build` as is), `points`, `gain` and `gain_percent` (or `score`
 with goals), `change` (every stat that moved, before and after), `stats`, `steps` in the
-order the search took them (`part` gem with `replace` and `with`, unique or anoint with
-`slot`, `item` and `replaces`, or passive with `take`), `taken_back` and, for later
-candidates, `without`. The answer also has `base`, `measured` (how many supports, uniques
-and anoints were tried, and all trials), `points`, `notes` (a part that could not be
+order the search took them (`part` gem with `replace` and `with`; unique, anoint, spare or
+craft with `slot`, `item` and `replaces`, a spare also with `item_id`, a craft also with
+`mod` and `affix`; or passive with `take`), `taken_back` and, for later candidates,
+`without`. The answer also has `base`, `measured` (how many supports, uniques, anoints,
+spares and crafts were tried, and all trials), `craft_roll` when crafts were tried, `points`, `notes` (a part that could not be
 searched, and why) and `stopped_early` when the time ran out. A level 66 build with two
 socket groups takes about 2 minutes for three candidates. Apply a result with
 `edit_build`, then `get_stats` to confirm; `undo_edit` puts it back.

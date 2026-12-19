@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `optimize_build` also searches spare items stored in the build (worn by id through the new `equip` change, so the replaced item stays stored) and crafted mods (one mod from PoB's affix list for the item's base, at the best tier the item and character level allow; `craft_roll` sets the roll). Needs bridge 1.27.
+
 ## [0.5.0] - 2026-12-19
 
 ### Added

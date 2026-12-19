@@ -143,6 +143,8 @@ def _apply_changes(build: Build, changes: List[Dict[str, Any]], bridge: Optional
         kind = change.get("type")
         if kind == "item":
             done.append(live_edit.set_item(build, change["slot"], _item_text(change["text"])))
+        elif kind == "equip":
+            done.append(live_edit.equip_item(build, change["slot"], change["item_id"]))
         elif kind == "remove_item":
             done.append(live_edit.remove_item(build, change["slot"]))
         elif kind == "level":
@@ -445,6 +447,8 @@ def edit_build(changes: List[Dict[str, Any]], save: bool = False) -> Dict[str, A
 
     Each change is one of:
       {"type": "item", "slot": "Helmet", "text": "<full item text>"}
+      {"type": "equip", "slot": "Ring 2", "item_id": 7}: wear an item the build already
+          stores, by its id (optimize_build gives it); the item that was in the slot stays stored
       {"type": "remove_item", "slot": "Ring 2"}
       {"type": "level", "value": 90}
       {"type": "allocate" | "deallocate", "nodes": [12345, ...]}
@@ -1646,7 +1650,9 @@ def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
 #: item slots optimize_build tries uniques in, and the unique item type each takes
 BUILD_SLOTS = {"Helmet": "Helmet", "Body Armour": "Body Armour", "Gloves": "Gloves", "Boots": "Boots",
                "Belt": "Belt", "Amulet": "Amulet", "Ring 1": "Ring", "Ring 2": "Ring"}
-BUILD_PARTS = ("passives", "gems", "uniques", "anoints")
+#: slots optimize_build wears spares in and crafts on (uniques use BUILD_SLOTS only)
+ITEM_SLOTS = (*BUILD_SLOTS, "Weapon 1", "Weapon 2")
+BUILD_PARTS = ("passives", "gems", "uniques", "anoints", "spares", "crafts")
 #: most seconds optimize_build searches by default (the full-calculation checks come after)
 OPTIMIZE_BUILD_SECONDS = 180
 #: attribute and Spirit limits optimize_build keeps unless keep_requirements is false
@@ -1693,6 +1699,12 @@ def _build_step(step: Dict[str, Any]) -> Dict[str, Any]:
             out["replaces"] = step["old_item"]
         if step.get("notable"):
             out["notable"] = step["notable"]
+        if step.get("mod"):
+            out["mod"] = step["mod"]
+            if step.get("affix"):
+                out["affix"] = step["affix"]
+        if step.get("item_id"):
+            out["item_id"] = step["item_id"]
         return out
     out = {"part": "passive", "take": step.get("name"), "type": step.get("type"), "points": step.get("points")}
     if step.get("kind") == "require":
@@ -1708,6 +1720,10 @@ def _left_out(what: Tuple[Any, ...]) -> str:
         return f"support {what[1]}"
     if what[0] == "unique":
         return f"unique {what[2]} ({what[1]})"
+    if what[0] == "spare":
+        return f"stored item {what[1]}"
+    if what[0] == "craft":
+        return f"crafted mod group {what[2]} on {what[1]}"
     return f"anoint {what[2]}" if what[0] == "anoint" else str(what)
 
 
@@ -1719,23 +1735,33 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
                    types: Optional[List[str]] = None, groups: Optional[List[int]] = None,
                    slots: Optional[List[str]] = None, keep_requirements: bool = True,
                    protect_defences: bool = True, exclude: Optional[List[str]] = None, candidates: int = 3,
-                   fields: Optional[List[str]] = None, apply: int = 0,
+                   fields: Optional[List[str]] = None, apply: int = 0, craft_roll: Optional[float] = None,
                    max_seconds: int = OPTIMIZE_BUILD_SECONDS) -> Dict[str, Any]:
     """Improve the open build's passives, support gems and items together, one swap at a
     time, where PoB says it helps most. Works on hidden copies; the open build is not
     changed and nothing is saved. Returns the best few builds, each with one change list
     ready for edit_build.
 
-    Moves it tries (`parts`, default all four):
+    Moves it tries (`parts`, default all six):
       passives  spend unspent points (and, with `respec`, move points), as optimize_tree
       gems      replace one support gem in a socket group with another support; groups
                 keep their size, and a support the build already uses is not offered again
       uniques   put a unique item PoB knows in an item slot (helmet, body armour, gloves,
                 boots, belt, amulet, rings; uniques above the character's level are skipped)
       anoints   anoint the amulet with a notable PoB's Anoint button offers
+      spares    wear an item the build stores but does not wear, in each slot PoB lets it
+                go (the eight above and Weapon 1 / Weapon 2; items above the character's
+                level are skipped). The change is an `equip` by item id, so the item it
+                replaces stays stored
+      crafts    add one mod to a worn magic or rare item that is not corrupted: each mod
+                group PoB's affix list allows on that base, at the best tier the item level
+                and character level allow, the item's existing stats left out. One craft
+                per item. When PoB tracks the item's prefixes and suffixes only open ones
+                are filled; otherwise PoB cannot tell them apart, so the step says
+                `check_open_affix` and you should check the item has room in game
     First every candidate is measured once against the build as it is (each support added
-    to each group, each unique in each slot, each anoint), and the best few of each are
-    kept. Then the search alternates: the gem or item swap with the largest gain that keeps
+    to each group, each unique in each slot, each anoint, each spare, each craft), and the
+    best few of each are kept. Then the search alternates: the gem or item swap with the largest gain that keeps
     the limits is made, one at a time, until none gains; then the passive tree search
     spends the points; then gems and items again. Each further candidate does without the
     biggest swap of every earlier one (listed in `without`), so it is a real alternative. Every finished build is checked with PoB's full calculation of the build with
@@ -1755,13 +1781,16 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
       left alone).
     groups: socket groups (1-based, as get_build lists them) whose supports may change
       (default every enabled group with supports). slots: item slots for uniques (default
-      the eight above). exclude: support gems and uniques never to suggest, by name (e.g.
+      the eight above; spares and crafts also Weapon 1 and Weapon 2). exclude: support gems
+      and uniques never to suggest, by name (e.g.
       lineage supports or uniques you cannot get).
+    craft_roll: where in its range a crafted mod rolls, 0 (lowest) to 1 (highest); default
+      PoB's own default affix quality setting.
     candidates: how many different builds to return (1 to 5). fields: stats to report
       (default the get_stats headline list). max_seconds: time for the search (20 to 900).
 
     Each candidate has `changes` (pass to edit_build as is: deallocate, allocate,
-    attributes, replace_gem and item changes), `points`, `gain`/`gain_percent` (or
+    attributes, replace_gem, item and equip changes), `points`, `gain`/`gain_percent` (or
     `score`), `change` against `base` (PoB's full numbers), `stats`, and `steps` in the
     order taken. Apply one with edit_build, then get_stats to confirm; undo_edit puts it back.
 
@@ -1796,13 +1825,16 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
         bad = [t for t in wanted_types if t not in known]
         if bad:
             raise ValueError(f"unknown passive type {', '.join(bad)}; use Notable, Keystone or Normal")
-        slot_names = {s.lower(): s for s in BUILD_SLOTS}
-        chosen_slots = []
-        for s in (slots or list(BUILD_SLOTS)):
+        if craft_roll is not None and not 0 <= craft_roll <= 1:
+            raise ValueError("craft_roll is 0 (lowest roll) to 1 (highest roll)")
+        slot_names = {s.lower(): s for s in ITEM_SLOTS}
+        item_slots = []
+        for s in (slots or list(ITEM_SLOTS)):
             name = slot_names.get(str(s).strip().lower())
             if not name:
-                raise ValueError(f"slot {s} is not one of {', '.join(BUILD_SLOTS)}")
-            chosen_slots.append(name)
+                raise ValueError(f"slot {s} is not one of {', '.join(ITEM_SLOTS)}")
+            item_slots.append(name)
+        chosen_slots = [s for s in item_slots if s in BUILD_SLOTS]
         excluded = {str(name).strip().lower() for name in exclude or [] if str(name).strip()}
         keys = objective.keys(fields or HEADLINE)
         if keep_requirements or protect_defences:
@@ -1852,7 +1884,27 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
                     notes.append(f"anoints skipped: PoB has no anoint list for passive tree {info.get('tree')}")
                 else:
                     anoints = [{"id": c["id"], "name": c["name"]} for c in info.get("candidates") or []]
-            catalog = build_opt.Catalog(supports, uniques, anoints)
+            spares: List[Dict[str, Any]] = []
+            if "spares" in wanted_parts:
+                found = bridge.request("look_spares", slots=item_slots, level=level)
+                spares = [s for s in found.get("spares") or [] if str(s.get("name")).split(",")[0].lower() not in excluded]
+                if found.get("too_high"):
+                    notes.append("stored items above the character's level were skipped: "
+                                 + ", ".join(f"{s['name']} (level {s['level']})" for s in found["too_high"][:8]))
+            crafts: Dict[str, List[Dict[str, Any]]] = {}
+            craft_info: Dict[str, Dict[str, Any]] = {}
+            if "crafts" in wanted_parts:
+                skipped: Dict[str, List[str]] = {}
+                for slot in item_slots:
+                    info = bridge.request("look_crafts", slot=slot, level=level, roll=craft_roll)
+                    if info.get("crafts"):
+                        crafts[slot] = info["crafts"]
+                        craft_info[slot] = info
+                    elif info.get("skipped") and "there is no item" not in info["skipped"]:
+                        skipped.setdefault(info["skipped"], []).append(slot)
+                for reason, where in skipped.items():
+                    notes.append(f"no crafts on {', '.join(where)}: {reason}")
+            catalog = build_opt.Catalog(supports, uniques, anoints, spares=spares, crafts=crafts)
 
             tree_settings = tree_opt.Settings(objective, 0, respec, max_path_cost,
                                               [known[t] for t in wanted_types], require=list(require or []),
@@ -1880,7 +1932,7 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
                 settings = build_opt.Settings(objective, tree_settings, passives=use_passives,
                                               gem_groups=groups, gems="gems" in wanted_parts,
                                               deadline=started + max_seconds)
-                if not (use_passives or supports or catalog.uniques or anoints):
+                if not (use_passives or supports or catalog.uniques or anoints or spares or crafts):
                     raise ValueError("nothing to try: " + "; ".join(notes or ["no parts chosen"]))
                 catalog.prepare(wi, objective, base, settings)
                 if candidates > 1:  # the first run gets the larger share; later ones split the rest
@@ -1937,6 +1989,10 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
                              for k, v in stats.items() if k in full_base and not _same(v, full_base[k])}
             row["stats"] = stats
             row["steps"] = [_build_step(s) for s in entry["steps"]]
+            for step in row["steps"]:
+                if step["part"] == "craft" and not craft_info.get(step["slot"], {}).get("affixes_known", True):
+                    step["check_open_affix"] = (f"PoB does not know which mods on this item are prefixes or "
+                                                f"suffixes: check it has an open {str(step.get('affix') or 'affix').lower()}")
             if entry["run"].banned:
                 row["without"] = [_left_out(w) for w in sorted(entry["run"].banned, key=str)]
             if change["deallocate"]:
@@ -1955,6 +2011,7 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
             "parts": wanted_parts,
             "measured": {**catalog.measured, "trials": catalog.trials + sum(r.trials for r in runs)},
             "points": {"available": tree_settings.budget, "unspent_now": unspent, "respec": respec},
+            **({"craft_roll": next(iter(craft_info.values())).get("roll")} if craft_info else {}),
             "searched_seconds": searched,
             "results": results,
         })

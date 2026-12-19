@@ -164,3 +164,56 @@ def test_change_list_last_step_per_slot_wins_and_tree_comes_first():
         {"type": "replace_gem", "group": 1, "index": 2, "name": "B", "level": 19, "quality": 0},
         {"type": "item", "slot": "Amulet", "text": "two"}]
     assert change["points"] == 1
+
+
+def make_items(spares=(), crafts=None, limits=None):
+    wi = FakeSession()
+    objective = Objective.parse("CombinedDPS", None, limits)
+    objective.check(wi.base)
+    tree = tree_opt.Settings(objective, 0, 0, 4, ["Normal", "Notable", "Keystone"])
+    settings = build_opt.Settings(objective, tree, passives=False, gems=False)
+    catalog = build_opt.Catalog(spares=spares, crafts=crafts)
+    catalog.prepare(wi, objective, wi.base, settings)
+    run = build_opt.Run(wi, settings, wi.base, catalog, lambda xml: wi)
+    return wi, catalog, run
+
+
+def test_spare_is_worn_by_id_once_and_crafts_on_its_slot_stop():
+    spares = [{"id": 41, "name": "Steady Band", "slots": ["Ring 1", "Ring 2"], "text": RING.format(name="Steady Band")}]
+    # a 'craft' on Ring 1 built from the old ring: worth less than the spare here
+    crafts = {"Ring 1": [{"id": "Dull", "mod": "+1 to Dexterity", "group": "Dex", "affix": "Suffix",
+                          "text": RING.format(name="Dull Band")}]}
+    _, catalog, run = make_items(spares, crafts)
+    assert catalog.measured["spares"] == 2 and catalog.measured["crafts"] == 1
+    run.run()
+    assert [(s["kind"], s["slot"]) for s in run.steps] == [("spare", "Ring 1")]
+    assert run.worn_spares == {"41"} and run.changed_slots == {"Ring 1"}
+    change = build_opt.change_list([], run.steps)["changes"]
+    assert change == [{"type": "equip", "slot": "Ring 1", "item_id": "41"}]
+    assert build_opt.what(run.steps[0]) == ("spare", "41")
+    # a craft move is not offered once its slot changed
+    assert all(m["kind"] != "craft" for m in run._free_moves())
+
+
+def test_craft_step_keeps_mod_and_text():
+    crafts = {"Ring 1": [{"id": "Glass", "mod": "+100 damage", "group": "G", "affix": "Prefix",
+                          "text": RING.format(name="Steady Band")}]}
+    _, _, run = make_items(crafts=crafts)
+    run.run()
+    step = run.steps[0]
+    assert (step["kind"], step["mod"], step["affix"]) == ("craft", "+100 damage", "Prefix")
+    change = build_opt.change_list([], run.steps)["changes"][0]
+    assert change["type"] == "item" and "Steady Band" in change["text"]
+    assert build_opt.signature({"changes": [change], "allocate": [], "deallocate": []})
+
+
+def test_equip_keeps_the_replaced_item_stored():
+    build = Build.loads(FIXTURE.read_text(encoding="utf-8"))
+    old = build.items.get_item("Ring 1")
+    spare = build.items.add_item(RING.format(name="Steady Band"))
+    before = len(build.items.items())
+    live_edit.equip_item(build, "Ring 1", spare.id)
+    assert build.items.get_item("Ring 1").id == spare.id
+    assert len(build.items.items()) == before
+    if old is not None:
+        assert build.items.get_item_by_id(old.id) is not None

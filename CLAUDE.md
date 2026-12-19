@@ -40,7 +40,7 @@ file that is never committed and never mentioned in other docs.
   the tree search. `wi_eval` runs as a frame-sliced job (`M.jobHandlers`, `M:runJobs`): a coroutine
   that yields between trials after `M.sliceMs` per frame, with PoB's calc caches swapped for
   its own while it runs, so PoB keeps drawing and the build on screen needs no recalc. It loads `lua/lookup.lua` (`look_*` game-data searches over PoB's loaded
-  tables incl. the spectre and beast library for `find_spectres`/`spectre_info`, `look_config`, `code_*` build codes and PoB's build-site list) and
+  tables incl. the spectre and beast library for `find_spectres`/`spectre_info`, `look_spares`/`look_crafts` (stored items and the slots they fit, crafts from a worn item's affix list) for `optimize_build`, `look_config`, `code_*` build codes and PoB's build-site list) and
   `lua/character.lua` (`char_*`: drives PoB's Import tab) and `lua/plan.lua` (`wi_links`, `wi_steps`:
   a session's allocated tree and PoB's Required Level per step via `EstimatePlayerProgress`;
   `lvl_check`: full calc at an earlier level; `party_export`: PoB's Export Support text). Result keys `id`/`ok` come
@@ -60,7 +60,7 @@ file that is never committed and never mentioned in other docs.
   the bridge; `POBLINK_FRAME_PUMP=0` turns it off); `pob_calc.py`, `pob_whatif.py`; `objective.py` (goals and limits for
   `evaluate_many` and `rank_*`: weighted percent score, limit checks); `tree_opt.py`
   (`optimize_tree`'s search: greedy steps and respec swaps in a what-if session, then the
-  change list checked with PoB's full calculation); `build_opt.py` (`optimize_build`: candidates
+  change list checked with PoB's full calculation); `build_opt.py` (`optimize_build`: supports, uniques, anoints, spares and crafts as candidates
   measured once and shortlisted, then gem and item swaps in a what-if session alternating with
   `tree_opt` passive phases, full-calc check and trim; later runs ban earlier runs' biggest swap);
   `level_plan.py` (`leveling_plan`: peel the finished tree by least loss per point, reverse it);

@@ -7,7 +7,7 @@
 -- Loaded by bridge.lua, which passes its handler table in:
 --   dofile(".../lua/lookup.lua")(handlers)
 -- Commands: look_gems | look_gem | look_uniques | look_mods | look_passives |
---           look_path | look_route | look_anoints | look_spectres | look_spectre | look_config | look_warnings | look_breakdown | set_list | set_switch | code_encode | code_decode | code_site
+--           look_path | look_route | look_anoints | look_spares | look_crafts | look_spectres | look_spectre | look_config | look_warnings | look_breakdown | set_list | set_switch | code_encode | code_decode | code_site
 ------------------------------------------------------------------------------
 
 return function(handlers)
@@ -552,6 +552,179 @@ function handlers.look_anoints(req)
   return out
 end
 
+-- ------------------------------------------------ spare items and crafts ----
+-- Items the open build stores but does not wear (spares), and mods that could be added
+-- to a worn item (crafts): PoB's own slot rules, affix lists and item text.
+
+-- Item ids worn in the active item set (any slot, jewel sockets included).
+local function wornIds(bm)
+  local worn = {}
+  for _, slot in pairs(bm.itemsTab.slots or {}) do
+    if slot.selItemId and slot.selItemId ~= 0 then worn[slot.selItemId] = true end
+  end
+  return worn
+end
+
+local function itemTitle(item)
+  if item.title then return item.title .. ", " .. tostring(item.baseName) end
+  return tostring(item.name or item.baseName)
+end
+
+-- look_spares: { slots = {"Helmet", "Weapon 1", ...}, level = n }
+-- Each stored item not worn now, with the asked slots PoB lets it go in. Items whose
+-- level requirement is above `level` are listed under `too_high`.
+function handlers.look_spares(req)
+  local bm = buildMode()
+  if not (bm and bm.itemsTab) then error("no build is open in PoB", 0) end
+  local itemsTab = bm.itemsTab
+  local worn = wornIds(bm)
+  local level = tonumber(req.level) or 100
+  local out, tooHigh = {}, {}
+  for _, id in ipairs(itemsTab.itemOrderList or sortedKeys(itemsTab.items)) do
+    local item = itemsTab.items[id]
+    if item and not worn[id] and item.base then
+      local fits = {}
+      for _, slotName in ipairs(req.slots or {}) do
+        local slot = itemsTab.slots[slotName]
+        if slot and itemsTab:IsItemValidForSlot(item, slotName) then fits[#fits + 1] = slotName end
+      end
+      if #fits > 0 then
+        local reqLevel = item.requirements and item.requirements.level or 0
+        local entry = { id = id, name = itemTitle(item), rarity = item.rarity, type = item.type, slots = fits,
+                        level = reqLevel, text = item.raw or item:BuildRaw() }
+        if reqLevel > level then tooHigh[#tooHigh + 1] = { id = id, name = entry.name, level = reqLevel }
+        else out[#out + 1] = entry end
+      end
+    end
+  end
+  return { spares = out, too_high = tooHigh }
+end
+
+-- A mod line's stat with every number taken out, to tell which stats an item already has.
+local function statShape(line)
+  local s = lower(line):gsub("%(%-?[%d%.]+%-%-?[%d%.]+%)", "#"):gsub("%-?[%d%.]+", "#")
+  return (s:gsub("^%+", ""):gsub("%s+", " "))
+end
+
+-- look_crafts: { slot, level = character level, roll = 0..1, query }
+-- Mods PoB's affix list for the item in `slot` allows (spawn weight above 0 on its base),
+-- one per mod group: the highest tier the item level and the character level allow,
+-- leaving out groups whose stat the item already has. Each comes with the item's text
+-- after that one mod is added (PoB builds it: Craft() for items PoB tracks affixes on,
+-- otherwise the line is appended at `roll` within its range).
+function handlers.look_crafts(req)
+  local bm = buildMode()
+  if not (bm and bm.itemsTab) then error("no build is open in PoB", 0) end
+  local slotName = tostring(req.slot or "")
+  local slot = bm.itemsTab.slots[slotName]
+  if not slot then error("PoB has no item slot called '" .. slotName .. "'", 0) end
+  local item = bm.itemsTab.items[slot.selItemId]
+  if not item then return { slot = slotName, skipped = "there is no item in " .. slotName } end
+  local info = { slot = slotName, item = itemTitle(item), rarity = item.rarity, item_level = item.itemLevel }
+  if item.rarity ~= "RARE" and item.rarity ~= "MAGIC" then
+    info.skipped = "only magic and rare items take another mod"
+    return info
+  end
+  if item.corrupted or item.mirrored or item.sanctified then
+    info.skipped = "the item is " .. (item.corrupted and "corrupted" or item.mirrored and "mirrored" or "sanctified")
+    return info
+  end
+  if not item.affixes then info.skipped = "PoB has no affix list for this item's base" return info end
+  local roll = tonumber(req.roll) or main.defaultItemAffixQuality or 0.5
+  if roll < 0 then roll = 0 elseif roll > 1 then roll = 1 end
+  local level = tonumber(req.level) or 100
+  local itemLevel = tonumber(item.itemLevel) or 100
+  local limit = item.rarity == "MAGIC" and 1 or 3
+  -- open prefix / suffix slots: known when PoB tracks the item's affixes, else unknown
+  local open, known = { Prefix = 0, Suffix = 0 }, false
+  local haveGroups, haveShapes = {}, {}
+  if item.crafted and item.prefixes and item.suffixes then
+    known = true
+    for kind, list in pairs({ Prefix = item.prefixes, Suffix = item.suffixes }) do
+      for i = 1, (list.limit or limit) do
+        local affix = list[i]
+        local mod = affix and item.affixes[affix.modId]
+        if mod then haveGroups[mod.group or affix.modId] = true else open[kind] = open[kind] + 1 end
+      end
+    end
+  end
+  local explicit = 0
+  for _, line in ipairs(item.explicitModLines or {}) do
+    if not (line.rune or line.enchant or line.custom or line.implicit) and line.line then
+      explicit = explicit + 1
+      haveShapes[statShape(line.line)] = true
+    end
+  end
+  if not known then
+    -- PoB does not know which lines are prefixes: offer both while there are fewer mod
+    -- lines than the item can hold
+    local free = math.max(0, limit * 2 - explicit)
+    open.Prefix, open.Suffix = math.min(free, limit), math.min(free, limit)
+  end
+  info.affixes_known = known
+  info.open = { prefix = open.Prefix, suffix = open.Suffix }
+  info.roll = roll
+  if open.Prefix + open.Suffix == 0 then
+    info.skipped = known and "the item has no open prefix or suffix"
+                   or "the item already has as many mod lines as it can hold"
+    return info
+  end
+  -- best allowed tier per mod group
+  local best = {}
+  for modId, mod in pairs(item.affixes) do
+    local kind = mod.type
+    if (kind == "Prefix" or kind == "Suffix") and open[kind] > 0 and item:GetModSpawnWeight(mod) > 0
+        and (mod.level or 0) <= itemLevel and math.floor((mod.level or 0) * 0.8) <= level then
+      local group = mod.group or modId
+      local clash = haveGroups[group]
+      for i = 1, 10 do
+        if mod[i] == nil then break end
+        if haveShapes[statShape(mod[i])] then clash = true end
+      end
+      if not clash and (not best[group] or (mod.level or 0) > (best[group].mod.level or 0)) then
+        best[group] = { id = modId, mod = mod }
+      end
+    end
+  end
+  local out = {}
+  for _, group in ipairs(sortedKeys(best)) do
+    local pick = best[group]
+    local mod = pick.mod
+    local lines = {}
+    for i = 1, 10 do
+      if mod[i] == nil then break end
+      lines[#lines + 1] = itemLib.applyRange(mod[i], roll)
+    end
+    local text = table.concat(lines, " / ")
+    if matches(req.query, text, mod.affix, group) then
+      local copy = new("Item"):Item(item:BuildRaw())
+      local okCraft = pcall(function()
+        if known then
+          local list = mod.type == "Prefix" and copy.prefixes or copy.suffixes
+          for i = 1, (list.limit or limit) do
+            if not list[i] or not copy.affixes[list[i].modId] then
+              list[i] = { modId = pick.id, range = roll }
+              break
+            end
+          end
+          copy:Craft()
+        else
+          for _, line in ipairs(lines) do
+            table.insert(copy.explicitModLines, { line = line, [mod.type:lower()] = true })
+          end
+          copy:BuildAndParseRaw()
+        end
+      end)
+      if okCraft and copy.base then
+        out[#out + 1] = { id = pick.id, mod = text, affix = mod.type, name = mod.affix, level = mod.level,
+                          group = group, text = copy:BuildRaw() }
+      end
+    end
+  end
+  table.sort(out, function(a, b) return a.id < b.id end)
+  info.crafts = out
+  return info
+end
 
 -- ------------------------------------------------------------ spectres ----
 -- PoB's spectre and beast library (data.spectres, with the stats in
