@@ -562,7 +562,8 @@ def compare_options(options: Dict[str, List[Dict[str, Any]]], fields: Optional[L
 MAX_TRIALS = 1000
 #: most candidates one rank_* call measures (PoB's lookups return at most 5000)
 MAX_RANK_TRIALS = 5000
-_TRIAL_KEYS = {"name", "allocate", "deallocate", "attributes", "gems", "new_groups", "item", "anoint", "mods"}
+_TRIAL_KEYS = {"name", "allocate", "deallocate", "attributes", "gems", "new_groups", "item", "remove_item",
+               "anoint", "mods"}
 _ATTRIBUTES = {"strength": "Strength", "dexterity": "Dexterity", "intelligence": "Intelligence",
                "str": "Strength", "dex": "Dexterity", "int": "Intelligence"}
 
@@ -605,6 +606,12 @@ def _lua_trial(bridge: Bridge, index: int, trial: Dict[str, Any]) -> Dict[str, A
         if not isinstance(item, dict) or not item.get("slot") or not item.get("text"):
             raise ValueError(f"trial {index}: item needs slot and text")
         out["item"] = {"slot": str(item["slot"]), "text": _item_text(item["text"])}
+    if trial.get("remove_item") not in (None, ""):
+        if "item" in out or trial.get("anoint") not in (None, ""):
+            raise ValueError(f"trial {index}: give remove_item, item or anoint, not more than one")
+        if not isinstance(trial["remove_item"], str):
+            raise ValueError(f"trial {index}: remove_item is a slot name, e.g. \"Helmet\"")
+        out["remove_item"] = trial["remove_item"].strip()
     if trial.get("anoint") not in (None, ""):
         if "item" in out:
             raise ValueError(f"trial {index}: give item or anoint, not both")
@@ -625,7 +632,7 @@ def _lua_trial(bridge: Bridge, index: int, trial: Dict[str, Any]) -> Dict[str, A
         out["mods"] = [m.strip() for m in mods]
     if not out:
         raise ValueError(f"trial {index} changes nothing; give allocate, deallocate, gems, new_groups, item, "
-                         "anoint or mods")
+                         "remove_item, anoint or mods")
     return out
 
 
@@ -715,6 +722,8 @@ def _evaluate(trials: List[Dict[str, Any]], fields: Optional[List[str]], config:
                 if k in base and v != base[k]})
             if "same_as" in result:
                 row["same_as"] = result["same_as"]
+            if result.get("orphaned"):
+                row["orphaned"] = result["orphaned"]
         else:
             row.update(ok=False, error=result.get("error", "PoB could not calculate this trial"))
         rows.append(row)
@@ -763,7 +772,9 @@ def evaluate_many(trials: List[Dict[str, Any]], fields: Optional[List[str]] = No
     except that a trial must change something):
       name         label echoed back
       allocate     passive node ids to add (see find_passives / passive_path)
-      deallocate   allocated node ids to remove
+      deallocate   allocated node ids to remove; passives that would lose their connection
+                   to the tree go too and are listed in `orphaned`. A node that is not
+                   allocated is refused
       attributes   {"node id": "Strength"|"Dexterity"|"Intelligence"} for an added Attribute
                    node (otherwise PoB's own default, Strength)
       gems         [{"group": 1, "slot": 2, "gem": "Spark", "level": 18}]: put the gem in that
@@ -771,6 +782,7 @@ def evaluate_many(trials: List[Dict[str, Any]], fields: Optional[List[str]] = No
       new_groups   [["Spark", "Added Cold Damage"]]: add socket groups; later trials in the
                    same list address them as the next group number
       item         {"slot": "Helmet", "text": "<item text>"}: replace the item in that slot
+      remove_item  "Helmet": empty that item slot (equipment or jewel socket)
       anoint       "Notable name" or node id, or {"node": ..., "slot": "Amulet"}: anoint the
                    item in that slot (default Amulet) with the notable, replacing its anoint
       mods         ["+100 to maximum Life"]: add these modifier lines, as PoB's

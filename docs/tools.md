@@ -82,11 +82,12 @@ by PoB's own gem data.
 | Key | Meaning |
 |---|---|
 | `name` | Label echoed back with the result. |
-| `allocate`, `deallocate` | Passive node ids to add or remove (ids from `find_passives` or `passive_path`). |
+| `allocate`, `deallocate` | Passive node ids to add or remove (ids from `find_passives` or `passive_path`). Removing a passive also removes every passive that would lose its connection to the tree, as PoB does when you click it off; those are listed in the trial's `orphaned` (id and name). A passive that is not allocated cannot be removed: that trial fails with the reason. |
 | `attributes` | `{"node id": "Strength" \| "Dexterity" \| "Intelligence"}` for an added Attribute node; without it PoB's own default (Strength) applies. |
 | `gems` | `[{"group": 1, "slot": 2, "gem": "Spark", "level": 18}]`: put that gem in the socket group slot (1-based; one past the end adds; `"gem": null` removes). `level` is optional. |
 | `new_groups` | `[["Spark", "Added Cold Damage"]]`: add socket groups made of these gems; `gems` in the same trial can address them as the next group numbers. |
 | `item` | `{"slot": "Helmet", "text": "<item text>"}`: replace the item in that slot. |
+| `remove_item` | A slot name such as `"Helmet"` or `"Ring 1"`: measure the build with that slot empty (equipment or jewel socket). The slot must hold an item. Not together with `item` or `anoint`. |
 | `anoint` | A notable's name or node id, or `{"node": ..., "slot": "Amulet"}`: anoint the item in that slot (default Amulet) with that notable, replacing its current anoint, the way PoB's Anoint button does. Not together with `item`. |
 | `mods` | `["+100 to maximum Life", "20% increased Spell Damage"]`: add these modifier lines, the way PoB's Configuration tab "Custom Modifiers" adds them. A line PoB does not understand is refused with the reason. Each such trial rebuilds PoB's calculator (about 25 ms). |
 

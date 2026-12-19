@@ -26,7 +26,7 @@
 local M = {
   host = "127.0.0.1",
   port = 49571,
-  version = "1.22",
+  version = "1.23",
   clients = {},
   enabled = true,
   projectDir = "",
@@ -751,6 +751,68 @@ local function wiNodeSet(spec, ids, sess, attrs)
   return n > 0 and set or nil
 end
 
+-- Passives a deallocate trial takes away: the asked nodes and every node that would
+-- lose its connection to the tree, as PassiveSpec:DeallocNode removes them (each
+-- node's `depends`, PoB's list of nodes only connected through it). With several
+-- asked nodes, a node reachable only through more than one of them is found with
+-- PoB's own path search (PassiveSpec:FindStartFromNode) while the taken nodes are
+-- briefly marked unallocated. A node that is not allocated is refused.
+-- Returns the node set (nil if empty) and the orphaned nodes { {id, name} }.
+local function wiRemoveSet(spec, ids)
+  local set, asked, nAsked = {}, {}, 0
+  for _, id in ipairs(ids or {}) do
+    local node = spec.nodes[tonumber(id)]
+    if not node then error("PoB's tree has no node " .. tostring(id), 0) end
+    if not node.alloc then
+      error("node " .. tostring(id) .. " (" .. tostring(node.dn) .. ") is not allocated, so it cannot be removed", 0)
+    end
+    if not asked[node] then asked[node] = true; nAsked = nAsked + 1 end
+    for _, dep in ipairs(node.depends or {}) do set[dep] = true end
+    set[node] = true
+  end
+  if nAsked > 1 then
+    local function reaches(node)
+      local visited = {}
+      local found = spec:FindStartFromNode(node, visited, nil, node.allocMode)
+      for _, v in ipairs(visited) do v.visited = false end
+      return found
+    end
+    local function isStart(node) return node.type == "ClassStart" or node.type == "AscendClassStart" end
+    -- nodes PoB keeps without a path (none expected) are never called orphaned
+    local candidates = {}
+    for _, node in pairs(spec.allocNodes) do
+      if not set[node] and not isStart(node) and reaches(node) then candidates[#candidates + 1] = node end
+    end
+    local flipped = {}
+    for node in pairs(set) do
+      if node.alloc then node.alloc = false; flipped[#flipped + 1] = node end
+    end
+    local ok, err = pcall(function()
+      for _, node in ipairs(candidates) do
+        if not reaches(node) then set[node] = true end
+      end
+    end)
+    for _, node in ipairs(flipped) do node.alloc = true end
+    if not ok then error(err, 0) end
+  end
+  local orphaned = {}
+  for node in pairs(set) do
+    if not asked[node] then orphaned[#orphaned + 1] = { id = node.id, name = node.dn } end
+  end
+  table.sort(orphaned, function(a, b) return a.id < b.id end)
+  return next(set) and set or nil, orphaned
+end
+
+-- The item slot a remove_item change empties: an equipment or jewel slot with an item.
+local function wiItemSlot(bm, slotName)
+  local slot = bm.itemsTab.slots[tostring(slotName)]
+  if not slot or (bm.itemsTab.runeSlots and bm.itemsTab.runeSlots[tostring(slotName)]) then
+    error("PoB has no item slot called '" .. tostring(slotName) .. "'", 0)
+  end
+  if not bm.itemsTab.items[slot.selItemId] then error("there is no item in " .. tostring(slotName) .. " to remove", 0) end
+  return slot
+end
+
 -- PoB's own node-power cache key (CalcsTab.lua powerCacheKey): nodes with the same
 -- key give the same result, so a single-node trial is calculated once per key.
 local function wiNodeKey(bm, node)
@@ -869,7 +931,7 @@ function handlers.wi_open(req)
 end
 
 -- trials: list of { add = {ids}, remove = {ids}, attributes = {[id] = name},
---                   gems = {{group, slot, id}}, item = {slot, text},
+--                   gems = {{group, slot, id}}, item = {slot, text}, remove_item = slot,
 --                   anoint = {slot, node, index}, mods = {"custom modifier line", ...} }
 -- req.dedupe: single-node trials with the same PoB node key are calculated once.
 -- req.offset: how many trials of the same batch earlier requests carried; with
@@ -892,16 +954,22 @@ local function wiEvalRun(req, job)
     local dedupeKey
     if req.dedupe and type(trial.add) == "table" and #trial.add == 1 and not trial.remove
        and not trial.item and not trial.anoint and not trial.gems and not trial.groups and not trial.attributes
-       and not trial.mods then
+       and not trial.mods and not trial.remove_item then
       local node = bm.spec.nodes[tonumber(trial.add[1])]
       if node and not node.alloc then dedupeKey = wiNodeKey(bm, node) end
     end
+    local orphaned
     local ok, out = pcall(function()
       if dedupeKey and seen[dedupeKey] then return nil end
       local override = {}
       override.addNodes = wiNodeSet(bm.spec, trial.add, sess, trial.attributes)
-      override.removeNodes = wiNodeSet(bm.spec, trial.remove)
-      if trial.item then
+      if trial.remove then override.removeNodes, orphaned = wiRemoveSet(bm.spec, trial.remove) end
+      if trial.remove_item then
+        if trial.item or trial.anoint then error("give remove_item or item/anoint, not both", 0) end
+        wiItemSlot(bm, trial.remove_item)
+        override.repSlotName = tostring(trial.remove_item)
+        override.repItem = nil
+      elseif trial.item then
         override.repSlotName = trial.item.slot
         override.repItem = wiItem(trial.item.text)
       elseif trial.anoint then
@@ -960,6 +1028,7 @@ local function wiEvalRun(req, job)
     else
       results[i] = ok and { ok = true, out = out } or { ok = false, error = tostring(out):sub(1, 300) }
     end
+    if ok and orphaned and #orphaned > 0 then results[i].orphaned = orphaned end
     -- between trials, never inside one: the session's build is back as it was
     M.yieldIfDue()
   end
@@ -976,15 +1045,24 @@ function handlers.wi_eval(req)
   return result
 end
 
--- change: { add = {ids}, remove = {ids}, gems = {{group, slot, id}}, item = {slot, text},
+-- change: { add = {ids}, remove = {ids}, gems = {{group, slot, id}}, item = {slot, text}, remove_item = slot,
 --           anoint = {slot, node, index}, groups = {{ids}}, mods = {"modifier line", ...},
 --           attributes = { [nodeId] = "Strength"|"Dexterity"|"Intelligence" } }
 -- Makes the change in build `bm` for real and runs PoB's full calculation.
 local function wiApplyChange(bm, change)
   local spec = bm.spec
+  local removing = {}
   for _, id in ipairs(change.remove or {}) do
     local node = spec.nodes[tonumber(id)]
-    if node and node.alloc then spec:DeallocNode(node) end
+    if not node then error("PoB's tree has no node " .. tostring(id), 0) end
+    if not node.alloc then
+      error("node " .. tostring(id) .. " (" .. tostring(node.dn) .. ") is not allocated, so it cannot be removed", 0)
+    end
+    removing[#removing + 1] = node
+  end
+  -- a node an earlier removal already took away (orphaned) is skipped
+  for _, node in ipairs(removing) do
+    if node.alloc then spec:DeallocNode(node) end
   end
   -- alloc_mode 1/2: allocate as weapon set 1/2 passives (PoB's weapon-set points)
   local mode = tonumber(change.alloc_mode) or 0
@@ -1006,6 +1084,11 @@ local function wiApplyChange(bm, change)
     if idx then spec:SwitchAttributeNode(nid, idx) end
   end
   if change.attributes then spec:BuildAllDependsAndPaths() end
+  if change.remove_item then
+    if change.item or change.anoint then error("give remove_item or item/anoint, not both", 0) end
+    wiItemSlot(bm, change.remove_item):SetSelItemId(0)
+    bm.itemsTab:PopulateSlots()
+  end
   local item, slotName
   if change.item then
     item, slotName = wiItem(change.item.text), change.item.slot
