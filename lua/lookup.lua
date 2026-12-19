@@ -7,7 +7,7 @@
 -- Loaded by bridge.lua, which passes its handler table in:
 --   dofile(".../lua/lookup.lua")(handlers)
 -- Commands: look_gems | look_gem | look_uniques | look_mods | look_passives |
---           look_path | look_anoints | look_config | look_warnings | set_list | set_switch | code_encode | code_decode | code_site
+--           look_path | look_route | look_anoints | look_config | look_warnings | set_list | set_switch | code_encode | code_decode | code_site
 ------------------------------------------------------------------------------
 
 return function(handlers)
@@ -371,6 +371,146 @@ function handlers.look_path(req)
   end
   return { node = nodeInfo(target, spec), allocated = false, reachable = true,
            points_needed = live.pathDist, path = path }
+end
+
+-- Route to a passive that must pass through some nodes and keep clear of others.
+-- Same walking rules as PoB's own path finder (BuildNodePathsToRootNodes), run on
+-- a private copy of the state: nothing in the open build is touched.
+local function resolveNode(spec, ref)
+  local tree = spec.tree
+  local node = tree.nodes[tonumber(ref) or -1]
+  if node then return node end
+  local want, best = lower(ref), nil
+  for _, n in pairs(tree.nodes) do
+    if type(n) == "table" and n.id and lower(n.dn or n.name) == want then
+      local live = spec.nodes[n.id]
+      local dist = live and (live.alloc and 0 or live.pathDist) or 9999
+      if not best or dist < best.dist then best = { node = n, dist = dist } end
+    end
+  end
+  if not best then error("no passive called '" .. tostring(ref) .. "' (give its name or id)") end
+  return best.node
+end
+
+-- 0-1 BFS from every node in `have` to `goal`, never entering a node in `avoid`.
+-- Returns the new nodes in walking order, or nil when no route exists.
+local function walkTo(spec, have, avoid, goal)
+  if have[goal.id] then return {} end
+  local dist, prev, queue = {}, {}, {}
+  local head, tail = 1, 0
+  for id in pairs(have) do
+    dist[id] = 0
+    tail = tail + 1
+    queue[tail] = spec.nodes[id]
+  end
+  while head <= tail do
+    local node = queue[head]
+    head = head + 1
+    if node.id == goal.id then break end
+    if node.type ~= "Mastery" then
+      for _, other in ipairs(node.linked or {}) do
+        local free = have[other.id]
+        local d = dist[node.id] + (free and 0 or 1)
+        if (dist[other.id] == nil or d < dist[other.id])
+            and not avoid[other.id]
+            and other.type ~= "ClassStart" and other.type ~= "AscendClassStart" and other.type ~= "Mastery"
+            and (node.ascendancyName == other.ascendancyName or (dist[node.id] == 0 and not other.ascendancyName)) then
+          dist[other.id] = d
+          prev[other.id] = node.id
+          if free then
+            head = head - 1
+            queue[head] = other
+          else
+            tail = tail + 1
+            queue[tail] = other
+          end
+        end
+      end
+    end
+  end
+  if dist[goal.id] == nil then return nil end
+  local out, id = {}, goal.id
+  while id and not have[id] do
+    table.insert(out, 1, spec.nodes[id])
+    id = prev[id]
+  end
+  return out
+end
+
+function handlers.look_route(req)
+  local spec = openSpec()
+  if not spec then error("no build is open in PoB; a route is counted from the open build's tree") end
+  local target = resolveNode(spec, req.node)
+  local have, avoid = {}, {}
+  for id, n in pairs(spec.nodes) do
+    if n.alloc then have[id] = true end
+  end
+  for _, ref in ipairs(req.avoid or {}) do
+    local n = resolveNode(spec, ref)
+    if have[n.id] then error("'" .. tostring(n.dn or n.name) .. "' is already allocated, so it cannot be avoided") end
+    avoid[n.id] = true
+  end
+  local goals = {}
+  for _, ref in ipairs(req.via or {}) do goals[#goals + 1] = resolveNode(spec, ref) end
+  goals[#goals + 1] = target
+  for _, goal in ipairs(goals) do
+    if avoid[goal.id] then error("'" .. tostring(goal.dn or goal.name) .. "' is both a target and on the avoid list") end
+  end
+  local function plan(skip, goals)
+    local owned, route = {}, {}
+    for id in pairs(have) do owned[id] = true end
+    for _, goal in ipairs(goals) do
+      local steps = walkTo(spec, owned, skip, goal)
+      if not steps then return nil, goal end
+      for _, n in ipairs(steps) do
+        owned[n.id] = true
+        route[#route + 1] = n
+      end
+    end
+    return route
+  end
+  local route, blocked = plan(avoid, goals)
+  local free = plan({}, { target })
+  local function step(n)
+    return { id = n.id, name = n.dn or n.name, type = n.type, stats = n.sd }
+  end
+  local out = { node = nodeInfo(target, spec) }
+  if free then out.unconstrained_points = #free end
+  if not route then
+    out.reachable = false
+    out.reason = "no route reaches '" .. tostring(blocked.dn or blocked.name)
+      .. "' with those via and avoid nodes (the avoided passives may block every way in)"
+    return out
+  end
+  out.reachable = true
+  out.points_needed = #route
+  out.path = {}
+  for i, n in ipairs(route) do out.path[i] = step(n) end
+  if free then out.extra_points = #route - #free end
+  if req.render then
+    out.shape = { have = {}, route = {}, avoid = {}, target = target.id }
+    local function pt(n) return { id = n.id, x = n.x, y = n.y, type = n.type, name = n.dn or n.name, links = {} } end
+    local seen = {}
+    local function add(list, n)
+      if n.x and n.y and not seen[n.id] then seen[n.id] = true; list[#list + 1] = pt(n) end
+    end
+    for _, n in ipairs(route) do add(out.shape.route, n) end
+    for _, goal in ipairs(goals) do add(out.shape.route, goal) end
+    for id in pairs(have) do add(out.shape.have, spec.nodes[id]) end
+    for id in pairs(avoid) do add(out.shape.avoid, spec.nodes[id]) end
+    local edges, n = {}, 0
+    local drawn = {}
+    for _, list in pairs({ out.shape.have, out.shape.route, out.shape.avoid }) do
+      for _, p in ipairs(list) do drawn[p.id] = true end
+    end
+    for id in pairs(drawn) do
+      for _, o in ipairs(spec.nodes[id].linked or {}) do
+        if drawn[o.id] and id < o.id then n = n + 1; edges[n] = { id, o.id } end
+      end
+    end
+    out.shape.edges = edges
+  end
+  return out
 end
 
 -- Anoint candidates for an item slot of the open build. PoB's own Anoint popup

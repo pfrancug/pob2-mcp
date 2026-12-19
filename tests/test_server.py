@@ -6,7 +6,8 @@ import asyncio
 
 from poblink_mcp import server
 
-LOOKUPS = {"find_gems", "gem_info", "find_uniques", "find_mods", "find_passives", "passive_path"}
+LOOKUPS = {"find_gems", "gem_info", "find_uniques", "find_mods", "find_passives", "passive_path",
+           "find_routes"}
 
 
 def _tool_names():
@@ -419,3 +420,23 @@ def test_build_warnings_points_out_problems(monkeypatch):
     assert answer["attention"] == ["Fire resistance is 69%, 6% below its cap",
                                    "Spirit is over-reserved (unreserved -29)"]
     assert answer["warnings"] == reply["warnings"]
+
+
+def test_find_routes_sends_via_and_avoid_and_draws_the_route(monkeypatch, tmp_path):
+    sent = {}
+    shape = {"have": [{"id": 1, "x": 0, "y": 0, "type": "Normal", "name": "A"}],
+             "route": [{"id": 2, "x": 100, "y": 0, "type": "Notable", "name": "B & C"}],
+             "avoid": [{"id": 3, "x": 0, "y": 100, "type": "Normal", "name": "D"}],
+             "edges": [[1, 2]], "target": 2}
+
+    def fake_request(command, timeout=20.0, **params):
+        sent.update(command=command, **params)
+        return {"reachable": True, "points_needed": 1, "path": [{"id": 2}], "shape": shape}
+
+    monkeypatch.setattr(server, "_request", fake_request)
+    monkeypatch.setattr(server.control, "STATE_DIR", tmp_path)
+    answer = server.find_routes("B", via=["X"], avoid=["D"], render=True)
+    assert sent == {"command": "look_route", "node": "B", "via": ["X"], "avoid": ["D"], "render": True}
+    assert "shape" not in answer
+    svg = open(answer["render"], encoding="utf-8").read()
+    assert svg.startswith("<svg") and "B &amp; C" in svg
