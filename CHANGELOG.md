@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `optimize_tree` and `optimize_build` take `apply` (a result rank, 1 = the best): that result goes into the open build at once, as `edit_build` would, with PoB's numbers before and after and one `undo_edit` step; nothing is saved.
+
 ## [0.4.0] - 2026-12-19
 
 ### Added

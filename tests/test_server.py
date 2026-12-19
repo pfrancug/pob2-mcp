@@ -717,3 +717,19 @@ def test_analyze_build_condenses_pobs_answers_and_survives_a_failed_part(monkeyp
     assert out["scenarios"] == {"mapping": {"CombinedDPS": 10, "TotalEHP": 20}}
     assert out["could_not_answer"] == {"wasted_passives": "PoB is busy"}
     assert "error" in server.analyze_build(top=0)
+
+
+def test_apply_winner_picks_the_ranked_result(monkeypatch):
+    seen = []
+    monkeypatch.setattr(server, "_edit_live", lambda changes, save=False: seen.append((changes, save)) or {"undo": "x"})
+    answer = {"results": [{"changes": ["a"]}, {"changes": ["b"]}]}
+    server._apply_winner(answer, 0)
+    assert "applied" not in answer and not seen
+    server._apply_winner(answer, 2)
+    assert seen == [(["b"], False)] and answer["applied"]["rank"] == 2
+    bad = {"results": [{"changes": ["a"]}]}
+    server._apply_winner(bad, 3)
+    assert "error" in bad["applied"] and len(seen) == 1
+    empty = {"results": []}
+    server._apply_winner(empty, 1)
+    assert "error" in empty["applied"]

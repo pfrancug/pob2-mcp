@@ -457,25 +457,28 @@ def edit_build(changes: List[Dict[str, Any]], save: bool = False) -> Dict[str, A
       {"type": "main_group", "group": 2}
     Groups and indexes are 1-based (see get_build). save=true also writes the file.
     """
-    def run() -> Dict[str, Any]:
-        _guard()
-        with LiveSession() as session:
-            original = session.read_xml()
-            before = _calc(original)["stats"]
-            build = Build.loads(original)
-            applied = _apply_changes(build, changes, session.bridge)
-            info = session.info()
-            try:
-                pushed = session.push(build, save=save)
-            except Exception:
-                _rollback(session, original)
-                raise
-            snapshot = undo.push(original, file=info.file, name=info.name, changes=applied)
-            after = _calc(session.read_xml())["stats"]
-        return {"applied": applied, "saved": bool(pushed.saved), "notes": pushed.notes,
-                "undo": f"undo_edit restores the build as it was (step {snapshot})",
-                "stats": _delta(before, after)}
-    return _safe(run)
+    return _safe(lambda: _edit_live(changes, save))
+
+
+def _edit_live(changes: List[Dict[str, Any]], save: bool = False) -> Dict[str, Any]:
+    """Apply a change list to the open build in PoB, with an undo step and PoB's before/after."""
+    _guard()
+    with LiveSession() as session:
+        original = session.read_xml()
+        before = _calc(original)["stats"]
+        build = Build.loads(original)
+        applied = _apply_changes(build, changes, session.bridge)
+        info = session.info()
+        try:
+            pushed = session.push(build, save=save)
+        except Exception:
+            _rollback(session, original)
+            raise
+        snapshot = undo.push(original, file=info.file, name=info.name, changes=applied)
+        after = _calc(session.read_xml())["stats"]
+    return {"applied": applied, "saved": bool(pushed.saved), "notes": pushed.notes,
+            "undo": f"undo_edit restores the build as it was (step {snapshot})",
+            "stats": _delta(before, after)}
 
 
 def _rollback(session: LiveSession, original: str) -> None:
@@ -484,6 +487,23 @@ def _rollback(session: LiveSession, original: str) -> None:
         session.push(Build.loads(original), save=False, verify=False)
     except Exception:  # noqa: BLE001 - the original error is the one to report
         pass
+
+
+def _apply_winner(answer: Dict[str, Any], apply: int) -> None:
+    """optimize_*'s `apply`: put result number `apply` into the open build (not saved) and
+    add PoB's before/after and the undo step to the answer."""
+    if not apply:
+        return
+    results = answer.get("results") or []
+    if not results:
+        answer["applied"] = {"error": "nothing was applied: the search found no change that helps"}
+        return
+    if not 1 <= apply <= len(results):
+        answer["applied"] = {"error": f"nothing was applied: apply is a rank from 1 to {len(results)}"}
+        return
+    result = _edit_live(results[apply - 1]["changes"], save=False)
+    result["rank"] = apply
+    answer["applied"] = result
 
 
 @mcp.tool()
@@ -1451,7 +1471,7 @@ def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
                   respec: int = 0, require: Optional[List[str]] = None, avoid: Optional[List[str]] = None,
                   keep: Optional[List[str]] = None, max_path_cost: int = 4, types: Optional[List[str]] = None,
                   candidates: int = 3, fields: Optional[List[str]] = None,
-                  max_seconds: int = OPTIMIZE_SECONDS) -> Dict[str, Any]:
+                  apply: int = 0, max_seconds: int = OPTIMIZE_SECONDS) -> Dict[str, Any]:
     """Find a better passive tree for the open build: spend points (and, with `respec`,
     move points) where PoB says they help most. Works on hidden copies; the open build is
     not changed and nothing is saved. Returns the best few trees, each with a change list
@@ -1485,6 +1505,10 @@ def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
     attribute chosen for each Attribute passive), the points it uses, the steps in order,
     PoB's full numbers after the change (`stats`) and their `change` against `base`, and
     `score`/`gain`. Apply one with edit_build, then get_stats to confirm.
+
+    apply: a result rank (1 = the best) to put into the open build right away, as
+    edit_build would: not saved, one undo_edit step, and PoB's before/after under
+    `applied`. Default 0: change nothing.
     """
     def run() -> Dict[str, Any]:
         import time
@@ -1498,6 +1522,8 @@ def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
             raise ValueError("max_path_cost is 1 to 10")
         if respec < 0:
             raise ValueError("respec is 0 or more points")
+        if not 0 <= apply <= candidates:
+            raise ValueError("apply is 0 (change nothing) or a result rank up to candidates")
         if points is not None and points < 0:
             raise ValueError("points is 0 or more")
         if not 10 <= max_seconds <= 600:
@@ -1612,6 +1638,7 @@ def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
             answer["note"] = ("PoB found no passive change that helps within these points and limits"
                               if not checked else
                               "PoB's full calculation found none of the trees better than the build as it is")
+        _apply_winner(answer, apply)
         return answer
     return _safe(run)
 
@@ -1692,7 +1719,7 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
                    types: Optional[List[str]] = None, groups: Optional[List[int]] = None,
                    slots: Optional[List[str]] = None, keep_requirements: bool = True,
                    protect_defences: bool = True, exclude: Optional[List[str]] = None, candidates: int = 3,
-                   fields: Optional[List[str]] = None,
+                   fields: Optional[List[str]] = None, apply: int = 0,
                    max_seconds: int = OPTIMIZE_BUILD_SECONDS) -> Dict[str, Any]:
     """Improve the open build's passives, support gems and items together, one swap at a
     time, where PoB says it helps most. Works on hidden copies; the open build is not
@@ -1737,6 +1764,10 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
     attributes, replace_gem and item changes), `points`, `gain`/`gain_percent` (or
     `score`), `change` against `base` (PoB's full numbers), `stats`, and `steps` in the
     order taken. Apply one with edit_build, then get_stats to confirm; undo_edit puts it back.
+
+    apply: a result rank (1 = the best) to put into the open build right away, as
+    edit_build would: not saved, one undo_edit step, and PoB's before/after under
+    `applied`. Default 0: change nothing.
     """
     def run() -> Dict[str, Any]:
         import time
@@ -1754,6 +1785,8 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
             raise ValueError("max_path_cost is 1 to 10")
         if respec < 0:
             raise ValueError("respec is 0 or more points")
+        if not 0 <= apply <= candidates:
+            raise ValueError("apply is 0 (change nothing) or a result rank up to candidates")
         if points is not None and points < 0:
             raise ValueError("points is 0 or more")
         if not 20 <= max_seconds <= 900:
@@ -1933,6 +1966,7 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
         if not results:
             answer["note"] = ("PoB found no change that helps within these parts and limits" if not checked else
                               "PoB's full calculation found none of the builds better than the build as it is")
+        _apply_winner(answer, apply)
         return answer
     return _safe(run)
 
