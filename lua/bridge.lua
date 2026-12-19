@@ -8,7 +8,7 @@
 --   <- {"id":1,"ok":true,"xml":"<PathOfBuilding2 ...>"}
 --
 -- Commands: ping | info | read | write | save | eval | calc | wi_open | wi_eval |
---           wi_apply | wi_groups | wi_export | wi_close | reload | enable |
+--           wi_apply | wi_check | wi_groups | wi_export | wi_close | reload | enable |
 --           disable | quit | lib_list | lib_open | lib_new | lib_save_as |
 --           lib_move | lib_delete | lib_new_folder | lib_delete_folder |
 --           look_* / code_* (lua/lookup.lua) | char_* (lua/character.lua)
@@ -26,7 +26,7 @@
 local M = {
   host = "127.0.0.1",
   port = 49571,
-  version = "1.18",
+  version = "1.19",
   clients = {},
   enabled = true,
   projectDir = "",
@@ -891,12 +891,11 @@ function handlers.wi_eval(req)
 end
 
 -- change: { add = {ids}, remove = {ids}, gems = {{group, slot, id}}, item = {slot, text},
+--           anoint = {slot, node, index}, groups = {{ids}},
 --           attributes = { [nodeId] = "Strength"|"Dexterity"|"Intelligence" } }
-function handlers.wi_apply(req)
-  local sess = wiSession(req)
-  local visible = buildMode()
-  local bm, spec = sess.bm, sess.bm.spec
-  local change = req.change or {}
+-- Makes the change in build `bm` for real and runs PoB's full calculation.
+local function wiApplyChange(bm, change)
+  local spec = bm.spec
   for _, id in ipairs(change.remove or {}) do
     local node = spec.nodes[tonumber(id)]
     if node and node.alloc then spec:DeallocNode(node) end
@@ -921,11 +920,18 @@ function handlers.wi_apply(req)
     if idx then spec:SwitchAttributeNode(nid, idx) end
   end
   if change.attributes then spec:BuildAllDependsAndPaths() end
+  local item, slotName
   if change.item then
-    local item = wiItem(change.item.text)
+    item, slotName = wiItem(change.item.text), change.item.slot
+  elseif change.anoint then
+    slotName = change.anoint.slot or "Amulet"
+    item = wiAnointItem(bm, slotName, change.anoint.node, change.anoint.index)
+    item.id = nil
+  end
+  if item then
+    local slot = bm.itemsTab.slots[slotName]
+    if not slot then error("PoB has no item slot " .. tostring(slotName)) end
     bm.itemsTab:AddItem(item, true)
-    local slot = bm.itemsTab.slots[change.item.slot]
-    if not slot then error("PoB has no item slot " .. tostring(change.item.slot)) end
     slot:SetSelItemId(item.id)
     bm.itemsTab:PopulateSlots()
   end
@@ -934,12 +940,49 @@ function handlers.wi_apply(req)
     for _, group in ipairs(bm.skillsTab.socketGroupList) do pcall(function() bm.skillsTab:ProcessSocketGroup(group) end) end
   end
   bm.calcsTab:BuildOutput()
+end
+
+function handlers.wi_apply(req)
+  local sess = wiSession(req)
+  local visible = buildMode()
+  local bm = sess.bm
+  local ok, err = pcall(wiApplyChange, bm, req.change or {})
+  if not ok then restoreVisible(visible) error(err, 0) end
   wiCalculator(sess)
   restoreVisible(visible)
   local used, ascUsed = bm.spec:CountAllocNodes()
   return { base = pickFields(sess.base, req.fields), points_used = used, ascendancy_points_used = ascUsed,
            points = wiPoints(bm),
            groups = wiGroups(bm), main_group = bm.mainSocketGroup }
+end
+
+-- Verify fast-calculator answers: each change is made for real in a fresh hidden copy
+-- of the session's build (loaded from its saved XML, so nothing else carries over) and
+-- PoB's full calculation runs, the same one behind its sidebar. `full_base` is the full
+-- calculation of the session's build itself. About 0.5 s per change.
+function handlers.wi_check(req)
+  local sess = wiSession(req)
+  local xml = handlers.wi_export({ session = req.session }).xml
+  local visible = buildMode()
+  local started = os.clock()
+  local results = {}
+  for i, change in ipairs(req.changes or {}) do
+    local ok, out = pcall(function()
+      local bm = LoadModule("Modules/Build")
+      local okInit, initErr = pcall(bm.Init, bm, false, "poblink-check", xml)
+      if not okInit then error("PoB could not load the build: " .. tostring(initErr), 0) end
+      if sess.origConfig and bm.configTab then
+        for k in pairs(sess.origConfig) do bm.configTab.input[k] = sess.bm.configTab.input[k] end
+        bm.configTab:BuildModList()
+      end
+      wiApplyChange(bm, change)
+      return pickFields(bm.calcsTab.mainOutput, req.fields)
+    end)
+    results[i] = ok and { ok = true, out = out } or { ok = false, error = tostring(out):sub(1, 300) }
+  end
+  restoreVisible(visible)
+  return { results = results, full_base = pickFields(sess.bm.calcsTab.mainOutput, req.fields),
+           seconds = os.clock() - started }
 end
 
 -- Every socket group's own numbers, for each of its active gem's stat sets

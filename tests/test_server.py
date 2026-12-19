@@ -158,6 +158,59 @@ def test_evaluate_many_sends_trials_and_reports_only_changes(monkeypatch):
     assert out["results"][2] == {"index": 2, "ok": False, "error": "no node"}
 
 
+def test_evaluate_many_verifies_the_best_with_a_full_calculation(monkeypatch):
+    checked = {}
+
+    class FakeBridge:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self):
+            return "<xml/>"
+
+    class FakeWhatIf:
+        def __init__(self, xml, fields=None, bridge=None, config=None):
+            self.base = {"Life": 100.0, "TotalDPS": 10.0}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def eval(self, trials, dedupe=False):
+            return [{"ok": True, "out": {"Life": 100.0, "TotalDPS": 15.0}},
+                    {"ok": True, "out": {"Life": 100.0, "TotalDPS": 30.0}},
+                    {"ok": True, "out": {"Life": 100.0, "TotalDPS": 12.0}}]
+
+        def check(self, changes):
+            checked["changes"] = changes
+            return ({"Life": 100.0, "TotalDPS": 10.0},
+                    [{"ok": True, "out": {"Life": 100.0, "TotalDPS": 20.0}},   # trial 2: fast said 30
+                     {"ok": True, "out": {"Life": 100.0, "TotalDPS": 15.00001}}])  # trial 1 agrees
+
+    monkeypatch.setattr(server, "Bridge", FakeBridge)
+    monkeypatch.setattr(server, "WhatIf", FakeWhatIf)
+    out = server.evaluate_many([{"allocate": [1]}, {"allocate": [2]}, {"allocate": [3]}],
+                               fields=["Life", "TotalDPS"], sort_by="TotalDPS", verify=2)
+    assert "error" not in out, out
+    assert checked["changes"] == [{"add": [2]}, {"add": [1]}]  # the two best, best first
+    best, second, third = out["results"]
+    assert best["verified"]["matches"] is False
+    assert best["verified"]["differences"] == {"TotalDPS": {"fast": 30.0, "full": 20.0}}
+    assert best["verified"]["change"] == {"TotalDPS": {"after": 20.0, "change": 10.0}}
+    assert second["verified"] == {"ok": True, "matches": True} and "verified" not in third
+    assert out["verification"]["checked"] == 2 and out["verification"]["mismatched"] == 1
+    assert out["verification"]["base_matches"] is True and "Trust the full numbers" in out["verification"]["note"]
+    assert "0 to 25" in server.evaluate_many([{"allocate": [1]}], verify=26)["error"]
+
+
 def test_evaluate_many_rejects_bad_trials():
     assert "unknown key" in server.evaluate_many([{"alocate": [1]}])["error"]
     assert "changes nothing" in server.evaluate_many([{"name": "x"}])["error"]
@@ -199,12 +252,12 @@ def test_rank_passives_measures_paths_and_ranks(monkeypatch):
 
     def fake_evaluate(trials, fields=None, config=None, **kw):
         sent["trials"] = trials
-        return {"base": {"CombinedDPS": 100.0}, "results": [
+        return {"base": {"CombinedDPS": 100.0}, "rows": [
             {"index": 1, "name": "Near", "ok": True, "change": {"CombinedDPS": {"after": 120.0, "change": 20.0}}},
             {"index": 2, "name": "Mid", "ok": True, "change": {"CombinedDPS": {"after": 130.0, "change": 30.0}}}]}
 
     monkeypatch.setattr(server, "Bridge", _fake_bridge(replies))
-    monkeypatch.setattr(server, "evaluate_many", fake_evaluate)
+    monkeypatch.setattr(server, "_evaluate", fake_evaluate)
     out = server.rank_passives(metric="CombinedDPS", max_path_cost=3)
     assert sent["trials"] == [{"name": "Near", "allocate": [1]}, {"name": "Mid", "allocate": [30, 3]}]
     assert [r["name"] for r in out["results"]] == ["Mid", "Near"]
@@ -232,12 +285,12 @@ def test_rank_supports_adds_each_support_and_drops_no_ops(monkeypatch):
 
     def fake_evaluate(trials, fields=None, config=None, **kw):
         sent["trials"] = trials
-        return {"base": {"CombinedDPS": 200.0}, "results": [
+        return {"base": {"CombinedDPS": 200.0}, "rows": [
             {"index": 1, "name": "Brutality I", "ok": True, "change": {"CombinedDPS": {"after": 150.0, "change": -50.0}}},
             {"index": 2, "name": "Ballistics", "ok": True, "change": {"CombinedDPS": {"after": 250.0, "change": 50.0}}},
             {"index": 3, "name": "Dud", "ok": True, "change": {}}]}
 
-    monkeypatch.setattr(server, "evaluate_many", fake_evaluate)
+    monkeypatch.setattr(server, "_evaluate", fake_evaluate)
     out = server.rank_supports(group=1)
     assert [t["name"] for t in sent["trials"]] == ["Brutality I", "Ballistics", "Dud"]  # Chain I already there
     assert sent["trials"][0]["gems"] == [{"group": 1, "slot": 3, "gem": "Brutality I"}]
@@ -265,12 +318,12 @@ def test_rank_anoints_uses_pobs_list_and_drops_no_ops(monkeypatch):
 
     def fake_evaluate(trials, fields=None, config=None, **kw):
         sent["trials"] = trials
-        return {"base": {"CombinedDPS": 100.0}, "results": [
+        return {"base": {"CombinedDPS": 100.0}, "rows": [
             {"index": 1, "name": "Alpha", "ok": True, "change": {"CombinedDPS": {"after": 110.0, "change": 10.0}}},
             {"index": 2, "name": "Beta", "ok": True, "change": {}}]}
 
     monkeypatch.setattr(server, "Bridge", _fake_bridge(_anoint_replies(True)))
-    monkeypatch.setattr(server, "evaluate_many", fake_evaluate)
+    monkeypatch.setattr(server, "_evaluate", fake_evaluate)
     out = server.rank_anoints()
     assert sent["trials"][0] == {"name": "Alpha", "anoint": {"node": 1, "slot": "Amulet"}}
     assert out["anoint_list"] is True and "note" not in out
@@ -283,10 +336,10 @@ def test_rank_anoints_without_pob_list_measures_notables_and_says_so(monkeypatch
 
     def fake_evaluate(trials, fields=None, config=None, **kw):
         sent["trials"] = trials
-        return {"base": {"CombinedDPS": 100.0}, "results": []}
+        return {"base": {"CombinedDPS": 100.0}, "rows": []}
 
     monkeypatch.setattr(server, "Bridge", _fake_bridge(_anoint_replies(False)))
-    monkeypatch.setattr(server, "evaluate_many", fake_evaluate)
+    monkeypatch.setattr(server, "_evaluate", fake_evaluate)
     out = server.rank_anoints()
     assert [t["name"] for t in sent["trials"]] == ["Alpha", "Beta"]  # the current anoint is skipped
     assert out["anoint_list"] is False and "no anoint list" in out["note"]

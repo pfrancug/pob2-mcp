@@ -74,7 +74,7 @@ by PoB's own gem data.
 | `compare_changes(changes, fields=None)` | PoB calculates a hidden copy of the open build with the changes applied; returns before, after, change and change in percent per stat. |
 | `compare_options(options, fields=None, sort_by="")` | Several alternatives at once, `{"name": [changes], ...}`; each calculated on a hidden copy, best first by `sort_by`. |
 | `compare_builds(a, b="open", fields=None)` | Two builds side by side; each is a library path or `"open"`. |
-| `evaluate_many(trials, fields=None, config=None, sort_by="", limit=0)` | Many independent changes to the open build in one call, using PoB's fast calculator (about 5 ms per passive, 9 ms per gem swap). Each trial is measured on its own against the build as it is; nothing is changed or saved. Up to 1000 trials, sent to PoB in slices of 25 so its window keeps responding. |
+| `evaluate_many(trials, fields=None, config=None, sort_by="", limit=0, verify=0)` | Many independent changes to the open build in one call, using PoB's fast calculator (about 5 ms per passive, 9 ms per gem swap). Each trial is measured on its own against the build as it is; nothing is changed or saved. Up to 1000 trials, sent to PoB in slices of 25 so its window keeps responding. |
 
 `evaluate_many` trials. Each needs at least one change:
 
@@ -96,6 +96,15 @@ the difference), best first when `sort_by` names a stat. A trial PoB cannot calc
 has `ok: false` and the reason. Trials on passives PoB treats as identical share one
 result (`same_as` gives the first trial's index).
 
+`verify=N` re-checks the first N trials (the best N when `sort_by` is given; at most 25)
+with PoB's full calculation, the one behind its sidebar: each change is made for real in
+a fresh hidden copy of the build, which takes about half a second per trial. Each
+re-checked trial gets `verified`: `matches: true` when the full numbers agree with the
+fast ones, otherwise `matches: false`, the stats that differ (`differences`, fast and
+full) and the full numbers' `change`. The answer's `verification` says how many were
+checked and how many differ, whether the build's own numbers agree (`base_matches`), and
+a plain-language `note`. When they disagree, trust the full numbers.
+
 ## Rankings (the open build is not touched)
 
 Built on `evaluate_many`: every candidate is measured on its own against the build as it
@@ -103,12 +112,15 @@ is, by PoB's fast calculator. Nothing is changed or saved.
 
 | Tool | Does |
 |---|---|
-| `rank_passives(metric="CombinedDPS", max_path_cost=3, types=None, fields=None, config=None, rank_by="gain", limit=15)` | Unallocated passives within `max_path_cost` points, each measured with its whole path. `types` are any of Notable, Keystone, Normal (default Notable and Keystone). `rank_by` is `gain` (largest change) or `per_point` (change per point spent). Each row: node, type, points, `allocate` (the path ids, ready for an `allocate` change), the metric's `gain` and `gain_percent`, and every reported stat that moved. At most 400 candidates per call; lower `max_path_cost` or narrow `types` if there are more. |
-| `rank_supports(group, metric="CombinedDPS", fields=None, config=None, query="", limit=15)` | Every support gem PoB knows, added on its own to a socket group (1-based, as `get_build` lists them), best first. Supports that change nothing (they do not fit the skill) are left out. `query` narrows by name or tag. This ranks additions; for a swap use `evaluate_many` with a `gems` change. |
-| `rank_anoints(metric="CombinedDPS", slot="Amulet", query="", nodes=None, fields=None, config=None, limit=15)` | Anoints the item in `slot` with each candidate notable in turn (replacing its current anoint) and ranks them, best first. Candidates are the notables PoB's own Anoint button offers, minus allocated ones and the current anoint; each row has the notable, its stats, the emotions it needs (`recipe`, when PoB knows them), `gain`, `gain_percent` and the other stats that moved. When PoB has no anoint list for the build's passive tree version (PoB 0.26 has none for tree 1.0), every unallocated notable is a candidate and the answer says so (`anoint_list: false`, plus a `note`): check in game that a pick can be anointed. `query` narrows by name or stat text (`"life"`, `"cold"`); `nodes` measures only the notables you name (names or ids). At most 400 candidates per call. Anoints that change nothing are left out. |
+| `rank_passives(metric="CombinedDPS", max_path_cost=3, types=None, fields=None, config=None, rank_by="gain", limit=15, verify=5)` | Unallocated passives within `max_path_cost` points, each measured with its whole path. `types` are any of Notable, Keystone, Normal (default Notable and Keystone). `rank_by` is `gain` (largest change) or `per_point` (change per point spent). Each row: node, type, points, `allocate` (the path ids, ready for an `allocate` change), the metric's `gain` and `gain_percent`, and every reported stat that moved. At most 400 candidates per call; lower `max_path_cost` or narrow `types` if there are more. |
+| `rank_supports(group, metric="CombinedDPS", fields=None, config=None, query="", limit=15, verify=5)` | Every support gem PoB knows, added on its own to a socket group (1-based, as `get_build` lists them), best first. Supports that change nothing (they do not fit the skill) are left out. `query` narrows by name or tag. This ranks additions; for a swap use `evaluate_many` with a `gems` change. |
+| `rank_anoints(metric="CombinedDPS", slot="Amulet", query="", nodes=None, fields=None, config=None, limit=15, verify=5)` | Anoints the item in `slot` with each candidate notable in turn (replacing its current anoint) and ranks them, best first. Candidates are the notables PoB's own Anoint button offers, minus allocated ones and the current anoint; each row has the notable, its stats, the emotions it needs (`recipe`, when PoB knows them), `gain`, `gain_percent` and the other stats that moved. When PoB has no anoint list for the build's passive tree version (PoB 0.26 has none for tree 1.0), every unallocated notable is a candidate and the answer says so (`anoint_list: false`, plus a `note`): check in game that a pick can be anointed. `query` narrows by name or stat text (`"life"`, `"cold"`); `nodes` measures only the notables you name (names or ids). At most 400 candidates per call. Anoints that change nothing are left out. |
 
 `metric` is any PoB stat name (`CombinedDPS`, `TotalEHP`, `Life`, `EnergyShield`, ...).
-`fields` and `config` work as in `evaluate_many`.
+`fields` and `config` work as in `evaluate_many`. Before answering, the best `verify`
+rows (default 5, never more than `limit`; 0 turns it off) are re-checked with PoB's full
+calculation, as `evaluate_many`'s `verify` does: each has `verified`, and a row whose full
+numbers differ also gets the full `gain` there. `verification` sums it up.
 
 ## Game data (read live from PoB; nothing is stored in this project)
 

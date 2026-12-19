@@ -100,6 +100,19 @@ class WhatIf:
         self.main_group = int(reply.get("main_group") or self.main_group)
         return self.base
 
+    def check(self, changes: Iterable[Mapping[str, Any]]) -> tuple[dict[str, float], list[dict[str, Any]]]:
+        """PoB's full calculation for each change, made for real in a fresh hidden copy
+        of the session's build (about 0.5 s each). Returns the full calculation of the
+        build itself and, per change, ``{"ok": True, "out": {...}}`` or an error."""
+        base: dict[str, float] = {}
+        out: list[dict[str, Any]] = []
+        batches = [[dict(c)] for c in changes] or [[]]  # one per request: each loads a build (~0.5 s)
+        for batch in batches:
+            reply = self._call("wi_check", session=self.id, changes=batch, fields=self.fields)
+            base = reply.get("full_base") or base
+            out += reply.get("results") or []
+        return base, out
+
     def group_outputs(self) -> list[dict[str, Any]]:
         """PoB's numbers for every socket group and each of its stat sets (e.g. a herald's explosion)."""
         return self._call("wi_groups", session=self.id, fields=self.fields).get("groups") or []

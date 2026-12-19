@@ -591,10 +591,122 @@ def _lua_trial(bridge: Bridge, index: int, trial: Dict[str, Any]) -> Dict[str, A
     return out
 
 
+#: most results one call re-checks with PoB's full calculation (each takes about 0.5 s)
+MAX_VERIFY = 25
+#: a verified stat matches when full and fast differ by at most this fraction (or 0.01)
+VERIFY_TOLERANCE = 0.001
+
+
+def _same(fast: Any, full: Any) -> bool:
+    if not isinstance(fast, (int, float)) or not isinstance(full, (int, float)):
+        return fast == full
+    return abs(fast - full) <= max(0.01, VERIFY_TOLERANCE * abs(full))
+
+
+def _verify_note(checked: int, mismatched: int, base_ok: bool) -> str:
+    if not checked:
+        return "nothing was re-checked"
+    if not mismatched and base_ok:
+        return (f"PoB's full calculation agrees with the fast one for the {checked} result(s) re-checked")
+    parts = []
+    if mismatched:
+        parts.append(f"{mismatched} of {checked} re-checked result(s) differ")
+    if not base_ok:
+        parts.append("the build's own numbers differ")
+    return ("PoB's full calculation and the fast one disagree: " + "; ".join(parts)
+            + ". Trust the full numbers (`verified`)")
+
+
+def _evaluate(trials: List[Dict[str, Any]], fields: Optional[List[str]], config: Optional[Dict[str, Any]],
+              verify: int = 0, score: Any = None) -> Dict[str, Any]:
+    """Run trials with PoB's fast calculator; re-check the `verify` best by `score(index, stats)`
+    (None = not a candidate) with PoB's full calculation. Rows keep the trials' order."""
+    if not trials:
+        raise ValueError("give at least one trial")
+    if len(trials) > MAX_TRIALS:
+        raise ValueError(f"at most {MAX_TRIALS} trials per call; split the list")
+    if verify < 0 or verify > MAX_VERIFY:
+        raise ValueError(f"verify is 0 to {MAX_VERIFY} (each re-check takes about 0.5 s)")
+    keys = list(fields) if fields else list(HEADLINE)
+    settings: Dict[str, Any] = {}
+    if config:
+        known = _request("look_config", vars=list(config), limit=200)
+        options = {option["var"]: option for option in known.get("options", [])}
+        unknown = [var for var in config if var not in options]
+        if unknown:
+            raise ValueError(f"PoB has no config option {', '.join(unknown)}; use list_config to find the var")
+        settings = {var: _config_value(options[var], value) for var, value in config.items()}
+    verification: Optional[Dict[str, Any]] = None
+    with Bridge(timeout=120.0) as bridge:
+        xml = bridge.read()
+        lua_trials = []
+        for i, trial in enumerate(trials, 1):
+            try:
+                lua_trials.append(_lua_trial(bridge, i, trial))
+            except (PoB2Error, KeyError, TypeError) as exc:
+                raise ValueError(f"trial {i}: {exc}") from exc
+        with WhatIf(xml, fields=keys, bridge=bridge, config=settings or None) as wi:
+            base = dict(wi.base)
+            results = wi.eval(lua_trials, dedupe=True)
+            if verify:
+                scored = []
+                for i, result in enumerate(results):
+                    value = score(i, result.get("out") or {}, base) if result.get("ok") else None
+                    if isinstance(value, (int, float)):
+                        scored.append((value, i))
+                picked = [i for _, i in sorted(scored, key=lambda t: t[0], reverse=True)[:verify]]
+                started = datetime.now()
+                full_base, checks = wi.check([lua_trials[i] for i in picked])
+                verification = {"full_base": full_base, "checks": dict(zip(picked, checks)),
+                                "seconds": round((datetime.now() - started).total_seconds(), 1)}
+    rows: List[Dict[str, Any]] = []
+    for i, (trial, result) in enumerate(zip(trials, results), 1):
+        row: Dict[str, Any] = {"index": i}
+        if trial.get("name"):
+            row["name"] = trial["name"]
+        if result.get("ok"):
+            stats = result.get("out") or {}
+            row.update(ok=True, stats=stats, change={
+                k: {"after": v, "change": v - base[k]} for k, v in stats.items()
+                if k in base and v != base[k]})
+            if "same_as" in result:
+                row["same_as"] = result["same_as"]
+        else:
+            row.update(ok=False, error=result.get("error", "PoB could not calculate this trial"))
+        rows.append(row)
+    answer: Dict[str, Any] = {"source": "Path of Building", "base": base, "trials": len(trials), "rows": rows}
+    if verification is not None:
+        full_base = verification["full_base"]
+        base_diff = {k: {"fast": base[k], "full": full_base.get(k)} for k in base if not _same(base[k], full_base.get(k))}
+        mismatched = 0
+        for i, check in verification["checks"].items():
+            row = rows[i]
+            if not check.get("ok"):
+                row["verified"] = {"ok": False, "error": check.get("error", "PoB could not calculate this change")}
+                mismatched += 1
+                continue
+            full = check.get("out") or {}
+            diff = {k: {"fast": v, "full": full.get(k)} for k, v in row["stats"].items() if not _same(v, full.get(k))}
+            entry: Dict[str, Any] = {"ok": True, "matches": not diff}
+            if diff:
+                mismatched += 1
+                entry["differences"] = diff
+                entry["change"] = {k: {"after": v, "change": v - full_base[k]} for k, v in full.items()
+                                   if k in full_base and v != full_base[k]}
+            row["verified"] = entry
+        answer["verification"] = {"checked": len(verification["checks"]), "mismatched": mismatched,
+                                  "base_matches": not base_diff, "seconds": verification["seconds"],
+                                  "note": _verify_note(len(verification["checks"]), mismatched, not base_diff)}
+        if base_diff:
+            answer["verification"]["base_differences"] = base_diff
+            answer["verification"]["full_base"] = full_base
+    return answer
+
+
 @mcp.tool()
 def evaluate_many(trials: List[Dict[str, Any]], fields: Optional[List[str]] = None,
                   config: Optional[Dict[str, Any]] = None, sort_by: str = "",
-                  limit: int = 0) -> Dict[str, Any]:
+                  limit: int = 0, verify: int = 0) -> Dict[str, Any]:
     """Try many independent changes to the open build at once with PoB's fast calculator
     (the one behind its node power and gem sorting): about 5 ms per passive, 9 ms per gem
     swap. The open build is not changed; nothing is saved.
@@ -618,70 +730,66 @@ def evaluate_many(trials: List[Dict[str, Any]], fields: Optional[List[str]] = No
     "None"}), checked like set_config. `sort_by` orders trials best first by that stat (PoB's value, so a trial that
     leaves it unchanged ranks by base);
     `limit` keeps the first N after sorting (0 = all, at most 1000 trials per call).
+    `verify` re-checks the first N trials (best first with sort_by) with PoB's full
+    calculation on a fresh copy of the build, about 0.5 s each (0 = off, at most 25).
 
     Returns the current numbers (`base`) and, per trial, only the stats that differ from base
     (`change`: after and change). A trial PoB cannot calculate has `ok: false` and the reason.
-    Trials on identical passives share one result (`same_as`).
+    Trials on identical passives share one result (`same_as`). A re-checked trial has
+    `verified` (`matches`, and when they differ the full numbers and their `change`), and
+    `verification` sums it up.
     """
     def run() -> Dict[str, Any]:
-        if not trials:
-            raise ValueError("give at least one trial")
-        if len(trials) > MAX_TRIALS:
-            raise ValueError(f"at most {MAX_TRIALS} trials per call; split the list")
-        keys = list(fields) if fields else list(HEADLINE)
-        settings: Dict[str, Any] = {}
-        if config:
-            known = _request("look_config", vars=list(config), limit=200)
-            options = {option["var"]: option for option in known.get("options", [])}
-            unknown = [var for var in config if var not in options]
-            if unknown:
-                raise ValueError(f"PoB has no config option {', '.join(unknown)}; use list_config to find the var")
-            settings = {var: _config_value(options[var], value) for var, value in config.items()}
-        with Bridge(timeout=120.0) as bridge:
-            xml = bridge.read()
-            lua_trials = []
-            for i, trial in enumerate(trials, 1):
-                try:
-                    lua_trials.append(_lua_trial(bridge, i, trial))
-                except (PoB2Error, KeyError, TypeError) as exc:
-                    raise ValueError(f"trial {i}: {exc}") from exc
-            with WhatIf(xml, fields=keys, bridge=bridge, config=settings or None) as wi:
-                base = dict(wi.base)
-                results = wi.eval(lua_trials, dedupe=True)
-        rows: List[Dict[str, Any]] = []
-        for i, (trial, result) in enumerate(zip(trials, results), 1):
-            row: Dict[str, Any] = {"index": i}
-            if trial.get("name"):
-                row["name"] = trial["name"]
-            if result.get("ok"):
-                stats = result.get("out") or {}
-                row.update(ok=True, change={
-                    k: {"after": v, "change": v - base[k]} for k, v in stats.items()
-                    if k in base and v != base[k]})
-                if sort_by and isinstance(stats.get(sort_by), (int, float)):
-                    row["_sort"] = stats[sort_by]
-                if "same_as" in result:
-                    row["same_as"] = result["same_as"]
-            else:
-                row.update(ok=False, error=result.get("error", "PoB could not calculate this trial"))
-            rows.append(row)
-        if sort_by:
-            rows.sort(key=lambda row: row.get("_sort", float("-inf")), reverse=True)
+        def score(i: int, stats: Dict[str, Any], base: Dict[str, Any]) -> Optional[float]:
+            if sort_by:
+                value = stats.get(sort_by)
+                return value if isinstance(value, (int, float)) else None
+            return -i
+        answer = _evaluate(trials, fields, config, verify=verify, score=score)
+        rows = answer.pop("rows")
         for row in rows:
-            row.pop("_sort", None)
+            row.pop("stats", None)
+        if sort_by:
+            def key(row: Dict[str, Any]) -> float:
+                after = row.get("change", {}).get(sort_by, {}).get("after", answer["base"].get(sort_by))
+                return after if row.get("ok") and isinstance(after, (int, float)) else float("-inf")
+            rows.sort(key=key, reverse=True)
         if limit and limit > 0:
             rows = rows[:limit]
-        return {"source": "Path of Building", "base": base, "trials": len(trials), "results": rows}
+        return {**answer, "results": rows}
     return _safe(run)
 
 
 def _rank_rows(results: Dict[str, Any], metric: str) -> Dict[str, Any]:
-    """Pull base and the per-trial rows out of an evaluate_many answer (or raise its error)."""
-    if "error" in results:
-        raise ValueError(results["error"])
+    """Check the metric is one PoB reports for this build, and give each re-checked row
+    whose full numbers differ its full `gain`."""
     if metric not in results["base"]:
         raise ValueError(f"PoB has no stat {metric} for this build; try CombinedDPS, TotalEHP, Life or EnergyShield")
+    for row in results["rows"]:
+        verified = row.get("verified")
+        if verified and "change" in verified:
+            verified["gain"] = verified["change"].get(metric, {}).get("change", 0)
     return results
+
+
+def _changed_score(metric: str):
+    """Rank score for verification: the metric's value, only for trials that change something."""
+    def score(i: int, stats: Dict[str, Any], base: Dict[str, Any]) -> Optional[float]:
+        if not any(k in base and v != base[k] for k, v in stats.items()):
+            return None
+        value = stats.get(metric)
+        return value if isinstance(value, (int, float)) else None
+    return score
+
+
+def _with_verified(entry: Dict[str, Any], row: Dict[str, Any]) -> Dict[str, Any]:
+    if "verified" in row:
+        entry["verified"] = row["verified"]
+    return entry
+
+
+def _verify_count(verify: int, limit: int) -> int:
+    return min(verify, limit) if limit > 0 else verify
 
 
 def _gain(row: Dict[str, Any], metric: str) -> float:
@@ -699,7 +807,7 @@ MAX_RANK_NODES = 400
 @mcp.tool()
 def rank_passives(metric: str = "CombinedDPS", max_path_cost: int = 3, types: Optional[List[str]] = None,
                   fields: Optional[List[str]] = None, config: Optional[Dict[str, Any]] = None,
-                  rank_by: str = "gain", limit: int = 15) -> Dict[str, Any]:
+                  rank_by: str = "gain", limit: int = 15, verify: int = 5) -> Dict[str, Any]:
     """Which unallocated passives help most: every reachable one within `max_path_cost`
     points, measured on its own with its whole path, against the open build as it is now.
 
@@ -710,6 +818,7 @@ def rank_passives(metric: str = "CombinedDPS", max_path_cost: int = 3, types: Op
     Nothing is changed or saved. Each row has the node, its points, the path (ready for
     an `allocate` change), the metric's change, and every other reported stat that moved.
     A key stat can drop for a node with downsides; those rows show it as a negative change.
+    verify: the best N are re-checked with PoB's full calculation (see evaluate_many).
     """
     def run() -> Dict[str, Any]:
         if max_path_cost < 1:
@@ -739,13 +848,20 @@ def rank_passives(metric: str = "CombinedDPS", max_path_cost: int = 3, types: Op
                 paths.append([step["id"] for step in path.get("path", [])])
         keys = list(dict.fromkeys([metric] + list(fields or HEADLINE)))
         trials = [{"name": n["name"], "allocate": p} for n, p in zip(candidates, paths) if p]
-        answer = _rank_rows(evaluate_many(trials, fields=keys, config=config), metric)
+
+        def score(i: int, stats: Dict[str, Any], base: Dict[str, Any]) -> Optional[float]:
+            value = stats.get(metric)
+            if not isinstance(value, (int, float)) or metric not in base:
+                return None
+            return (value - base[metric]) / len(trials[i]["allocate"]) if rank_by == "per_point" else value
+        answer = _rank_rows(_evaluate(trials, keys, config, verify=_verify_count(verify, limit), score=score),
+                            metric)
         base = answer["base"]
         by_name = {}
         for node, path in zip(candidates, paths):
             by_name.setdefault(node["name"], []).append((node, path))
         rows = []
-        for row in answer["results"]:
+        for row in answer["rows"]:
             node, path = by_name[row["name"]].pop(0)
             out: Dict[str, Any] = {"node": node["id"], "name": node["name"], "type": node["type"],
                                    "points": len(path), "stats": node.get("stats"),
@@ -758,17 +874,21 @@ def rank_passives(metric: str = "CombinedDPS", max_path_cost: int = 3, types: Op
                 out["changes"] = {k: v for k, v in row["change"].items()}
             else:
                 out["error"] = row.get("error")
-            rows.append(out)
+            rows.append(_with_verified(out, row))
         rows.sort(key=lambda r: r.get("per_point" if rank_by == "per_point" else "gain", float("-inf")),
                   reverse=True)
-        return {"source": "Path of Building", "metric": metric, "rank_by": rank_by, "base": base,
-                "candidates": len(trials), "results": rows[:limit] if limit > 0 else rows}
+        result = {"source": "Path of Building", "metric": metric, "rank_by": rank_by, "base": base,
+                  "candidates": len(trials), "results": rows[:limit] if limit > 0 else rows}
+        if "verification" in answer:
+            result["verification"] = answer["verification"]
+        return result
     return _safe(run)
 
 
 @mcp.tool()
 def rank_supports(group: int, metric: str = "CombinedDPS", fields: Optional[List[str]] = None,
-                  config: Optional[Dict[str, Any]] = None, query: str = "", limit: int = 15) -> Dict[str, Any]:
+                  config: Optional[Dict[str, Any]] = None, query: str = "", limit: int = 15,
+                  verify: int = 5) -> Dict[str, Any]:
     """Which support gem helps most when added to a socket group (1-based, as get_build
     lists them): every support PoB knows is tried on its own, one past the group's last slot,
     against the open build as it is now. Supports that change nothing (they do not fit the
@@ -778,6 +898,7 @@ def rank_supports(group: int, metric: str = "CombinedDPS", fields: Optional[List
     by name or tag ("cold", "projectile"). fields / config: as evaluate_many.
     This ranks additions, not replacements: the group's slots are not freed (use
     evaluate_many with a `gems` change for a swap).
+    verify: the best N are re-checked with PoB's full calculation (see evaluate_many).
     """
     def run() -> Dict[str, Any]:
         groups = live_gems.read_skill_groups(Build.loads(_open_xml()))
@@ -794,24 +915,27 @@ def rank_supports(group: int, metric: str = "CombinedDPS", fields: Optional[List
         slot = found["gem_count"] + 1
         keys = list(dict.fromkeys([metric] + list(fields or HEADLINE)))
         trials = [{"name": g["name"], "gems": [{"group": group, "slot": slot, "gem": g["name"]}]} for g in supports]
-        answer = _rank_rows(evaluate_many(trials, fields=keys, config=config), metric)
+        answer = _rank_rows(_evaluate(trials, keys, config, verify=_verify_count(verify, limit),
+                                      score=_changed_score(metric)), metric)
         base = answer["base"]
         rows, failed = [], 0
-        for row in answer["results"]:
+        for row in answer["rows"]:
             if not row.get("ok"):
                 failed += 1
                 continue
             gain = _gain(row, metric)
             if not row["change"]:
                 continue
-            rows.append({"support": row["name"], "gain": gain, "gain_percent": _percent(gain, base[metric]),
-                         "changes": row["change"]})
+            rows.append(_with_verified({"support": row["name"], "gain": gain,
+                                        "gain_percent": _percent(gain, base[metric]), "changes": row["change"]}, row))
         rows.sort(key=lambda r: r["gain"], reverse=True)
         out = {"source": "Path of Building", "metric": metric, "group": group, "base": base,
                "candidates": len(trials), "that_change_something": len(rows),
                "results": rows[:limit] if limit > 0 else rows}
         if failed:
             out["could_not_calculate"] = failed
+        if "verification" in answer:
+            out["verification"] = answer["verification"]
         return out
     return _safe(run)
 
@@ -823,7 +947,7 @@ MAX_RANK_ANOINTS = 400
 @mcp.tool()
 def rank_anoints(metric: str = "CombinedDPS", slot: str = "Amulet", query: str = "",
                  nodes: Optional[List[Any]] = None, fields: Optional[List[str]] = None,
-                 config: Optional[Dict[str, Any]] = None, limit: int = 15) -> Dict[str, Any]:
+                 config: Optional[Dict[str, Any]] = None, limit: int = 15, verify: int = 5) -> Dict[str, Any]:
     """Which anoint helps most: the item in `slot` (default Amulet) is anointed with each
     candidate notable in turn, replacing its current anoint, and measured against the open
     build as it is now. Nothing is changed or saved.
@@ -835,6 +959,7 @@ def rank_anoints(metric: str = "CombinedDPS", slot: str = "Amulet", query: str =
     metric: a PoB stat ("CombinedDPS", "TotalEHP", "Life", ...). query narrows candidates
     by name or stat text ("life", "cold"). nodes: measure only these notables (names or
     ids). fields / config: as evaluate_many. Anoints that change nothing are left out.
+    verify: the best N are re-checked with PoB's full calculation (see evaluate_many).
     """
     def run() -> Dict[str, Any]:
         with Bridge(timeout=60.0) as bridge:
@@ -877,11 +1002,12 @@ def rank_anoints(metric: str = "CombinedDPS", slot: str = "Amulet", query: str =
                              f"\"cold\") or nodes (at most {MAX_RANK_ANOINTS} per call)")
         keys = list(dict.fromkeys([metric] + list(fields or HEADLINE)))
         trials = [{"name": n["name"], "anoint": {"node": n["id"], "slot": slot}} for n in candidates]
-        answer = _rank_rows(evaluate_many(trials, fields=keys, config=config), metric)
+        answer = _rank_rows(_evaluate(trials, keys, config, verify=_verify_count(verify, limit),
+                                      score=_changed_score(metric)), metric)
         base = answer["base"]
         by_name = {n["name"]: n for n in candidates}
         rows, failed = [], []
-        for row in answer["results"]:
+        for row in answer["rows"]:
             if not row.get("ok"):
                 failed.append({"name": row["name"], "error": row.get("error")})
                 continue
@@ -894,12 +1020,14 @@ def rank_anoints(metric: str = "CombinedDPS", slot: str = "Amulet", query: str =
                                      "changes": row["change"]}
             if node.get("recipe"):
                 entry["recipe"] = node["recipe"]
-            rows.append(entry)
+            rows.append(_with_verified(entry, row))
         rows.sort(key=lambda r: r["gain"], reverse=True)
         out.update(base=base, candidates=len(trials), that_change_something=len(rows),
                    results=rows[:limit] if limit > 0 else rows)
         if failed:
             out["could_not_calculate"] = failed[:10]
+        if "verification" in answer:
+            out["verification"] = answer["verification"]
         return out
     return _safe(run)
 
