@@ -12,12 +12,17 @@ by the AI.
 
 * **Import your character from the game** in one step: passive tree, jewels, items,
   skills and quest rewards, straight from your Path of Exile account.
-* **Read any build**: skills, gems, items, passives and every stat PoB calculates.
+* **Read any build**: skills, gems, items, passives and every stat PoB calculates, including each skill's own damage and speed.
 * **Try before you change**: compare gear swaps, gem choices, passives or levels side
-  by side, or ten options at once ranked by DPS, life or anything else.
+  by side, see exactly what differs between two builds, or ten options at once ranked by DPS, life or anything else.
 * **Rank hundreds of options in seconds**: every reachable passive, every support gem,
   every anoint, or up to 1000 custom trials, measured by PoB and sorted by DPS, life or
   any stat. Top picks are re-checked with PoB's full calculation.
+* **Find out what things are worth**: what each equipped item, each mod on an item and
+  each allocated passive adds to your build, ranked by DPS, life or a weighted goal, with
+  limits such as "resistances capped" or "EHP drops at most 5%".
+* **Optimise your passive tree**: spend unspent points or move points elsewhere, and get
+  the best few trees back, each checked with PoB's full calculation and ready to apply.
 * **Answer "what do I need?"**: how much resistance, life or damage a goal takes, what
   closes your resistance and attribute gaps, and how PoB arrived at any number.
 * **See how it holds up**: your build against mapping, boss, pinnacle and uber enemies side
@@ -53,7 +58,7 @@ right-clicking the tray icon lets you exit.
 
 ## Tools
 
-50+ tools in groups: control, build library, open build, compare, rankings, goals and
+60+ tools in groups: control, build library, open build, compare, rankings, tree optimiser, goals and
 gaps, checks, sets, config, character import, build codes and game data, plus ready-made
 workflow prompts. The full list: [docs/tools.md](docs/tools.md).
 
