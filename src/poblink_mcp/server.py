@@ -649,6 +649,7 @@ def _evaluate(trials: List[Dict[str, Any]], fields: Optional[List[str]], config:
                 raise ValueError(f"trial {i}: {exc}") from exc
         with WhatIf(xml, fields=keys, bridge=bridge, config=settings or None) as wi:
             base = dict(wi.base)
+            gap = {k: v for k, v in (getattr(wi, "baseline_gap", None) or {}).items() if k in keys}
             results = wi.eval(lua_trials, dedupe=True)
             if verify:
                 scored = []
@@ -677,6 +678,10 @@ def _evaluate(trials: List[Dict[str, Any]], fields: Optional[List[str]], config:
             row.update(ok=False, error=result.get("error", "PoB could not calculate this trial"))
         rows.append(row)
     answer: Dict[str, Any] = {"source": "Path of Building", "base": base, "trials": len(trials), "rows": rows}
+    if gap:
+        answer["baseline_gap"] = {"note": "PoB's first calculation of the freshly loaded build differed from its "
+                                          "second; every figure here uses the second.",
+                                  "fields": {k: {"first": a, "second": b} for k, (a, b) in gap.items()}}
     if verification is not None:
         full_base = verification["full_base"]
         base_diff = {k: {"fast": base[k], "full": full_base.get(k)} for k in base if not _same(base[k], full_base.get(k))}

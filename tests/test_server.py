@@ -130,6 +130,7 @@ def test_evaluate_many_sends_trials_and_reports_only_changes(monkeypatch):
         def __init__(self, xml, fields=None, bridge=None, config=None):
             seen.update(fields=fields, config=config)
             self.base = {"Life": 100.0, "TotalDPS": 10.0}
+            self.baseline_gap = {"TotalDPS": [9.0, 10.0]}
 
         def __enter__(self):
             return self
@@ -155,6 +156,7 @@ def test_evaluate_many_sends_trials_and_reports_only_changes(monkeypatch):
     assert [row["index"] for row in out["results"]] == [3, 1, 2]
     assert out["results"][1]["change"] == {"TotalDPS": {"after": 15.0, "change": 5.0}}
     assert out["results"][0]["same_as"] == 1
+    assert out["baseline_gap"]["fields"] == {"TotalDPS": {"first": 9.0, "second": 10.0}}
     assert out["results"][2] == {"index": 2, "ok": False, "error": "no node"}
 
 

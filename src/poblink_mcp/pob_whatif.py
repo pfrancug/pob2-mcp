@@ -43,6 +43,9 @@ class WhatIf:
         self.id: str = reply["session"]
         self.base: dict[str, float] = reply.get("base") or {}
         self.points_used: int | None = reply.get("points_used")
+        #: numbers PoB's first calculation of the freshly loaded build had different from
+        #: the second (the baseline): ``{field: [first, second]}``, empty when none
+        self.baseline_gap: dict[str, list[float]] = reply.get("baseline_gap") or {}
         #: PoB's own point accounting: normal_used/normal_max (quest points included),
         #: weapon_set_used/weapon_set_max, ascendancy_used/ascendancy_max
         self.points: dict = reply.get("points") or {}

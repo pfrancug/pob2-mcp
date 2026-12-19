@@ -599,6 +599,25 @@ local function wiCalculator(sess)
   sess.attrCache = nil
 end
 
+-- A freshly loaded build can settle on its second calculation (PoB's own first pass
+-- may run before skill parts, conditions or minion data exist). The session's
+-- baseline is the second pass; `gap` lists every number the first pass had
+-- different, as { field = { first, second } }, so noise is reported, never hidden.
+local function wiSettle(sess)
+  local first = sess.base
+  sess.bm.calcsTab:BuildOutput()
+  wiCalculator(sess)
+  local gap
+  for k, v in pairs(sess.base) do
+    local a = first[k]
+    if type(v) == "number" and type(a) == "number" and math.abs(v - a) > 1e-9 * math.max(1, math.abs(v)) then
+      gap = gap or {}
+      gap[k] = { a, v }
+    end
+  end
+  sess.baselineGap = gap
+end
+
 -- Gems are found by the id PoB saves in a build (gameId), which for most supports is
 -- not the key of data.gems; an index by gameId is built on first use.
 local gemsByGameId
@@ -809,10 +828,11 @@ function handlers.wi_open(req)
     bm.calcsTab:BuildOutput()
   end
   wiCalculator(sess)
+  wiSettle(sess)
   M.sessions[id] = sess
   restoreVisible(visible)
   local used, ascUsed = bm.spec:CountAllocNodes()
-  return { session = id, base = pickFields(sess.base, req.fields), points_used = used, points = wiPoints(bm),
+  return { session = id, base = pickFields(sess.base, req.fields), baseline_gap = sess.baselineGap, points_used = used, points = wiPoints(bm),
            ascendancy_points_used = ascUsed, groups = wiGroups(bm), main_group = bm.mainSocketGroup }
 end
 

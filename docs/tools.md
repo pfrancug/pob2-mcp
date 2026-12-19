@@ -105,6 +105,10 @@ full) and the full numbers' `change`. The answer's `verification` says how many 
 checked and how many differ, whether the build's own numbers agree (`base_matches`), and
 a plain-language `note`. When they disagree, trust the full numbers.
 
+A freshly loaded build can settle on PoB's second calculation. Every figure uses that
+second calculation as the baseline; if the first one differed, the answer carries
+`baseline_gap` with the first and second value of each field that moved.
+
 ## Rankings (the open build is not touched)
 
 Built on `evaluate_many`: every candidate is measured on its own against the build as it
