@@ -1,0 +1,97 @@
+# Optimise and plan
+
+[← All tools](../tools.md) · [Setup and build library](setup.md) · [The open build](build.md) · [Compare and check](compare.md) · [Rankings](rankings.md) · **Optimise and plan** · [Game data](game-data.md)
+
+Optimise the tree or the whole build, plan leveling, and play support.
+
+## Optimise the passive tree (the open build is not touched)
+
+| Tool | Does |
+|---|---|
+| `optimize_tree(metric="CombinedDPS", goals=None, limits=None, points=None, respec=0, require=None, avoid=None, keep=None, max_path_cost=4, types=None, candidates=3, fields=None, apply=0, max_seconds=120)` | Finds a better passive tree and returns the best few, each with a change list ready for `edit_build`. Every passive within `max_path_cost` points is measured with its whole path; the path with the best gain per point that keeps the `limits` is allocated in a hidden copy, and the search repeats until the points run out or nothing gains. `points` is how many more points the tree may use than now (default: the unspent points PoB counts; more plans ahead). With `respec` (a number of points) it also takes back weak allocated passives, with any passive that would lose its connection, and spends the points elsewhere while that gains. `require` lists passives the tree must have (their paths come first and count against `points`), `avoid` passives never to take (every passive of that name), `keep` allocated passives a respec must leave. `types` limits what a step aims for and a respec may take back (default Normal, Notable, Keystone). Quest reward passives are never taken or taken back (they are free; `build_warnings` lists the ones missing). The configuration is never changed. `apply` is a result rank (1 = the best): that result is put into the open build right away, as `edit_build` would (not saved, one `undo_edit` step), and PoB's numbers before and after come back under `applied`. Default 0 changes nothing. |
+
+`metric`, `goals` and `limits` work as in the ranking tools. Each further candidate starts
+from a different first notable or keystone, so the answer offers different trees (with
+only `respec` and no points to spend there is one). Every tree is then checked with PoB's
+full calculation of the build with its change list applied, the same numbers `edit_build`
+reports; a tree that comes out worse loses its last steps until it is better
+(`dropped_steps`), and a tree that is not better or breaks a limit is left out.
+
+Each result has `changes` (deallocate, allocate and the attribute chosen for each new
+Attribute passive: pass it to `edit_build` as is), `points` (net points it uses), `gain`
+and `gain_percent` (or `score` with goals), `change` (every stat that moved, before and
+after), `stats` (all reported stats after), `steps` in the order the search took them
+(`take`, `points`, and `give_up` for a respec swap) and `taken_back` (passives it
+removes). The answer also has `base`, `points` (`available`, `unspent_now`, `respec`) and
+`trials`. The search stops after `max_seconds` and says so (`stopped_early`); spending
+30 points takes about 30 to 40 s per candidate, a few points a few seconds. Apply a result
+with `edit_build`, then `get_stats` to confirm; `undo_edit` puts it back.
+
+## Optimise the whole build (the open build is not touched)
+
+| Tool | Does |
+|---|---|
+| `optimize_build(metric="CombinedDPS", goals=None, limits=None, parts=None, points=None, respec=0, require=None, avoid=None, keep=None, max_path_cost=4, types=None, groups=None, slots=None, keep_requirements=true, protect_defences=true, exclude=None, candidates=3, fields=None, apply=0, craft_roll=None, max_seconds=180)` | Improves passives, support gems and items together, one swap at a time, and returns the best few builds, each with one change list ready for `edit_build`. `parts` picks what it may change (default all): `passives` (spend points, or move them with `respec`, as `optimize_tree`), `gems` (replace one support in a socket group with another; groups keep their size, and a support the build already uses is not offered again), `uniques` (a unique item PoB knows in the helmet, body armour, gloves, boots, belt, amulet or ring slots; uniques above the character's level are skipped), `anoints` (an amulet anoint PoB's Anoint button offers), `spares` (an item the build stores but does not wear, in each slot PoB lets it go, weapons included; items above the character's level are skipped; the change is an `equip` by item id, so the item it replaces stays stored) and `crafts` (one more mod on a worn magic or rare item that is not corrupted: each mod group PoB's affix list allows on that base, at the best tier the item level and character level allow, stats the item already has left out; one craft per item). When PoB does not know which of an item's mods are prefixes or suffixes, a craft step says `check_open_affix`: check in game that the item has room. `craft_roll` is where a crafted mod rolls in its range, 0 (lowest) to 1 (highest); default PoB's own default affix quality setting. `groups` limits which socket groups' supports may change, `slots` which item slots get uniques, spares and crafts, `exclude` names supports and uniques never to suggest (lineage supports or uniques you cannot get). `points`, `respec`, `require`, `avoid`, `keep`, `max_path_cost` and `types` work as in `optimize_tree`; with no unspent points and no `respec` the tree is left alone. The configuration is never changed. `apply` is a result rank (1 = the best): that result is put into the open build right away, as `edit_build` would (not saved, one `undo_edit` step), and PoB's numbers before and after come back under `applied`. Default 0 changes nothing. |
+
+`metric`, `goals` and `limits` work as in the ranking tools. Two sets of limits are on by
+default: `keep_requirements` keeps Strength, Dexterity and Intelligence at what the gems
+and items need and Spirit not over-reserved; `protect_defences` keeps elemental
+resistances capped and TotalEHP from dropping more than 10%, so a damage search does not
+trade the build's defences for damage. A limit the build already breaks (a resistance
+below its cap now) only may not get worse. Turn either off to search on your own
+`limits` alone; they are listed under `objective`.
+
+First every candidate is measured once against the build as it is (each support added to
+each group, each unique in each slot, each anoint) and the best few of each are kept.
+Then the search makes the gem or item swap with the largest gain that keeps the limits,
+one at a time, until none gains; then the passive search spends the points; then gems and
+items again. Each further candidate does without the biggest swap of every earlier one
+(`without`), so it is a real alternative rather than the same build in another order.
+Every build is then checked with PoB's full calculation of the build with its change list
+applied; one that comes out worse loses its last steps until it is better
+(`dropped_steps`), and one that is not better or breaks a limit is left out.
+
+Each result has `changes` (deallocate, allocate, attributes, `replace_gem` and `item`
+changes: pass it to `edit_build` as is), `points`, `gain` and `gain_percent` (or `score`
+with goals), `change` (every stat that moved, before and after), `stats`, `steps` in the
+order the search took them (`part` gem with `replace` and `with`; unique, anoint, spare or
+craft with `slot`, `item` and `replaces`, a spare also with `item_id`, a craft also with
+`mod` and `affix`; or passive with `take`), `taken_back` and, for later candidates,
+`without`. The answer also has `base`, `measured` (how many supports, uniques, anoints,
+spares and crafts were tried, and all trials), `craft_roll` when crafts were tried, `points`, `notes` (a part that could not be
+searched, and why) and `stopped_early` when the time ran out. A level 66 build with two
+socket groups takes about 2 minutes for three candidates. Apply a result with
+`edit_build`, then `get_stats` to confirm; `undo_edit` puts it back.
+
+## Leveling plan (the open build is not touched)
+
+| Tool | Does |
+|---|---|
+| `leveling_plan(metric="CombinedDPS", goals=None, checkpoints=None, gems=true, items=true, fields=None, max_seconds=180)` | The order to take the open build's passives in while leveling, the character level PoB says each step needs, and PoB's numbers at earlier levels. Class start, ascendancy, weapon-set and quest reward passives are not ordered; they stay as in the build at every checkpoint. `metric` or weighted `goals` (as in the ranking tools) decide what a passive is worth. `checkpoints` are the character levels to show (default 10, 20, ... 90; those below the build's level, plus its level). `gems=true` puts each gem at the highest of its levels (up to the build's own) the character can use at a checkpoint and switches off a gem whose level 1 needs more; `items=true` takes off items that need a higher level (without a weapon a weapon skill shows little or no damage, and the checkpoint says so); `items=false` keeps the build's gear. `fields` are the stats per checkpoint. |
+
+How the order is found: in a hidden copy the finished tree is taken apart, each time
+removing the branch that loses least per point (an end passive and the travel passives
+only it needs, whole or cut short), measured with PoB's fast calculator at the build's own
+level with its own gear and gems. Read backwards, that is the order to allocate: the
+branch worth most per point first, each from the tree outwards, so every step keeps the
+tree connected. Passives that cost a point but give the metric nothing still appear when
+something worth more lies behind them. The steps are then taken in that order and, after
+each, PoB's own "Required Level" for that many points is read (the one in its top bar,
+with quest points per act and extra points). A checkpoint gets every step whose required
+level it meets and is PoB's full calculation of a fresh copy at that level.
+
+Returns `order` (each step: `passives`, `required_level`, `points_used` and
+`gain_per_point`, or `score_per_point` with goals, as measured when the branch was taken
+out), `checkpoints` (`level`, `steps`, `points_used`, `new_passives` since the last
+checkpoint, `stats`, `gems_lowered`, `gems_off`, `items_off` and a `note` when the weapon
+is off), `gems` (per gem: `usable_from`, the level its level 1 needs, and
+`build_level_from`, the level its build level needs), `items` (each item's level
+requirement), `kept` (passives not ordered), `taken_first` (passives that passives which
+stay depend on, taken before step 1) and `notes`. A level 66 build takes about 30 s.
+
+## Party play (support builds and the Party tab)
+
+| Tool | Does |
+|---|---|
+| `party_export(build="open")` | What a build gives its party, as PoB exports a support character ("Export Support" in the Import/Export tab): `buffs` (each aura, curse, mark, warcry and link skill with PoB's effect as a percent), `curse_limit`, and `sections`, the text PoB writes for each part (party member stats, auras, curses, warcries, link skills, enemy conditions and enemy modifiers). `build` is "open", a path in PoB's build folder, or a build code or link. Nothing is changed. |
+| `party_apply(support="", apply=false, clear=false, fields=None)` | Puts a support build into the open build's Party tab and shows PoB's numbers before and after (its full calculation, Party tab effects included). `support` is a path in PoB's build folder, or a build code or link; what it gives replaces whatever the Party tab imported before, like PoB's Party tab import with "All" and Append off. `clear=true` empties the Party tab instead. `apply=false` (default) only measures on a hidden copy; `apply=true` puts it into the open build (not saved) with one `undo_edit` step. Returns `buffs`, `party_before` and `party_after` (the Party tab's sections) and `stats`. |

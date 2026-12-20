@@ -1,0 +1,77 @@
+# Compare and check
+
+[← All tools](../tools.md) · [Setup and build library](setup.md) · [The open build](build.md) · **Compare and check** · [Rankings](rankings.md) · [Optimise and plan](optimise.md) · [Game data](game-data.md)
+
+Try changes side by side on a hidden copy, find what closes your gaps, and check the build.
+
+## Compare (the open build is not touched)
+
+| Tool | Does |
+|---|---|
+| `compare_changes(changes, fields=None)` | PoB calculates a hidden copy of the open build with the changes applied; returns before, after, change and change in percent per stat. |
+| `compare_options(options, fields=None, sort_by="")` | Several alternatives at once, `{"name": [changes], ...}`; each calculated on a hidden copy, best first by `sort_by`. |
+| `compare_builds(a, b="open", fields=None, differences=true)` | Two builds side by side; each is a library path or `"open"`. PoB's numbers per stat, plus what differs between them (the `diff_builds` answer; `differences=false` leaves it out). |
+| `diff_builds(a, b="open")` | What differs between two builds in plain terms, without calculating: class, level and main skill, items per slot (name, base and modifier lines only in one of them), allocated passives only in `a` or only in `b` (with names), gem differences per socket group (groups are paired by the gems they share; added, removed, level, quality, enabled), and Configuration differences. Empty sections are left out; `identical` says when nothing differs. Nothing is changed. |
+| `evaluate_many(trials, fields=None, config=None, sort_by="", limit=0, verify=0, goals=None, limits=None)` | Many independent changes to the open build in one call, using PoB's fast calculator (about 5 ms per passive, 9 ms per gem swap). Each trial is measured on its own against the build as it is; nothing is changed or saved. Up to 1000 trials. PoB works through them a few milliseconds per frame, so its window keeps responding while they run. |
+
+`evaluate_many` trials. Each needs at least one change:
+
+| Key | Meaning |
+|---|---|
+| `name` | Label echoed back with the result. |
+| `allocate`, `deallocate` | Passive node ids to add or remove (ids from `find_passives` or `passive_path`). Removing a passive also removes every passive that would lose its connection to the tree, as PoB does when you click it off; those are listed in the trial's `orphaned` (id and name). A passive that is not allocated cannot be removed: that trial fails with the reason. |
+| `attributes` | `{"node id": "Strength" \| "Dexterity" \| "Intelligence"}` for an added Attribute node; without it PoB's own default (Strength) applies. |
+| `gems` | `[{"group": 1, "slot": 2, "gem": "Spark", "level": 18}]`: put that gem in the socket group slot (1-based; one past the end adds; `"gem": null` removes). `level` is optional. |
+| `new_groups` | `[["Spark", "Added Cold Damage"]]`: add socket groups made of these gems; `gems` in the same trial can address them as the next group numbers. |
+| `item` | `{"slot": "Helmet", "text": "<item text>"}`: replace the item in that slot. |
+| `remove_item` | A slot name such as `"Helmet"` or `"Ring 1"`: measure the build with that slot empty (equipment or jewel socket). The slot must hold an item. Not together with `item` or `anoint`. |
+| `anoint` | A notable's name or node id, or `{"node": ..., "slot": "Amulet"}`: anoint the item in that slot (default Amulet) with that notable, replacing its current anoint, the way PoB's Anoint button does. Not together with `item`. |
+| `mods` | `["+100 to maximum Life", "20% increased Spell Damage"]`: add these modifier lines, the way PoB's Configuration tab "Custom Modifiers" adds them. A line PoB does not understand is refused with the reason. Each such trial rebuilds PoB's calculator (about 25 ms). |
+
+`fields` are PoB stat names (default: the `get_stats` headline list). `config` is
+`{"var": value}` Configuration options used for the measurement only (checked like
+`set_config`, e.g. `{"enemyIsBoss": "None"}`). The answer holds the current numbers
+(`base`) and, per trial, only the stats that differ from it (`change`: the new value and
+the difference), best first when `sort_by` names a stat. A trial PoB cannot calculate
+has `ok: false` and the reason. Trials on passives PoB treats as identical share one
+result (`same_as` gives the first trial's index).
+
+`verify=N` re-checks the first N trials (the best N when `sort_by` is given; at most 25)
+with PoB's full calculation, the one behind its sidebar: each change is made for real in
+a fresh hidden copy of the build, which takes about half a second per trial. Each
+re-checked trial gets `verified`: `matches: true` when the full numbers agree with the
+fast ones, otherwise `matches: false`, the stats that differ (`differences`, fast and
+full) and the full numbers' `change`. The answer's `verification` says how many were
+checked and how many differ, whether the build's own numbers agree (`base_matches`), and
+a plain-language `note`. When they disagree, trust the full numbers.
+
+`goals` and `limits` rank by more than one stat; see [Goals and limits](rankings.md#goals-and-limits)
+below. With `goals`, trials come best first by `score` (give `sort_by` or `goals`, not
+both).
+
+A freshly loaded build can settle on PoB's second calculation. Every figure uses that
+second calculation as the baseline; if the first one differed, the answer carries
+`baseline_gap` with the first and second value of each field that moved.
+
+## Goals and gaps (the open build is not touched)
+
+| Tool | Does |
+|---|---|
+| `solve_for(metric, target, modifier, at_most=false, max_amount=10000, fields=None, config=None, verify=true)` | How much of a modifier the build needs to reach a goal: the smallest whole amount of `modifier` at which PoB's `metric` reaches `target`. `modifier` is a modifier line with `#` where the amount goes (`"+#% to Fire Resistance"`, `"+# to maximum Life"`, `"#% increased Projectile Damage"`), added like a Custom Modifier. `target` is a number, or another stat name to compare with at the same amount (`metric="Str", target="ReqStr"`). `at_most` turns the goal into "at most" (for costs). Returns `amount`, `line` (the modifier with the amount filled in), PoB's numbers there (`stats`, `change`) and at one less (`one_less`); `already_met` when nothing is needed; `reachable: false` with the numbers at `max_amount` when even that is not enough; a note when PoB's numbers fall again at larger amounts. Takes a few seconds. |
+| `fix_gaps(gaps=None, max_path_cost=3, passives=3, config=None, verify=true)` | What closes the build's gaps: resistances below their cap, Strength, Dexterity or Intelligence below what its gems and items need, and Spirit, Mana or Life reserved past zero. Per gap PoB shows: `problem` in plain words, `modifier` (the smallest amount of "+#% to Fire Resistance", "+# to Strength", "+# to Spirit", ... that closes it, as `solve_for` finds it: what an item, rune or other source must add, with the other headline stats it moves), and `passives`: unallocated Normal and Notable passives within `max_path_cost` points whose whole path helps most per point (attribute nodes set to the attribute needed), how far each gets (`after`), whether it closes the gap (`closes`) and the other headline stats it moves. `together` gives "+#% to all Elemental Resistances" or "+# to all Attributes" when two or more such gaps are open. `gaps` picks any of fire, cold, lightning, chaos, strength, dexterity, intelligence, spirit, mana, life (default all). About 10 to 20 s. |
+
+With `verify` (the default), each modifier answer and the amount one below it are
+re-checked with PoB's full calculation (`verified.matches`). When the two calculations
+disagree, the full one decides: `amount` is then the full calculation's answer and
+`fast_amount` the fast one's. In `fix_gaps` the best passive of each gap is re-checked
+too.
+
+## Checks (the open build is not touched)
+
+| Tool | Does |
+|---|---|
+| `build_warnings()` | What PoB itself flags: the lines of its red "Warnings" badge (unmet Strength, Dexterity or Intelligence requirements, too many points, negative unreserved Life, Mana or Spirit, damage over the game limit, jewel and socket limits), PoB's own numbers for each resistance (value, how much is missing to the cap, how much is over it) and each reservation pool (total, unreserved, reserved), `quest_rewards` (PoB's quest reward passives, whether each is taken and, for pick-one rewards, the options and the one chosen), and `attention`: the resistances below their cap, the over-reserved pools and the quest reward passives not taken, in plain words. |
+| `explain_stat(stat="", minion=false, limit=6, max_rows=40)` | How PoB arrived at a number, from its Calcs tab: the rows that show the stat (`stat` is a stat name as `get_stats` returns it, e.g. `Life`, `FireResist`, `CritChance`, `TotalDPS`; plain words such as "crit chance" match row labels), each with the value PoB displays and the breakdown PoB shows when you hover it: formula lines, per-source tables and the modifiers with their value, notes and source (item, passive, gem, base). With no match, `available` lists the Calcs tab's rows and their stat names. `minion` explains the minion. It explains the skill selected in the Calcs tab (`calcs_skill`); a note says when that differs from the sidebar's main skill. |
+| `evaluate_scenarios(scenarios=None, fields=None)` | The build measured against different enemies, side by side. Default: PoB's enemy presets `mapping` (not a boss), `boss`, `pinnacle` and `uber`. A scenario can be any `{"var": value}` set of Configuration options (checked like `set_config`). Returns the stats per scenario and how each differs from the first (`vs_first`). The build and its configuration are not changed. |
+| `audit_config(limit=80)` | What the Configuration tab assumes: every option that differs from PoB's default (value and default, grouped by section) and the enemy options with the value PoB applies, so a number is not read without knowing what it was measured against. |
+| `analyze_build(metric="CombinedDPS", top=3, config=None)` | One-call report on the open build from `build_warnings`, `fix_gaps`, `rank_items`, `rank_allocated` and `evaluate_scenarios`, condensed, with PoB's own numbers only. `warnings`: PoB's red-badge lines and what is below its cap. `gaps`: each problem with what closes it (`fix_with_gear`: the smallest modifier an item or rune must add; `fix_with_passives`: the best unallocated path, whether it closes the gap and what else it moves) and a `why`. `weakest_items` and `wasted_passives`: the `top` equipped items and allocated passives worth least, ranked by damage (`metric`) and `TotalEHP` weighted equally (`worth` is that score), re-checked with PoB's full calculation, each with a `why` (what the build changes by without it, or that nothing PoB reports changes, so the point is wasted). `scenarios`: `metric` and TotalEHP against PoB's mapping, boss, pinnacle and uber enemies. A part PoB cannot answer is listed under `could_not_answer` with the reason. The open build is not changed; about 20 to 40 s. |
