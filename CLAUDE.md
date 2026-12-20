@@ -1,7 +1,7 @@
 # CLAUDE.md
 
 Guide for agents working on this code. User-facing docs: `README.md` and
-`docs/tools.md` (tools only, no internals). Open work is in `docs/todo.md`, a local
+`docs/tools.md` with one page per group in `docs/tools/` (tools only, no internals). Open work is in `docs/todo.md`, a local
 file that is never committed and never mentioned in other docs.
 
 ## Rules

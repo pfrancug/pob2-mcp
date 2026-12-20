@@ -8,7 +8,7 @@ Try changes side by side on a hidden copy, find what closes your gaps, and check
 
 | Tool | Does |
 |---|---|
-| `compare_changes(changes, fields=None)` | PoB calculates a hidden copy of the open build with the changes applied; returns before, after, change and change in percent per stat. |
+| `compare_changes(changes, fields=None)` | PoB calculates a hidden copy of the open build with the changes applied ([change shapes](build.md#change-shapes-for-edit_build-and-compare_changes)); returns before, after, change and change in percent per stat. |
 | `compare_options(options, fields=None, sort_by="")` | Several alternatives at once, `{"name": [changes], ...}`; each calculated on a hidden copy, best first by `sort_by`. |
 | `compare_builds(a, b="open", fields=None, differences=true)` | Two builds side by side; each is a library path or `"open"`. PoB's numbers per stat, plus what differs between them (the `diff_builds` answer; `differences=false` leaves it out). |
 | `diff_builds(a, b="open")` | What differs between two builds in plain terms, without calculating: class, level and main skill, items per slot (name, base and modifier lines only in one of them), allocated passives only in `a` or only in `b` (with names), gem differences per socket group (groups are paired by the gems they share; added, removed, level, quality, enabled), and Configuration differences. Empty sections are left out; `identical` says when nothing differs. Nothing is changed. |
