@@ -2,12 +2,13 @@
 
 # pob2-mcp
 
-**Path of Building for your AI agent.**<br>
+**Path of Building 2 for your AI agent.**<br>
 Ask in plain words. Get answers in Path of Building's own numbers.
 
 [![Release](https://img.shields.io/github/v/release/pfrancug/pob2-mcp?style=flat-square&color=2ea44f)](https://github.com/pfrancug/pob2-mcp/releases/latest)
 [![Build](https://img.shields.io/github/actions/workflow/status/pfrancug/pob2-mcp/release.yml?style=flat-square&label=build)](https://github.com/pfrancug/pob2-mcp/actions/workflows/release.yml)
-[![Path of Building PoE2](https://img.shields.io/badge/Path_of_Building_PoE2-0.27-c97a28?style=flat-square)](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2)
+[![Path of Exile 2](https://img.shields.io/badge/Path_of_Exile_2-1.0-a8282a?style=flat-square)](https://pathofexile2.com)
+[![Path of Building 2](https://img.shields.io/badge/Path_of_Building_2-0.27-c97a28?style=flat-square)](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2)
 [![MCP](https://img.shields.io/badge/MCP-65_tools-8a5cf6?style=flat-square)](docs/tools.md)
 [![Platform: Windows](https://img.shields.io/badge/platform-Windows-0078d4?style=flat-square&logo=windows&logoColor=white)](#quick-start)
 [![Licence](https://img.shields.io/github/license/pfrancug/pob2-mcp?style=flat-square&color=blue)](LICENSE)
@@ -27,6 +28,10 @@ Ask in plain words. Get answers in Path of Building's own numbers.
 Your agent opens the build in the Path of Building you already use, tries the change
 and answers with **PoB's own calculation**. The AI never estimates a number.
 
+> [!IMPORTANT]
+> Made for **Path of Exile 2 version 1.0** and **Path of Building 2** (Path of Building Community for PoE2, 0.27 or newer).
+> It does not work with Path of Exile 1, the original Path of Building, or builds from earlier PoE2 leagues.
+
 ## Features
 
 | Feature | What your agent can do |
@@ -42,7 +47,7 @@ and answers with **PoB's own calculation**. The AI never estimates a number.
 
 ## Quick start
 
-> Needs Windows and [Path of Building Community (PoE2)](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2).
+> Needs Windows and [Path of Building 2](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2) (Path of Building Community for PoE2).
 
 1. Download **`pob2-mcp.exe`** from the [latest release](https://github.com/pfrancug/pob2-mcp/releases/latest) and run it.
 2. Click **Inject** to connect Path of Building. PoB restarts once.
@@ -63,5 +68,5 @@ Everything runs on your computer. Your builds never leave it unless you ask your
 
 ## Licence
 
-[GPL-3.0](LICENSE) © 2026 Piotr Francug. Formerly PoBLink.<br>
+[GPL-3.0](LICENSE) © 2026 Piotr Francug.<br>
 <sub>Not affiliated with or endorsed by Grinding Gear Games or the Path of Building Community.</sub>
