@@ -29,7 +29,7 @@ and answers with **PoB's own calculation**. The AI never estimates a number.
 
 ## Features
 
-| | |
+| Feature | What your agent can do |
 |---|---|
 | 📥 **Import** | Your character straight from your PoE account, or any build code or link (poe.ninja, pobb.in, Maxroll). |
 | ⚖️ **Compare** | Gear, gems, passives and levels side by side, or two whole builds diffed. |
