@@ -63,8 +63,13 @@ Targets Path of Building for Path of Exile 2 ("Path of Building 2", 0.27+) and P
 * **PoB 0.27 specifics.** Quest rewards are tree nodes (`isQuestReward`, `isFreeAllocate`:
   free, standing alone); they are left out of `wi_tree` and stay fixed in `wi_links`. Seven
   are pick-one (`isMultipleChoiceVariant`), saved as `<Overrides><VariantOverride>` and
-  set by `edit_build`'s `choose` change. Master at Arms nodes with `isOnlyWeaponSet` are
-  refused by `allocate`. Charm slots are 1 to 6.
+  set by `edit_build`'s `choose` change. Charm slots are 1 to 6.
+* **Weapon-set passives.** A spec lists them in `<WeaponSet1..3 nodes>` (they are also in
+  `nodes`); PoB's calculator reads `node.allocMode`. `allocate` with `weapon_set` mirrors
+  `PassiveSpec:AllocNode` (ascendancy passives, keystones, jewel sockets stay in the main
+  tree; `look_weapon_set` says which). The 7 Master at Arms `isOnlyWeaponSet` passives are
+  also `isFreeAllocate` and need a weapon set; one per parent and set. In `wi_eval` a
+  trial's `alloc_mode` sets `allocMode` on the added nodes around the calculation.
 * **Plugin** (`lua/plugin/main.lua`): the "pob2-mcp" button in PoB's build tab (status,
   on/off, build summary).
 * **Python** (`src/pob2_mcp`):

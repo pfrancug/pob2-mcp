@@ -806,3 +806,53 @@ def test_weapon_set_only_passives_are_refused(minimal_xml):
 
     with pytest.raises(ValueError, match="weapon set"):
         server._apply_changes(Build.loads(minimal_xml), [{"type": "allocate", "nodes": [5, 77]}], _QuestBridge())
+
+
+class _WeaponSetBridge:
+    """PoB's answers for weapon-set passives: 5 normal, 6 a keystone, 77/78 weapon-set-only
+    siblings under parent 70."""
+    NODES = {5: {"can_weapon_set": True}, 6: {"can_weapon_set": False},
+             77: {"can_weapon_set": True, "only_weapon_set": True, "parents": [70]},
+             78: {"can_weapon_set": True, "only_weapon_set": True, "parents": [70]}}
+
+    def request(self, command, **params):
+        if command == "look_quests":
+            return {"quest_rewards": [], "weapon_set_only": [{"id": 77, "name": "A"}, {"id": 78, "name": "B"}]}
+        assert command == "look_weapon_set"
+        return {"weapon_set_count": 2, "nodes": [
+            {"id": i, "exists": i in self.NODES, "name": f"n{i}", **self.NODES.get(i, {})} for i in params["ids"]]}
+
+
+def test_allocate_into_a_weapon_set_writes_pobs_weapon_set_lists(minimal_xml):
+    from pob2_mcp.api import Build
+
+    build = Build.loads(minimal_xml)
+    done = server._apply_changes(build, [{"type": "allocate", "nodes": [5, 6], "weapon_set": 1}], _WeaponSetBridge())
+    assert done[0]["in_weapon_set"] == [5] and done[0]["main_tree"] == [6]
+    assert build.tree.weapon_sets() == {5: 1}
+    assert '<WeaponSet1 nodes="5"/>' in build.serialize()
+    server._apply_changes(build, [{"type": "weapon_set", "nodes": [5], "weapon_set": 2}], _WeaponSetBridge())
+    assert build.tree.weapon_sets() == {5: 2} and "WeaponSet1" not in build.serialize()
+    with pytest.raises(ValueError, match="main tree"):
+        server._apply_changes(build, [{"type": "weapon_set", "nodes": [6], "weapon_set": 1}], _WeaponSetBridge())
+    with pytest.raises(ValueError, match="no weapon set 3"):
+        server._apply_changes(build, [{"type": "allocate", "nodes": [5], "weapon_set": 3}], _WeaponSetBridge())
+    server._apply_changes(build, [{"type": "deallocate", "nodes": [5]}])
+    assert build.tree.weapon_sets() == {} and "WeaponSet" not in build.serialize()
+
+
+def test_a_weapon_set_only_passive_replaces_its_sibling_in_the_same_set(minimal_xml):
+    from pob2_mcp.api import Build
+
+    build = Build.loads(minimal_xml)
+    server._apply_changes(build, [{"type": "allocate", "nodes": [77], "weapon_set": 1}], _WeaponSetBridge())
+    server._apply_changes(build, [{"type": "allocate", "nodes": [78], "weapon_set": 2}], _WeaponSetBridge())
+    done = server._apply_changes(build, [{"type": "allocate", "nodes": [78], "weapon_set": 1}], _WeaponSetBridge())
+    assert done[0]["replaced"] == [77]
+    assert build.tree.weapon_sets() == {78: 1} and not build.tree.is_allocated(77)
+
+
+def test_weapon_set_trials_reach_the_bridge_as_alloc_mode():
+    assert server._lua_trial(None, 1, {"allocate": [5], "weapon_set": 2}) == {"add": [5], "alloc_mode": 2}
+    with pytest.raises(ValueError, match="1, 2 or 3"):
+        server._lua_trial(None, 1, {"allocate": [5], "weapon_set": 4})

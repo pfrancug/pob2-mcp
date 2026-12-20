@@ -7,7 +7,7 @@
 -- Loaded by bridge.lua, which passes its handler table in:
 --   dofile(".../lua/lookup.lua")(handlers)
 -- Commands: look_gems | look_gem | look_uniques | look_mods | look_passives |
---           look_path | look_route | look_anoints | look_spares | look_crafts | look_spectres | look_spectre | look_config | look_quests | look_warnings | look_breakdown | set_list | set_switch | code_encode | code_decode | code_site
+--           look_path | look_route | look_anoints | look_spares | look_crafts | look_spectres | look_spectre | look_config | look_quests | look_weapon_set | look_warnings | look_breakdown | set_list | set_switch | code_encode | code_decode | code_site
 ------------------------------------------------------------------------------
 
 return function(handlers)
@@ -946,6 +946,37 @@ function handlers.look_quests(_req)
     end
   end
   return { quest_rewards = questRewards(bm), weapon_set_only = only }
+end
+
+-- Can these passives go into a weapon set? PoB's AllocNode keeps ascendancy passives (other
+-- than isOnlyWeaponSet ones), keystones and jewel sockets in the main tree, and its loader
+-- would put them anywhere a file says, so the edit tools ask first.
+function handlers.look_weapon_set(req)
+  local bm = buildMode()
+  if not bm or not bm.spec then error("no build is open in PoB", 0) end
+  local out = {}
+  for _, raw in ipairs(req.ids or {}) do
+    local id = tonumber(raw)
+    local node = id and bm.spec.nodes[id]
+    if not node then
+      out[#out + 1] = { id = id or raw, exists = false }
+    else
+      local mainOnly = (node.ascendancyName ~= nil and not node.isOnlyWeaponSet) or node.type == "Keystone"
+          or node.type == "Socket" or node.containJewelSocket == true or node.type == "ClassStart"
+          or node.type == "AscendClassStart" or (node.isFreeAllocate and not node.isOnlyWeaponSet)
+      -- a weapon-set-only passive hangs off a parent; PoB keeps one of them per parent and set
+      local parents = {}
+      if node.isOnlyWeaponSet then
+        for _, other in ipairs(node.linked or {}) do
+          if not other.isOnlyWeaponSet then parents[#parents + 1] = other.id end
+        end
+      end
+      out[#out + 1] = { id = id, exists = true, name = node.dn or node.name, allocated = node.alloc == true,
+                        weapon_set = node.allocMode or 0, only_weapon_set = node.isOnlyWeaponSet == true,
+                        can_weapon_set = not mainOnly, parents = parents }
+    end
+  end
+  return { nodes = out, weapon_set_count = bm.itemsTab:GetWeaponSetCount() }
 end
 
 function handlers.look_warnings(_req)

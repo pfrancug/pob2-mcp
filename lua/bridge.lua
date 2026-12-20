@@ -27,7 +27,7 @@
 local M = {
   host = "127.0.0.1",
   port = 49571,
-  version = "1.28",
+  version = "1.29",
   clients = {},
   enabled = true,
   projectDir = "",
@@ -775,6 +775,15 @@ local function wiAttrNode(sess, spec, node, attr)
 end
 
 -- attrs: optional { [nodeId] = "Strength"|"Dexterity"|"Intelligence" } for added Attribute nodes
+-- Can PoB put this passive into a weapon set? Its AllocNode keeps ascendancy passives
+-- (other than weapon-set-only ones), keystones and jewel sockets in the main tree.
+local function wiWeaponSetEligible(node)
+  if node.isOnlyWeaponSet then return true end  -- free Master at Arms passives
+  return not ((node.ascendancyName and not node.isOnlyWeaponSet) or node.type == "Keystone"
+    or node.type == "Socket" or node.containJewelSocket or node.type == "ClassStart"
+    or node.type == "AscendClassStart" or node.isFreeAllocate)
+end
+
 local function wiNodeSet(spec, ids, sess, attrs)
   local set, n = {}, 0
   for _, id in ipairs(ids or {}) do
@@ -993,7 +1002,7 @@ local function wiEvalRun(req, job)
        and not trial.item and not trial.anoint and not trial.gems and not trial.groups and not trial.attributes
        and not trial.mods and not trial.remove_item then
       local node = bm.spec.nodes[tonumber(trial.add[1])]
-      if node and not node.alloc then dedupeKey = wiNodeKey(bm, node) end
+      if node and not node.alloc then dedupeKey = wiNodeKey(bm, node) .. "|ws" .. (tonumber(trial.alloc_mode) or 0) end
     end
     local orphaned
     local ok, out = pcall(function()
@@ -1029,6 +1038,18 @@ local function wiEvalRun(req, job)
         undo[#undo + 1] = wiAddMods(bm, trial.mods)
         touched[0] = true
         wiClearCalculatorCache()
+      end
+      -- alloc_mode 1-3: the added passives go into that weapon set, as PoB's AllocNode puts
+      -- them (its calculator reads node.allocMode); put back after the calculation
+      local mode = tonumber(trial.alloc_mode) or 0
+      if mode > 0 and override.addNodes then
+        for node in pairs(override.addNodes) do
+          if not node.alloc and wiWeaponSetEligible(node) then
+            local previous = node.allocMode
+            node.allocMode = mode
+            undo[#undo + 1] = function() node.allocMode = previous end
+          end
+        end
       end
       local calcFunc = sess.calcFunc
       local okCalc, output
@@ -1101,7 +1122,7 @@ local function wiApplyChange(bm, change)
   for _, node in ipairs(removing) do
     if node.alloc then spec:DeallocNode(node) end
   end
-  -- alloc_mode 1/2: allocate as weapon set 1/2 passives (PoB's weapon-set points)
+  -- alloc_mode 1-3: allocate as weapon set 1-3 passives (PoB's weapon-set points)
   local mode = tonumber(change.alloc_mode) or 0
   spec.allocMode = mode
   local okAlloc, allocErr = pcall(function()

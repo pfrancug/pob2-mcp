@@ -8,7 +8,7 @@ Read and edit the build open in PoB, its sets and config, build codes and charac
 
 | Tool | Does |
 |---|---|
-| `get_build` | File, name, class, ascendancy, level, unsaved flag, skill groups with gems, item per slot, passive count. |
+| `get_build` | File, name, class, ascendancy, level, unsaved flag, skill groups with gems, item per slot, passive count, and the passives in each weapon set (`weapon_set_passives`). |
 | `get_build_xml` | The XML PoB would save. |
 | `get_item(slot)` | Full item text in a slot, ready to edit and pass back. |
 | `get_stats(fields=None, xml="", skills=true)` | PoB's output for the open build or for the XML given. Default is a headline set (damage, life, energy shield, effective health, resistances, attributes, ...); `["*"]` returns every key. `skills` adds `skills`: one entry per skill group with its main skill, whether it is enabled and the main one, and PoB's own numbers for that skill (damage, combined damage, hit, speed, crit, hit chance, costs; `fields` picks other keys). |
@@ -24,6 +24,8 @@ Read and edit the build open in PoB, its sets and config, build codes and charac
 {"type": "remove_item", "slot": "Ring 2"}
 {"type": "level", "value": 90}
 {"type": "allocate", "nodes": [12345]}        {"type": "deallocate", "nodes": [12345]}
+{"type": "allocate", "nodes": [12345], "weapon_set": 1}
+{"type": "weapon_set", "nodes": [12345], "weapon_set": 2}
 {"type": "attributes", "nodes": {"12345": "Dexterity"}}
 {"type": "quest_rewards"}
 {"type": "choose", "nodes": {"22820": "Kabala Clan Relic"}}
@@ -40,8 +42,14 @@ by PoB's own gem data.
 and stand alone on the tree); the pick-one rewards (Clan Relics, the Tattoos, Venom
 Draught, ...) come back in `choose_next` with their options. `choose` takes a pick-one
 passive with one option, named by the option's name, effect id or a word of its stats.
-`allocate` refuses passives PoB only takes into a weapon set (some ascendancy passives);
-allocate those in PoB's tree with a weapon set selected.
+`allocate` with `weapon_set` (1, 2, or 3 when the build has a third weapon set) takes
+the passives into that weapon set, as PoB's tree does in weapon-set mode: they use
+weapon-set points and count only while that weapon set is in use. PoB keeps ascendancy
+passives, keystones and jewel sockets in the main tree, so those in the list go there
+(`main_tree`). The Master at Arms passives that only work in a weapon set need
+`weapon_set`, and taking one replaces its sibling in the same set (`replaced`).
+`weapon_set` moves passives that are already allocated into another weapon set, or back
+to the main tree with `0`. `deallocate` takes weapon-set passives off too.
 `equip` wears an item the build already stores, by its id (`optimize_build` gives it);
 the item that was in the slot stays stored. `item` replaces the item in the slot.
 `attributes` chooses what an Attribute passive gives (Strength, Dexterity or

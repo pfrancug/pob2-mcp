@@ -42,7 +42,7 @@ and answers with **PoB's own calculation**. The AI never estimates a number.
 | 🌳 **Optimise** | The passive tree or the whole build (gems, uniques, anoints, spare items, crafts), applied in one step. |
 | 🩺 **Report** | PoB's warnings, resistance and attribute gaps and what closes them, and how the build holds up against bosses. |
 | 🪜 **Plan** | The order to take passives in while leveling, with PoB's numbers at each checkpoint. |
-| ✏️ **Edit** | Items, gems, passives, quest rewards and config, with undo. Nothing is saved until you say so. |
+| ✏️ **Edit** | Items, gems, passives (weapon sets too), quest rewards and config, with undo. Nothing is saved until you say so. |
 | 🗂️ **Organise** | Open, save, rename and move builds in PoB's own build list. |
 
 ## Quick start

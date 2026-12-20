@@ -11,16 +11,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **PoBLink is now pob2-mcp.** The exe is `pob2-mcp.exe`, the command `pob2-mcp`, the Python package `pob2_mcp`, the MCP server name `pob2-mcp` and the button in PoB "pob2-mcp". The GitHub project moved to `pfrancug/pob2-mcp`, so PoBLink 0.7.0 cannot update itself to this release: download `pob2-mcp.exe` once from the release page and close the old PoBLink.exe; updates work on their own again from then on. Hooks written under the old name are replaced on the next inject, and the window's settings and install state are carried over from the old `PoBLink` folder. Click **Add to Claude** once more to register it under the new name (the old `poblink` entry is removed).
 - The licence is now the GNU General Public License v3.0 (was MIT).
-- Path of Building 0.27 support: quest rewards are passives on the tree now, so the tree search, `leveling_plan`, `passive_path` and `find_routes` treat them as free and fixed; charm slots 4 to 6 are known. Needs bridge 1.28.
+- Path of Building 0.27 support: quest rewards are passives on the tree now, so the tree search, `leveling_plan`, `passive_path` and `find_routes` treat them as free and fixed; charm slots 4 to 6 are known. Needs bridge 1.29.
 
 ### Added
 
+- Weapon-set passives: `edit_build` and `compare_changes` take `"weapon_set": 1` (or 2, 3) on an `allocate` change, as PoB's tree does in weapon-set mode, including the Master at Arms passives that only work in a weapon set; a new `weapon_set` change moves allocated passives between sets or back to the main tree. `evaluate_many` trials and `rank_passives` take `weapon_set` too, and `get_build` lists the passives in each weapon set. Needs bridge 1.29.
 - `build_warnings` lists PoB's quest reward passives and flags the ones not taken; `edit_build` takes them with `{"type": "quest_rewards"}` and picks the option of a pick-one reward with `{"type": "choose", ...}`.
 
 ### Fixed
 
 - What-if sessions put back charms PoB took off while a change lowered the charm limit (a belt or passive tried out), so later measurements in the same session still have them.
-- `edit_build` refuses passives PoB only takes into a weapon set instead of silently doing nothing.
 
 ## [0.7.0] - 2026-12-20
 

@@ -20,6 +20,7 @@ Try changes side by side on a hidden copy, find what closes your gaps, and check
 |---|---|
 | `name` | Label echoed back with the result. |
 | `allocate`, `deallocate` | Passive node ids to add or remove (ids from `find_passives` or `passive_path`). Removing a passive also removes every passive that would lose its connection to the tree, as PoB does when you click it off; those are listed in the trial's `orphaned` (id and name). A passive that is not allocated cannot be removed: that trial fails with the reason. |
+| `weapon_set` | `1`, `2` or `3`: the trial's `allocate` passives go into that weapon set, as PoB's tree puts them (ascendancy passives, keystones and jewel sockets stay in the main tree). They count only while that weapon set is in use. |
 | `attributes` | `{"node id": "Strength" \| "Dexterity" \| "Intelligence"}` for an added Attribute node; without it PoB's own default (Strength) applies. |
 | `gems` | `[{"group": 1, "slot": 2, "gem": "Spark", "level": 18}]`: put that gem in the socket group slot (1-based; one past the end adds; `"gem": null` removes). `level` is optional. |
 | `new_groups` | `[["Spark", "Added Cold Damage"]]`: add socket groups made of these gems; `gems` in the same trial can address them as the next group numbers. |

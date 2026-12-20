@@ -151,12 +151,27 @@ def _apply_changes(build: Build, changes: List[Dict[str, Any]], bridge: Optional
             done.append(live_edit.set_level(build, int(change["value"])))
         elif kind == "config":
             done.append(live_edit.set_config(build, change["name"], change["value"]))
-        elif kind in ("allocate", "deallocate"):
-            fn = build.allocate if kind == "allocate" else build.deallocate
+        elif kind == "deallocate":
             nodes = [int(n) for n in change["nodes"]]
-            if kind == "allocate" and bridge is not None:
-                _refuse_weapon_set_only(nodes, _special_passives(bridge))
-            done.append({kind: [n for n in nodes if fn(n)]})
+            done.append({kind: [n for n in nodes if build.deallocate(n)]})
+        elif kind == "allocate":
+            nodes = [int(n) for n in change["nodes"]]
+            weapon_set = _weapon_set_number(change.get("weapon_set"))
+            if weapon_set:
+                if bridge is None:
+                    raise ValueError("weapon-set passives need Path of Building running")
+                done.append(_allocate_weapon_set(build, nodes, weapon_set, bridge))
+            else:
+                if bridge is not None:
+                    _refuse_weapon_set_only(nodes, _special_passives(bridge))
+                done.append({kind: [n for n in nodes if build.allocate(n)]})
+        elif kind == "weapon_set":
+            if bridge is None:
+                raise ValueError("weapon-set passives need Path of Building running")
+            target = change.get("weapon_set")
+            if target is None:
+                raise ValueError('weapon_set needs "weapon_set": 1, 2 or 3 (0 moves passives back to the main tree)')
+            done.append(_move_weapon_set(build, [int(n) for n in change["nodes"]], int(target), bridge))
         elif kind == "choose":
             if bridge is None:
                 raise ValueError("choosing a passive's option needs Path of Building running")
@@ -204,12 +219,96 @@ def _special_passives(bridge: Bridge) -> Dict[str, Any]:
 
 def _refuse_weapon_set_only(nodes: List[int], special: Dict[str, Any]) -> None:
     """PoB takes some ascendancy passives only into a weapon set (its AllocNode ignores them
-    otherwise); pob2-mcp does not allocate weapon-set passives, so say so instead of doing nothing."""
+    otherwise): say so instead of doing nothing."""
     only = {int(n["id"]): n.get("name") or str(n["id"]) for n in special.get("weapon_set_only") or []}
     blocked = [f"{only[n]} ({n})" for n in nodes if n in only]
     if blocked:
-        raise ValueError("these passives can only be taken into a weapon set, which pob2-mcp cannot do yet; "
-                         "allocate them in PoB's tree with a weapon set selected: " + ", ".join(blocked))
+        raise ValueError("these passives can only be taken into a weapon set; add \"weapon_set\": 1 or 2 "
+                         "to the allocate change: " + ", ".join(blocked))
+
+
+def _weapon_set_number(value: Any) -> int:
+    """A change's weapon_set: 0/None for the main tree, else 1-3."""
+    if value in (None, 0, "0", ""):
+        return 0
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        raise ValueError("weapon_set must be 1, 2 or 3") from None
+    if number not in (1, 2, 3):
+        raise ValueError("weapon_set must be 1, 2 or 3")
+    return number
+
+
+def _weapon_set_info(bridge: Bridge, nodes: List[int], weapon_set: int) -> Dict[int, Dict[str, Any]]:
+    """PoB's view of the passives (exists, eligible for a weapon set), checking the set exists."""
+    reply = bridge.request("look_weapon_set", ids=nodes)
+    count = int(reply.get("weapon_set_count") or 2)
+    if weapon_set > count:
+        raise ValueError(f"the build has {count} weapon sets, so there is no weapon set {weapon_set}")
+    info = {int(n["id"]): n for n in reply.get("nodes") or [] if n.get("exists")}
+    missing = [n for n in nodes if n not in info]
+    if missing:
+        raise ValueError("PoB's tree has no passive " + ", ".join(map(str, missing)))
+    return info
+
+
+def _allocate_weapon_set(build: Build, nodes: List[int], weapon_set: int, bridge: Bridge) -> Dict[str, Any]:
+    """Allocate passives into a weapon set the way PoB's AllocNode does: passives it keeps in
+    the main tree (ascendancy passives other than weapon-set-only ones, keystones, jewel
+    sockets) go there; a weapon-set-only passive replaces its siblings in the same set."""
+    info = _weapon_set_info(bridge, nodes, weapon_set)
+    into, main = [], []
+    for node in nodes:
+        if info[node].get("can_weapon_set"):
+            if build.allocate(node, weapon_set) or build.tree.weapon_sets().get(node) == weapon_set:
+                into.append(node)
+        elif build.allocate(node):
+            main.append(node)
+    replaced = []
+    only = {int(n["id"]) for n in _special_passives(bridge).get("weapon_set_only") or []}
+    chosen = [n for n in into if n in only]
+    if chosen:
+        siblings = bridge.request("look_weapon_set", ids=sorted(only)).get("nodes") or []
+        current = build.tree.weapon_sets()
+        for sibling in siblings:
+            sid = int(sibling["id"])
+            if sid in chosen or current.get(sid) != weapon_set:
+                continue
+            if any(set(sibling.get("parents") or []) & set(info[c].get("parents") or []) for c in chosen):
+                build.deallocate(sid)
+                replaced.append(sid)
+    out: Dict[str, Any] = {"allocate": into + main, "weapon_set": weapon_set, "in_weapon_set": into}
+    if main:
+        out["main_tree"] = main
+        out["note"] = "PoB keeps ascendancy passives, keystones and jewel sockets in the main tree"
+    if replaced:
+        out["replaced"] = replaced
+    return out
+
+
+def _move_weapon_set(build: Build, nodes: List[int], target: int, bridge: Bridge) -> Dict[str, Any]:
+    """Move allocated passives into weapon set 1-3, or back to the main tree with 0."""
+    if target:
+        target = _weapon_set_number(target)
+        info = _weapon_set_info(bridge, nodes, target)
+    else:
+        info = _weapon_set_info(bridge, nodes, 1)
+    allocated = set(build.tree.nodes())
+    not_allocated = [n for n in nodes if n not in allocated]
+    if not_allocated:
+        raise ValueError("not allocated: " + ", ".join(map(str, not_allocated)) + "; use an allocate change")
+    if target:
+        kept = [f"{info[n].get('name')} ({n})" for n in nodes if not info[n].get("can_weapon_set")]
+        if kept:
+            raise ValueError("PoB keeps these in the main tree: " + ", ".join(kept))
+    else:
+        only = [f"{info[n].get('name')} ({n})" for n in nodes if info[n].get("only_weapon_set")]
+        if only:
+            raise ValueError("these only work in a weapon set; deallocate them instead: " + ", ".join(only))
+    for node in nodes:
+        build.tree.set_weapon_set(node, target)
+    return {"weapon_set": target, "nodes": nodes}
 
 
 def _choose_options(build: Build, choices: Any, special: Dict[str, Any]) -> Dict[str, str]:
@@ -478,8 +577,14 @@ def get_build() -> Dict[str, Any]:
             item = build.items.get_item(slot) if item_id not in ("0", "") else None
             if item is not None:
                 items[slot] = " / ".join(x for x in (getattr(item, "name", None), getattr(item, "base_type", None)) if x)
-        return {"info": info.raw, "skills": live_gems.read_skill_groups(build),
-                "items": items, "passive_nodes": len(build.tree.nodes())}
+        out = {"info": info.raw, "skills": live_gems.read_skill_groups(build),
+               "items": items, "passive_nodes": len(build.tree.nodes())}
+        sets: Dict[str, List[int]] = {}
+        for node, number in sorted(build.tree.weapon_sets().items()):
+            sets.setdefault(str(number), []).append(node)
+        if sets:
+            out["weapon_set_passives"] = sets
+        return out
     return _safe(run)
 
 
@@ -520,8 +625,13 @@ def edit_build(changes: List[Dict[str, Any]], save: bool = False) -> Dict[str, A
           stores, by its id (optimize_build gives it); the item that was in the slot stays stored
       {"type": "remove_item", "slot": "Ring 2"}
       {"type": "level", "value": 90}
-      {"type": "allocate" | "deallocate", "nodes": [12345, ...]}: passives PoB only takes
-          into a weapon set (some ascendancy passives) are refused
+      {"type": "allocate" | "deallocate", "nodes": [12345, ...]}
+      {"type": "allocate", "nodes": [...], "weapon_set": 1}: take passives into weapon set
+          1-3 (PoB's weapon-set points; they count only while that set is in use). PoB keeps
+          ascendancy passives, keystones and jewel sockets in the main tree; the Master at
+          Arms passives that only work in a weapon set need weapon_set
+      {"type": "weapon_set", "nodes": [...], "weapon_set": 2}: move allocated passives to
+          another weapon set, or back to the main tree with 0
       {"type": "quest_rewards"}: take every quest reward passive with a single reward
           (free, standing alone on the tree); pick-one rewards come back in `choose_next`
       {"type": "choose", "nodes": {"22820": "Kabala Clan Relic"}}: take a pick-one passive
@@ -677,8 +787,8 @@ def compare_options(options: Dict[str, List[Dict[str, Any]]], fields: Optional[L
 MAX_TRIALS = 1000
 #: most candidates one rank_* call measures (PoB's lookups return at most 5000)
 MAX_RANK_TRIALS = 5000
-_TRIAL_KEYS = {"name", "allocate", "deallocate", "attributes", "gems", "new_groups", "item", "remove_item",
-               "anoint", "mods"}
+_TRIAL_KEYS = {"name", "allocate", "weapon_set", "deallocate", "attributes", "gems", "new_groups", "item",
+               "remove_item", "anoint", "mods"}
 _ATTRIBUTES = {"strength": "Strength", "dexterity": "Dexterity", "intelligence": "Intelligence",
                "str": "Strength", "dex": "Dexterity", "int": "Intelligence"}
 
@@ -693,6 +803,8 @@ def _lua_trial(bridge: Bridge, index: int, trial: Dict[str, Any]) -> Dict[str, A
     out: Dict[str, Any] = {}
     if trial.get("allocate"):
         out["add"] = [int(n) for n in trial["allocate"]]
+        if trial.get("weapon_set"):
+            out["alloc_mode"] = _weapon_set_number(trial["weapon_set"])
     if trial.get("deallocate"):
         out["remove"] = [int(n) for n in trial["deallocate"]]
     if trial.get("attributes"):
@@ -915,6 +1027,7 @@ def evaluate_many(trials: List[Dict[str, Any]], fields: Optional[List[str]] = No
     except that a trial must change something):
       name         label echoed back
       allocate     passive node ids to add (see find_passives / passive_path)
+      weapon_set   1-3: the allocate passives go into that weapon set (as PoB's tree puts them)
       deallocate   allocated node ids to remove; passives that would lose their connection
                    to the tree go too and are listed in `orphaned`. A node that is not
                    allocated is refused
@@ -1098,9 +1211,13 @@ def rank_passives(metric: str = "CombinedDPS", max_path_cost: int = 3, types: Op
                   fields: Optional[List[str]] = None, config: Optional[Dict[str, Any]] = None,
                   rank_by: str = "gain", limit: int = 15, verify: int = 5,
                   goals: Optional[Dict[str, float]] = None,
-                  limits: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+                  limits: Optional[List[Dict[str, Any]]] = None, weapon_set: int = 0) -> Dict[str, Any]:
     """Which unallocated passives help most: every reachable one within `max_path_cost`
     points, measured on its own with its whole path, against the open build as it is now.
+
+    weapon_set: 1-3 measures each passive taken into that weapon set (PoB's weapon-set
+    points; it counts only while that weapon set is in use); rows then carry `weapon_set`
+    for the allocate change.
 
     metric: a PoB stat ("CombinedDPS", "TotalEHP", "Life", "EnergyShield", ...).
     types: any of Notable, Keystone, Normal (default Notable and Keystone).
@@ -1120,6 +1237,7 @@ def rank_passives(metric: str = "CombinedDPS", max_path_cost: int = 3, types: Op
             raise ValueError("max_path_cost must be at least 1")
         if rank_by not in ("gain", "per_point"):
             raise ValueError('rank_by is "gain" or "per_point"')
+        set_number = _weapon_set_number(weapon_set)
         wanted = [t.strip().lower() for t in (types or ["Notable", "Keystone"])]
         known = {"notable": "Notable", "keystone": "Keystone", "normal": "Normal"}
         bad = [t for t in wanted if t not in known]
@@ -1132,6 +1250,9 @@ def rank_passives(metric: str = "CombinedDPS", max_path_cost: int = 3, types: Op
         paths = [[step["id"] for step in path] for path in found]
         keys = objective.keys(fields or HEADLINE)
         trials = [{"name": n["name"], "allocate": p} for n, p in zip(candidates, paths) if p]
+        if set_number:
+            for trial in trials:
+                trial["weapon_set"] = set_number
 
         def score(i: int, stats: Dict[str, Any], base: Dict[str, Any]) -> Optional[float]:
             value = _objective_value(objective, stats, base)
@@ -1150,6 +1271,8 @@ def rank_passives(metric: str = "CombinedDPS", max_path_cost: int = 3, types: Op
             out: Dict[str, Any] = {"node": node["id"], "name": node["name"], "type": node["type"],
                                    "points": len(path), "stats": node.get("stats"),
                                    "allocate": path, "ok": row.get("ok", False)}
+            if set_number:
+                out["weapon_set"] = set_number
             if row.get("ok") and objective.weighted:
                 out["score"] = row["score"]
                 out["score_per_point"] = round(row["score"] / len(path), 4)

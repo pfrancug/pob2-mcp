@@ -24,7 +24,7 @@ from .exceptions import EditError, NotFoundError
 from .itemtext import MOD_KINDS, ItemText
 from .models import BuildModel
 from .parser import model_from_document
-from .xmlio import Document, append_child, set_attribute, set_text_block
+from .xmlio import Document, append_child, insert_child_after, set_attribute, set_text_block
 
 __all__ = [
     "Build",
@@ -807,14 +807,20 @@ class TreeHandle(_Handle):
         spec.set("nodes", ",".join(str(node) for node in nodes))
         self._touch()
 
-    def allocate(self, node_id: int) -> bool:
+    def allocate(self, node_id: int, weapon_set: Optional[int] = None) -> bool:
+        """Allocate a passive; ``weapon_set`` 1-3 takes it into that weapon set (PoB's
+        weapon-set passives). Returns whether anything changed."""
         nodes = self.nodes()
         node = int(node_id)
-        if node in nodes:
-            return False
-        nodes.append(node)
-        self.set_nodes(nodes)
-        return True
+        changed = False
+        if node not in nodes:
+            nodes.append(node)
+            self.set_nodes(nodes)
+            changed = True
+        if weapon_set is not None and self.weapon_sets().get(node, 0) != int(weapon_set):
+            self.set_weapon_set(node, int(weapon_set))
+            changed = True
+        return changed
 
     def deallocate(self, node_id: int) -> bool:
         nodes = self.nodes()
@@ -823,6 +829,8 @@ class TreeHandle(_Handle):
             return False
         nodes.remove(node)
         self.set_nodes(nodes)
+        if node in self.weapon_sets():
+            self.set_weapon_set(node, 0)
         if node in self.attribute_choices():
             self.set_attribute_choice(node, None)
         if node in self.variant_choices():
@@ -916,6 +924,58 @@ class TreeHandle(_Handle):
         element = append_child(overrides, etree.Element("VariantOverride"))
         element.set("nodeId", str(node))
         element.set("effectId", str(int(effect_id)))
+        self._touch()
+
+    def weapon_sets(self) -> Dict[int, int]:
+        """Passives taken into a weapon set: node id -> weapon set 1-3 (PoB's
+        ``WeaponSet1``..``WeaponSet3`` elements of the active spec)."""
+        out: Dict[int, int] = {}
+        for element in self._active_spec_element():
+            tag = element.tag if isinstance(element.tag, str) else ""
+            if len(tag) == 10 and tag.startswith("WeaponSet") and tag[-1].isdigit():
+                for part in (element.get("nodes", "") or "").split(","):
+                    if part.strip().isdigit():
+                        out[int(part)] = int(tag[-1])
+        return out
+
+    def set_weapon_set(self, node_id: int, weapon_set: int) -> None:
+        """Move an allocated passive into weapon set 1-3, or back to the main tree (0)."""
+        node, target = int(node_id), int(weapon_set)
+        if target not in (0, 1, 2, 3):
+            raise ValueError("weapon_set must be 1, 2 or 3 (or 0 for the main tree)")
+        spec = self._active_spec_element()
+        for set_number in (1, 2, 3):
+            element = spec.find(f"WeaponSet{set_number}")
+            ids = [] if element is None else [
+                int(p) for p in (element.get("nodes", "") or "").split(",") if p.strip().isdigit()]
+            had = node in ids
+            if set_number == target and not had:
+                ids.append(node)
+            elif set_number != target and had:
+                ids.remove(node)
+            else:
+                continue
+            if element is None:
+                # PoB writes them after <URL>, in set order
+                reference = spec.find("URL")
+                for earlier in range(1, set_number):
+                    found = spec.find(f"WeaponSet{earlier}")
+                    if found is not None:
+                        reference = found
+                element = etree.Element(f"WeaponSet{set_number}")
+                if reference is None:
+                    element = append_child(spec, element)
+                else:
+                    element = insert_child_after(spec, element, reference)
+            if ids:
+                element.set("nodes", ",".join(str(i) for i in ids))
+            else:
+                previous = element.getprevious()
+                if previous is not None:
+                    previous.tail = element.tail
+                elif len(spec) == 1:
+                    spec.text = element.tail
+                spec.remove(element)
         self._touch()
 
     def is_allocated(self, node_id: int) -> bool:
@@ -1221,8 +1281,8 @@ class Build:
     def get_item_by_id(self, item_id: str) -> Optional[ItemHandle]:
         return self.items.get_item_by_id(item_id)
 
-    def allocate(self, node_id: int) -> bool:
-        return self.tree.allocate(node_id)
+    def allocate(self, node_id: int, weapon_set: Optional[int] = None) -> bool:
+        return self.tree.allocate(node_id, weapon_set)
 
     def deallocate(self, node_id: int) -> bool:
         return self.tree.deallocate(node_id)
