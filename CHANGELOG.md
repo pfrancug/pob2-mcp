@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-12-20
+
+### Changed
+
+- The README's licence shield is fixed to GPL-3.0 instead of read from GitHub.
+
 ## [0.8.1] - 2026-12-20
 
 ### Fixed
@@ -136,7 +142,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Version guard and automatic re-injection after a Path of Building update.
 - Release workflow building a standalone Windows executable.
 
-[Unreleased]: https://github.com/pfrancug/pob2-mcp/compare/v0.8.1...HEAD
+[Unreleased]: https://github.com/pfrancug/pob2-mcp/compare/v0.8.2...HEAD
+[0.8.2]: https://github.com/pfrancug/pob2-mcp/compare/v0.8.1...v0.8.2
 [0.8.1]: https://github.com/pfrancug/pob2-mcp/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/pfrancug/pob2-mcp/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/pfrancug/pob2-mcp/compare/v0.6.0...v0.7.0
