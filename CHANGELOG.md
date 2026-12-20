@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-20
+
 ### Changed
 
 - **PoBLink is now pob2-mcp.** The exe is `pob2-mcp.exe`, the command `pob2-mcp`, the Python package `pob2_mcp`, the MCP server name `pob2-mcp` and the button in PoB "pob2-mcp". The GitHub project moved to `pfrancug/pob2-mcp`, so PoBLink 0.7.0 cannot update itself to this release: download `pob2-mcp.exe` once from the release page and close the old PoBLink.exe; updates work on their own again from then on. Hooks written under the old name are replaced on the next inject, and the window's settings and install state are carried over from the old `PoBLink` folder. Click **Add to Claude** once more to register it under the new name (the old `poblink` entry is removed).
@@ -128,7 +130,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Version guard and automatic re-injection after a Path of Building update.
 - Release workflow building a standalone Windows executable.
 
-[Unreleased]: https://github.com/pfrancug/pob2-mcp/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/pfrancug/pob2-mcp/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/pfrancug/pob2-mcp/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/pfrancug/pob2-mcp/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/pfrancug/pob2-mcp/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/pfrancug/pob2-mcp/compare/v0.4.0...v0.5.0
