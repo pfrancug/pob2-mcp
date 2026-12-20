@@ -1,13 +1,13 @@
-"""Updates for the standalone PoBLink.exe from the project's GitHub releases.
+"""Updates for the standalone pob2-mcp.exe from the project's GitHub releases.
 
 * :func:`check` asks GitHub's public releases API (no token, no personal data, a generic
   User-Agent) for the latest release and says whether it is newer than this one. It never
   raises: offline, rate limits and missing releases come back as ``error``.
-* :func:`download` fetches ``PoBLink.exe`` from that release next to the running exe and
+* :func:`download` fetches ``pob2-mcp.exe`` from that release next to the running exe and
   :func:`verify` checks it: the size GitHub lists, the SHA-256 digest GitHub lists for the
-  asset (or a ``PoBLink.exe.sha256`` asset), and that it is a Windows program.
+  asset (or a ``pob2-mcp.exe.sha256`` asset), and that it is a Windows program.
 * :func:`install` swaps it in. A running exe cannot be overwritten on Windows, but it can be
-  renamed: the old one becomes ``PoBLink.exe.old`` and the new one takes its name. The app
+  renamed: the old one becomes ``pob2-mcp.exe.old`` and the new one takes its name. The app
   then starts the new exe (:func:`relaunch`) and quits; the new instance waits for the old
   one to exit, deletes the ``.old`` file and re-applies the hooks (:func:`finish_update`).
 """
@@ -30,18 +30,24 @@ from urllib.parse import urlparse
 
 from . import __version__
 
-REPO = "pfrancug/poblink-mcp"
+REPO = "pfrancug/pob2-mcp"
+LEGACY_REPO = "pfrancug/poblink-mcp"  # the project's GitHub name while it was called PoBLink
 API_URL = f"https://api.github.com/repos/{REPO}/releases/latest"
+LEGACY_API_URL = f"https://api.github.com/repos/{LEGACY_REPO}/releases/latest"
 DOWNLOAD_PREFIX = f"https://github.com/{REPO}/releases/download/"
-ASSET_NAME = "PoBLink.exe"
-USER_AGENT = "PoBLink-updater"
+DOWNLOAD_PREFIXES = (DOWNLOAD_PREFIX, f"https://github.com/{LEGACY_REPO}/releases/download/")
+ASSET_NAME = "pob2-mcp.exe"
+LEGACY_ASSET_NAME = "PoBLink.exe"  # releases also carry the exe under its old name for old installs
+USER_AGENT = "pob2-mcp-updater"
 # Where GitHub serves release files from after its redirect.
 DOWNLOAD_HOSTS = ("github.com", "githubusercontent.com")
 MAX_SIZE = 300 * 1024 * 1024
 CHECK_INTERVAL = 6 * 3600  # automatic checks: on launch, then every 6 hours
 
-ENV_FROM = "POBLINK_UPDATED_FROM"  # set for the new instance: the version it replaced
-ENV_WAIT_PID = "POBLINK_WAIT_PID"  # and the old instance's process, to wait for
+ENV_FROM = "POB2_MCP_UPDATED_FROM"  # set for the new instance: the version it replaced
+ENV_WAIT_PID = "POB2_MCP_WAIT_PID"  # and the old instance's process, to wait for
+# what an exe from before the rename (PoBLink) sets when it starts this one
+LEGACY_ENV_FROM, LEGACY_ENV_WAIT_PID = "POBLINK_UPDATED_FROM", "POBLINK_WAIT_PID"
 
 
 class UpdateError(Exception):
@@ -97,9 +103,9 @@ def _get_text(url: str, timeout: float) -> str:
 def _http_error_text(exc: urllib.error.HTTPError) -> str:
     headers = exc.headers or {}
     if exc.code in (403, 429) and (headers.get("X-RateLimit-Remaining") == "0" or exc.code == 429):
-        return "GitHub's limit for update checks from this network was reached; PoBLink will try again later"
+        return "GitHub's limit for update checks from this network was reached; pob2-mcp will try again later"
     if exc.code == 404:
-        return "no PoBLink release was found on GitHub"
+        return "no pob2-mcp release was found on GitHub"
     return f"GitHub answered {exc.code}"
 
 
@@ -108,7 +114,8 @@ def release_info(data: Dict[str, Any], timeout: float = 10.0,
     """The parts of a GitHub release the updater needs (raises UpdateError when unusable)."""
     tag = str(data.get("tag_name") or "")
     assets = data.get("assets") or []
-    exe = next((a for a in assets if a.get("name") == ASSET_NAME), None)
+    exe = next((a for a in assets if a.get("name") == ASSET_NAME), None) \
+        or next((a for a in assets if a.get("name") == LEGACY_ASSET_NAME), None)
     if exe is None:
         raise UpdateError(f"release {tag} has no {ASSET_NAME}")
     sha256 = None
@@ -116,8 +123,8 @@ def release_info(data: Dict[str, Any], timeout: float = 10.0,
     if digest.lower().startswith("sha256:"):
         sha256 = digest.split(":", 1)[1].strip().lower()
     else:
-        side = next((a for a in assets if a.get("name") == ASSET_NAME + ".sha256"), None)
-        if side and str(side.get("browser_download_url", "")).startswith(DOWNLOAD_PREFIX):
+        side = next((a for a in assets if a.get("name") == str(exe.get("name")) + ".sha256"), None)
+        if side and str(side.get("browser_download_url", "")).startswith(DOWNLOAD_PREFIXES):
             try:
                 found = re.search(r"\b[0-9a-fA-F]{64}\b", fetch_text(side["browser_download_url"], timeout))
                 sha256 = found.group(0).lower() if found else None
@@ -134,10 +141,16 @@ def release_info(data: Dict[str, Any], timeout: float = 10.0,
 
 def check(current: str = __version__, timeout: float = 10.0,
           fetch_json: Callable[[str, float], Any] = _get_json) -> Dict[str, Any]:
-    """Is a newer PoBLink released? Never raises; ``error`` says why it is unknown."""
+    """Is a newer pob2-mcp released? Never raises; ``error`` says why it is unknown."""
     result: Dict[str, Any] = {"current": current, "latest": None, "available": False, "error": None}
     try:
-        data = fetch_json(API_URL, timeout)
+        try:
+            data = fetch_json(API_URL, timeout)
+        except urllib.error.HTTPError as exc:
+            # until the GitHub project is renamed its releases are under the old name
+            if exc.code != 404:
+                raise
+            data = fetch_json(LEGACY_API_URL, timeout)
         info = release_info(data, timeout)
     except urllib.error.HTTPError as exc:
         result["error"] = _http_error_text(exc)
@@ -188,8 +201,8 @@ def download(asset: Dict[str, Any], dest: Path, progress: Optional[Callable[[int
              timeout: float = 30.0, opener: Callable[[str, float], Any] = _open_url) -> Path:
     """Download the release's exe to ``dest`` and verify it; nothing is left behind on failure."""
     url, size = str(asset.get("url") or ""), int(asset.get("size") or 0)
-    if not url.startswith(DOWNLOAD_PREFIX):
-        raise UpdateError("the release's download link is not on PoBLink's GitHub page")
+    if not url.startswith(DOWNLOAD_PREFIXES):
+        raise UpdateError("the release's download link is not on pob2-mcp's GitHub page")
     if not 0 < size <= MAX_SIZE:
         raise UpdateError("the release lists an implausible file size")
     partial = dest.with_name(dest.name + ".part")
@@ -217,7 +230,7 @@ def download(asset: Dict[str, Any], dest: Path, progress: Optional[Callable[[int
         raise
     except PermissionError:
         partial.unlink(missing_ok=True)
-        raise UpdateError(f"PoBLink cannot write to {dest.parent}; download the new version from the release page")
+        raise UpdateError(f"pob2-mcp cannot write to {dest.parent}; download the new version from the release page")
     except Exception as exc:  # noqa: BLE001 - network trouble mid-download
         partial.unlink(missing_ok=True)
         raise UpdateError(f"the download failed ({exc.__class__.__name__}); try again later") from exc
@@ -250,7 +263,7 @@ def install(new_file: Path, exe: Path) -> Path:
     try:
         os.replace(exe, old)  # allowed for a running exe on the same drive
     except OSError as exc:
-        raise UpdateError(f"could not move the running PoBLink aside ({exc.strerror or exc})") from exc
+        raise UpdateError(f"could not move the running pob2-mcp aside ({exc.strerror or exc})") from exc
     try:
         os.replace(new_file, exe)
     except OSError as exc:
@@ -317,6 +330,10 @@ def finish_update(reinject: Callable[[], Optional[str]]) -> Optional[str]:
     """
     previous = os.environ.pop(ENV_FROM, None)
     pids = os.environ.pop(ENV_WAIT_PID, "")
+    legacy_previous = os.environ.pop(LEGACY_ENV_FROM, None)
+    legacy_pids = os.environ.pop(LEGACY_ENV_WAIT_PID, "")
+    if previous is None and legacy_previous is not None:
+        previous, pids = legacy_previous, legacy_pids
     os.environ.pop("PYINSTALLER_RESET_ENVIRONMENT", None)
     if previous is None:
         if can_self_update():
@@ -331,7 +348,7 @@ def finish_update(reinject: Callable[[], Optional[str]]) -> Optional[str]:
             if not list(Path(sys.executable).parent.glob(Path(sys.executable).name + ".old*")):
                 break
             time.sleep(0.5)
-    text = f"PoBLink was updated from {previous} to {__version__}."
+    text = f"pob2-mcp was updated from {previous} to {__version__}."
     try:
         note = reinject()
     except Exception as exc:  # noqa: BLE001 - shown to the user

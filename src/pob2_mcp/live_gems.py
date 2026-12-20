@@ -1,6 +1,6 @@
 """Skill-group and gem primitives for the live-PoB path.
 
-Pure XML manipulation on a parsed :class:`poblink_mcp.api.Build`; nothing here talks to
+Pure XML manipulation on a parsed :class:`pob2_mcp.api.Build`; nothing here talks to
 PoB or the network, so the same code runs in a dry run, a test, or right before
 ``LiveSession.push``.
 
@@ -18,7 +18,7 @@ The element shape matches what ``Classes/SkillsTab.lua`` reads and writes:
 PoB resolves a gem by ``gemId`` (against ``data.gemsByGameId``) and falls back to
 ``skillId`` (against ``data.skills``); a gem that resolves to neither is dropped
 silently, which is why callers must pass a *resolved* gem record (see
-:func:`poblink_mcp.live_validate.resolve_gem`) rather than a bare name.
+:func:`pob2_mcp.live_validate.resolve_gem`) rather than a bare name.
 
 Indices are **1-based everywhere** (group 1 = first ``<Skill>``, gem 1 = first
 ``<Gem>`` in that group), matching how PoB talks about socket groups.

@@ -1,8 +1,8 @@
-"""Edit operations for the live-PoB flow, applied to a parsed :class:`poblink_mcp.Build`.
+"""Edit operations for the live-PoB flow, applied to a parsed :class:`pob2_mcp.Build`.
 
 These are deliberately pure: every function mutates an in-memory
-:class:`~poblink_mcp.api.Build` and returns a small summary dict, so the same code can
-run in a dry run, in a test, or right before :meth:`poblink_mcp.live.LiveSession.push`.
+:class:`~pob2_mcp.api.Build` and returns a small summary dict, so the same code can
+run in a dry run, in a test, or right before :meth:`pob2_mcp.live.LiveSession.push`.
 Nothing here talks to PoB or to the network.
 
     build = session.build()
@@ -14,7 +14,7 @@ Nothing here talks to PoB or to the network.
 Fingerprints
 ------------
 :func:`fingerprint` reduces a build to the handful of values a live round trip
-must preserve.  :class:`~poblink_mcp.live.LiveSession.push` compares the fingerprint of
+must preserve.  :class:`~pob2_mcp.live.LiveSession.push` compares the fingerprint of
 what it sent with the fingerprint of what PoB reads back, which is what makes
 "the edit was accepted" verifiable instead of assumed.
 """
@@ -86,7 +86,7 @@ ASCENDANCIES: Dict[str, Tuple[str, int, str]] = {
 # ---------------------------------------------------------------------------
 def _touch(build: Build) -> None:
     """Mark the build dirty and drop its cached model (same package internal)."""
-    build._touch()  # noqa: SLF001 - documented internal of poblink_mcp.api.Build
+    build._touch()  # noqa: SLF001 - documented internal of pob2_mcp.api.Build
 
 
 def _canonical_class(name: str) -> str:
@@ -116,7 +116,7 @@ def _require_slot(build: Build, slot: str) -> None:
     near = ", ".join(sorted(slots)[:6])
     raise EditError(
         f"unknown item slot {slot!r}; known slots include: {near} ... "
-        f"({len(slots)} total, see `poblink_mcp.live edit --help`)"
+        f"({len(slots)} total, see `pob2_mcp.live edit --help`)"
     )
 
 

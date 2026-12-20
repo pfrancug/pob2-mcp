@@ -1,4 +1,4 @@
-"""Convert a parsed :class:`~poblink_mcp.xmlio.Document` into Pydantic models."""
+"""Convert a parsed :class:`~pob2_mcp.xmlio.Document` into Pydantic models."""
 
 from __future__ import annotations
 
@@ -335,14 +335,14 @@ def model_from_document(document: Document) -> BuildModel:
 # convenience entry points (return the high level Build object)
 # --------------------------------------------------------------------------
 def parse_build_file(path: str, *, validate: bool = False):  # noqa: ANN001, ANN201
-    """Parse *path* and return a :class:`poblink_mcp.api.Build`."""
+    """Parse *path* and return a :class:`pob2_mcp.api.Build`."""
     from .api import Build
 
     return Build.load(path, validate=validate)
 
 
 def parse_build_string(data: str | bytes, *, validate: bool = False):  # noqa: ANN201
-    """Parse a build from a string/bytes and return :class:`poblink_mcp.api.Build`."""
+    """Parse a build from a string/bytes and return :class:`pob2_mcp.api.Build`."""
     from .api import Build
 
     return Build.loads(data, validate=validate)

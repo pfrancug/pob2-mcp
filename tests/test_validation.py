@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import pytest
 
-import poblink_mcp
-from poblink_mcp.exceptions import ValidationError
-from poblink_mcp.validation import Issue, ValidationReport, validate_build, validate_file
+import pob2_mcp
+from pob2_mcp.exceptions import ValidationError
+from pob2_mcp.validation import Issue, ValidationReport, validate_build, validate_file
 
 HEADER = '<?xml version="1.0" encoding="UTF-8"?>\n'
 
@@ -30,14 +30,14 @@ def test_minimal_valid_build(minimal_build):
 
 
 def test_missing_build_section():
-    build = poblink_mcp.Build.loads(make("<Calcs/>"))
+    build = pob2_mcp.Build.loads(make("<Calcs/>"))
     report = validate_build(build)
     assert "E_NO_BUILD" in codes(report)
     assert report.errors
 
 
 def test_build_attribute_problems():
-    build = poblink_mcp.Build.loads(make(
+    build = pob2_mcp.Build.loads(make(
         '<Build className="" level="0" viewMode="WHAT" targetVersion="9_9" '
         'mainSocketGroup="0"><PlayerStat stat="Life" value="abc"/></Build>'
     ))
@@ -46,21 +46,21 @@ def test_build_attribute_problems():
 
 
 def test_level_not_integer_and_main_group_not_integer():
-    build = poblink_mcp.Build.loads(make('<Build className="Ranger" level="x" mainSocketGroup="y"/>'))
+    build = pob2_mcp.Build.loads(make('<Build className="Ranger" level="x" mainSocketGroup="y"/>'))
     found = codes(validate_build(build))
     assert "E_LEVEL" in found
     assert "E_MAIN_GROUP" in found
 
 
 def test_duplicate_and_unknown_sections():
-    build = poblink_mcp.Build.loads(make(BUILD + BUILD + "<Mystery/>"))
+    build = pob2_mcp.Build.loads(make(BUILD + BUILD + "<Mystery/>"))
     found = codes(validate_build(build))
     assert "E_DUPLICATE_SECTION" in found
     assert "W002" in found
 
 
 def test_out_of_order_sections():
-    build = poblink_mcp.Build.loads(make("<Notes/>" + BUILD))
+    build = pob2_mcp.Build.loads(make("<Notes/>" + BUILD))
     assert "W003" in codes(validate_build(build))
 
 
@@ -78,7 +78,7 @@ def test_items_validation():
         '<Item id="3">Rarity: BANANA\nX\n</Item>'
         "</ItemSet></Items>"
     )
-    build = poblink_mcp.Build.loads(xml)
+    build = pob2_mcp.Build.loads(xml)
     found = codes(validate_build(build))
     assert "E_DUPLICATE_ITEM" in found
     assert "E_DANGLING_SLOT" in found
@@ -90,7 +90,7 @@ def test_items_validation():
 
 
 def test_missing_items_section():
-    build = poblink_mcp.Build.loads(make(BUILD))
+    build = pob2_mcp.Build.loads(make(BUILD))
     assert "W010" in codes(validate_build(build))
 
 
@@ -105,7 +105,7 @@ def test_skills_validation():
         '<Skill><Gem level="abc" quality="xyz"/></Skill>'
         "</SkillSet></Skills>"
     )
-    build = poblink_mcp.Build.loads(xml)
+    build = pob2_mcp.Build.loads(xml)
     found = codes(validate_build(build))
     assert "W021" in found
     assert "W022" in found
@@ -121,11 +121,11 @@ def test_main_socket_group_out_of_range():
         '<Skill><Gem skillId="A" nameSpec="A"/></Skill>'
         "</SkillSet></Skills>"
     )
-    assert "W025" in codes(validate_build(poblink_mcp.Build.loads(xml)))
+    assert "W025" in codes(validate_build(pob2_mcp.Build.loads(xml)))
 
 
 def test_missing_skills_section():
-    assert "W020" in codes(validate_build(poblink_mcp.Build.loads(make(BUILD))))
+    assert "W020" in codes(validate_build(pob2_mcp.Build.loads(make(BUILD))))
 
 
 def test_tree_validation():
@@ -136,7 +136,7 @@ def test_tree_validation():
         "<Spec nodes=\"2\"/>"
         "</Tree>"
     )
-    found = codes(validate_build(poblink_mcp.Build.loads(xml)))
+    found = codes(validate_build(pob2_mcp.Build.loads(xml)))
     assert "W032" in found
     assert "E_NODE" in found
     assert "W033" in found
@@ -145,8 +145,8 @@ def test_tree_validation():
 
 
 def test_tree_without_spec_and_missing_tree():
-    assert "W031" in codes(validate_build(poblink_mcp.Build.loads(make(BUILD + '<Tree activeSpec="1"/>'))))
-    assert "W030" in codes(validate_build(poblink_mcp.Build.loads(make(BUILD))))
+    assert "W031" in codes(validate_build(pob2_mcp.Build.loads(make(BUILD + '<Tree activeSpec="1"/>'))))
+    assert "W030" in codes(validate_build(pob2_mcp.Build.loads(make(BUILD))))
 
 
 def test_config_validation():
@@ -158,13 +158,13 @@ def test_config_validation():
         '<Placeholder name="ok" number="5"/>'
         "</ConfigSet></Config>"
     )
-    found = codes(validate_build(poblink_mcp.Build.loads(xml)))
+    found = codes(validate_build(pob2_mcp.Build.loads(xml)))
     assert "E_PLACEHOLDER" in found
     assert "E_PLACEHOLDER_VALUE" in found
 
 
 def test_legacy_root_warning(fixtures_dir):
-    build = poblink_mcp.Build.load(fixtures_dir / "legacy-poe1.xml")
+    build = pob2_mcp.Build.load(fixtures_dir / "legacy-poe1.xml")
     assert "W001" in codes(validate_build(build))
 
 

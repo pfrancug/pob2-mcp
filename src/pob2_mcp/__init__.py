@@ -1,14 +1,14 @@
-"""poblink_mcp - Path of Building (PoE2) as an MCP server, plus a faithful build-file layer.
+"""pob2_mcp - Path of Building (PoE2) as an MCP server, plus a faithful build-file layer.
 
 PoB does every calculation; this package drives it through the bridge
-(:mod:`poblink_mcp.live`, :mod:`poblink_mcp.pob_calc`), controls it (:mod:`poblink_mcp.control`)
-and exposes all of that as MCP tools (:mod:`poblink_mcp.server`).
+(:mod:`pob2_mcp.live`, :mod:`pob2_mcp.pob_calc`), controls it (:mod:`pob2_mcp.control`)
+and exposes all of that as MCP tools (:mod:`pob2_mcp.server`).
 
 The file layer reads and edits build XML without PoB::
 
-    import poblink_mcp
+    import pob2_mcp
 
-    build = poblink_mcp.Build.load("build.xml")
+    build = pob2_mcp.Build.load("build.xml")
     build.get_item("Helmet").mods.add("+50 to maximum Life")
     build.allocate(50459)
     print(build.to_xml())

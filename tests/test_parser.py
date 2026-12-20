@@ -4,14 +4,14 @@ from __future__ import annotations
 
 import pytest
 
-import poblink_mcp
-from poblink_mcp.exceptions import ModelError, ParseError
-from poblink_mcp.parser import model_from_document, parse_build_file, parse_build_string
+import pob2_mcp
+from pob2_mcp.exceptions import ModelError, ParseError
+from pob2_mcp.parser import model_from_document, parse_build_file, parse_build_string
 
 
 def test_all_fixtures_parse(fixture_paths):
     for path in fixture_paths:
-        build = poblink_mcp.Build.load(path)
+        build = pob2_mcp.Build.load(path)
         model = build.model()
         assert model.build.class_name
         assert model.root_tag in ("PathOfBuilding2", "PathOfBuilding")
@@ -108,7 +108,7 @@ Item Level: 80
 
 def test_unknown_section_and_attribute_preserved(fixtures_dir):
     path = fixtures_dir / "unknown-elements.xml"
-    build = poblink_mcp.Build.load(path)
+    build = pob2_mcp.Build.load(path)
     model = build.model()
     assert "CustomSection" in model.element_order
     # unknown attribute must survive model round-trip and XML output
@@ -119,13 +119,13 @@ def test_unknown_section_and_attribute_preserved(fixtures_dir):
 
 
 def test_cdata_notes(fixtures_dir):
-    build = poblink_mcp.Build.load(fixtures_dir / "comments-cdata.xml")
+    build = pob2_mcp.Build.load(fixtures_dir / "comments-cdata.xml")
     assert "CDATA notes" in build.model().notes.text
     assert "<![CDATA[" in build.to_xml()
 
 
 def test_legacy_root(fixtures_dir):
-    build = poblink_mcp.Build.load(fixtures_dir / "legacy-poe1.xml")
+    build = pob2_mcp.Build.load(fixtures_dir / "legacy-poe1.xml")
     assert build.root_tag == "PathOfBuilding"
     assert build.model().build.target_version == "legacy"
     assert build.model().root_tag == "PathOfBuilding"
@@ -142,7 +142,7 @@ def test_multiple_sets_and_specs(multi_build):
 
 
 def test_parser_handles_missing_optional_sections():
-    build = poblink_mcp.Build.loads(
+    build = pob2_mcp.Build.loads(
         '<?xml version="1.0"?>\n<PathOfBuilding2>\n'
         '<Build className="Ranger" level="5"/>\n'
         "</PathOfBuilding2>"
@@ -159,13 +159,13 @@ def test_parser_handles_missing_optional_sections():
 
 
 def test_model_from_document_requires_build_section():
-    build = poblink_mcp.Build.loads('<?xml version="1.0"?><PathOfBuilding2><Calcs/></PathOfBuilding2>')
+    build = pob2_mcp.Build.loads('<?xml version="1.0"?><PathOfBuilding2><Calcs/></PathOfBuilding2>')
     with pytest.raises(ModelError, match="no <Build>"):
         model_from_document(build.document)
 
 
 def test_model_from_document_wraps_validation_errors():
-    build = poblink_mcp.Build.loads(
+    build = pob2_mcp.Build.loads(
         '<?xml version="1.0"?><PathOfBuilding2>'
         '<Build className="Ranger" level="1"/><Calcs>'
         '<Input number="1"/>'  # missing required name
@@ -177,7 +177,7 @@ def test_model_from_document_wraps_validation_errors():
 
 def test_parse_build_file_helpers(fixtures_dir):
     build = parse_build_file(str(fixtures_dir / "full-featured.xml"))
-    assert isinstance(build, poblink_mcp.Build)
+    assert isinstance(build, pob2_mcp.Build)
     build = parse_build_string((fixtures_dir / "full-featured.xml").read_bytes())
     assert build.meta.level == 92
 
@@ -189,7 +189,7 @@ def test_parse_build_file_validate(tmp_path, fixtures_dir):
         '<Build className="" level="1"/></PathOfBuilding2>',
         encoding="utf-8",
     )
-    with pytest.raises(poblink_mcp.ValidationError):
+    with pytest.raises(pob2_mcp.ValidationError):
         parse_build_file(str(path), validate=True)
 
 

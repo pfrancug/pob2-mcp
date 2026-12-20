@@ -1,10 +1,10 @@
 """High level, editable API for PoB2 builds.
 
-``Build`` wraps a :class:`~poblink_mcp.xmlio.Document` and exposes typed handles for
+``Build`` wraps a :class:`~pob2_mcp.xmlio.Document` and exposes typed handles for
 every section.  Edits mutate the underlying XML immediately, so they survive
 serialization and only the intended bytes change::
 
-    build = poblink_mcp.Build.load("build.xml")
+    build = pob2_mcp.Build.load("build.xml")
     build.get_item("Helmet").mods.add("+50 to maximum Life")
     build.tree.allocate(50459)
     build.skills.main.replace_gem("Ice Shot", "Lightning Arrow")

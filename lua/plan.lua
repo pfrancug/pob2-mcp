@@ -1,4 +1,4 @@
--- PoBLink leveling plans and party play --------------------------------------
+-- pob2-mcp leveling plans and party play --------------------------------------
 -- Data for leveling_plan and the Party tab tools, read from PoB's own objects on
 -- hidden builds (what-if sessions or fresh hidden copies). Nothing on screen and
 -- nothing of PoB's code is changed; every number is PoB's own.
@@ -135,7 +135,7 @@ function handlers.lvl_check(req)
   if not L or L < 1 or L > 100 then error("level must be 1 to 100", 0) end
   local visible = buildMode()
   local bm = LoadModule("Modules/Build")
-  local okInit, initErr = pcall(bm.Init, bm, false, "poblink-level", req.xml)
+  local okInit, initErr = pcall(bm.Init, bm, false, "pob2-mcp-level", req.xml)
   if not okInit then restore(visible) error("PoB could not load this build: " .. tostring(initErr), 0) end
   local lowered, disabled, removedItems = {}, {}, {}
   local ok, err = pcall(function()
@@ -209,7 +209,7 @@ function handlers.party_export(req)
   if type(req.xml) ~= "string" or #req.xml < 20 then error("xml parameter missing") end
   local visible = buildMode()
   local bm = LoadModule("Modules/Build")
-  local okInit, initErr = pcall(bm.Init, bm, false, "poblink-party", req.xml)
+  local okInit, initErr = pcall(bm.Init, bm, false, "pob2-mcp-party", req.xml)
   if not okInit then restore(visible) error("PoB could not load this build: " .. tostring(initErr), 0) end
   local sections, buffs, curseLimit = {}, {}, nil
   local ok, err = pcall(function()

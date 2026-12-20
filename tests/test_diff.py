@@ -6,13 +6,13 @@ import json
 
 import pytest
 
-import poblink_mcp
-from poblink_mcp.diff import Change, DiffResult, diff_builds, diff_files
+import pob2_mcp
+from pob2_mcp.diff import Change, DiffResult, diff_builds, diff_files
 
 
 def test_identical_builds_have_no_changes(fixtures_dir):
-    left = poblink_mcp.Build.load(fixtures_dir / "full-featured.xml")
-    right = poblink_mcp.Build.load(fixtures_dir / "full-featured.xml")
+    left = pob2_mcp.Build.load(fixtures_dir / "full-featured.xml")
+    right = pob2_mcp.Build.load(fixtures_dir / "full-featured.xml")
     changes = diff_builds(left, right)
     assert changes == []
     assert not changes.changed
@@ -26,7 +26,7 @@ def test_level_change_is_reported(tmp_path, full_build):
     full_build.meta.level = 50
     full_build.save(modified)
 
-    changes = diff_builds(poblink_mcp.Build.load(original), poblink_mcp.Build.load(modified))
+    changes = diff_builds(pob2_mcp.Build.load(original), pob2_mcp.Build.load(modified))
     assert len(changes) == 1
     change = changes[0]
     assert change.path == "/Build@level"
@@ -76,7 +76,7 @@ def test_section_added_and_removed(tmp_path, full_build):
     changes = diff_files(str(original), str(modified))
     assert any(change.kind == "added" and change.path.startswith("/Custom") for change in changes)
 
-    reverse = diff_builds(poblink_mcp.Build.load(modified), poblink_mcp.Build.load(original))
+    reverse = diff_builds(pob2_mcp.Build.load(modified), pob2_mcp.Build.load(original))
     assert any(change.kind == "removed" and change.path.startswith("/Custom") for change in reverse)
 
 

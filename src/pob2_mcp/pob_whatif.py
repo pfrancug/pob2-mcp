@@ -20,8 +20,8 @@ from __future__ import annotations
 
 from typing import Any, Iterable, Mapping, Sequence
 
-from poblink_mcp.live import Bridge, BridgeCommandError, LiveError
-from poblink_mcp.pob_calc import PoBCalcError, PoBUnavailable
+from pob2_mcp.live import Bridge, BridgeCommandError, LiveError
+from pob2_mcp.pob_calc import PoBCalcError, PoBUnavailable
 
 #: trials sent per bridge request. PoB works through a request a few ms per frame
 #: (a frame-sliced job), so its window keeps redrawing whatever the size; the size

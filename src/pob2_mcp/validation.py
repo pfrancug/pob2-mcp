@@ -93,7 +93,7 @@ class ValidationReport:
 
 
 def validate_build(build: Any) -> ValidationReport:
-    """Validate a :class:`poblink_mcp.api.Build` and return a report (never raises)."""
+    """Validate a :class:`pob2_mcp.api.Build` and return a report (never raises)."""
     report = ValidationReport()
     document = build.document if hasattr(build, "document") else build
     root = document.root

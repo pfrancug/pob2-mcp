@@ -6,9 +6,9 @@ import re
 
 import pytest
 
-from poblink_mcp import loads, serialize_build
-from poblink_mcp.exceptions import EditError, NotFoundError
-from poblink_mcp.live_gems import (
+from pob2_mcp import loads, serialize_build
+from pob2_mcp.exceptions import EditError, NotFoundError
+from pob2_mcp.live_gems import (
     add_gem,
     create_group,
     read_skill_groups,
@@ -18,7 +18,7 @@ from poblink_mcp.live_gems import (
     set_gem,
     set_main_group,
 )
-from poblink_mcp.live_validate import (
+from pob2_mcp.live_validate import (
     LiveValidationError,
     gem_catalogue,
     resolve_gem,

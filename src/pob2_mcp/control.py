@@ -2,10 +2,10 @@
 
 Our whole footprint inside PoB's install is a marked block in ``Modules/Main.lua``:
 
-    -- >>> PoBLink frame hook ...                (inside main:OnFrame)
-    if _G.PobLinkFrame then pcall(_G.PobLinkFrame) end
+    -- >>> pob2-mcp frame hook ...                (inside main:OnFrame)
+    if _G.Pob2McpFrame then pcall(_G.Pob2McpFrame) end
 
-    -- >>> PoBLink bridge ...                    (before the final `return main`)
+    -- >>> pob2-mcp bridge ...                    (before the final `return main`)
     pcall(dofile, "<repo>/lua/bridge.lua")
     pcall(dofile, "<repo>/lua/plugin/main.lua")
 
@@ -35,13 +35,27 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-FROZEN = bool(getattr(sys, "frozen", False))  # running as the standalone PoBLink.exe
+FROZEN = bool(getattr(sys, "frozen", False))  # running as the standalone pob2-mcp.exe
+
+
+def _adopt_legacy_state(old: Path, home: Path) -> None:
+    """The project was called PoBLink: carry its settings, install state and Main.lua
+    backups over once, so a renamed install keeps them. The old folder stays as it was."""
+    source, dest = old / ".state", home / ".state"
+    if not source.is_dir() or dest.exists():
+        return
+    try:
+        shutil.copytree(source, dest)
+    except OSError:
+        pass
 
 
 def _app_home() -> Path:
     """Where the exe keeps its Lua files and state: PoB loads the Lua from here, so it
     must outlive the exe's temporary unpack folder."""
-    home = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "PoBLink"
+    base = Path(os.environ.get("LOCALAPPDATA") or Path.home())
+    home = base / "pob2-mcp"
+    _adopt_legacy_state(base / "PoBLink", home)
     bundled = Path(getattr(sys, "_MEIPASS", "")) / "lua"
     target = home / "lua"
     if bundled.is_dir():
@@ -60,11 +74,13 @@ STATE_DIR = ROOT / ".state"
 BACKUP_DIR = STATE_DIR / "backups"
 STATE_FILE = STATE_DIR / "install-state.json"
 
-MARKER = "-- >>> PoBLink bridge (added by poblink; remove with `poblink detach`)"
-FRAME_MARKER = "-- >>> PoBLink frame hook (added by poblink; remove with `poblink detach`)"
-FRAME_LINE = "\tif _G.PobLinkFrame then pcall(_G.PobLinkFrame) end"
+MARKER = "-- >>> pob2-mcp bridge (added by pob2-mcp; remove with `pob2-mcp detach`)"
+FRAME_MARKER = "-- >>> pob2-mcp frame hook (added by pob2-mcp; remove with `pob2-mcp detach`)"
+FRAME_LINE = "\tif _G.Pob2McpFrame then pcall(_G.Pob2McpFrame) end"
 # Hooks written under the project's earlier names; recognised so they get replaced.
 LEGACY_MARKERS = (
+    "-- >>> PoBLink bridge (added by",
+    "-- >>> PoBLink frame hook (added by",
     "-- >>> PoE Builder bridge (added by",
     "-- >>> PoE Builder frame hook (added by",
     "-- >>> PoB MCP bridge (added by",
@@ -115,7 +131,7 @@ def installed_version(directory: Optional[Path] = None) -> Dict[str, Optional[st
 
 def latest_version(timeout: float = 5.0) -> Dict[str, Optional[str]]:
     """The newest PoB (PoE2) release on GitHub, or the reason it is unknown."""
-    request = urllib.request.Request(RELEASES_API, headers={"User-Agent": "poblink",
+    request = urllib.request.Request(RELEASES_API, headers={"User-Agent": "pob2-mcp",
                                                             "Accept": "application/vnd.github+json"})
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
@@ -217,7 +233,7 @@ def strip_hooks(text: str) -> tuple[str, int]:
             continue
         if mode == "frame":
             mode = None
-            if any(name in stripped for name in ("PobLinkFrame", "PobMcpFrame", "PoeBuilderFrame")):
+            if any(name in stripped for name in ("Pob2McpFrame", "PobLinkFrame", "PobMcpFrame", "PoeBuilderFrame")):
                 removed += 1
                 continue
         elif mode == "load":
@@ -324,7 +340,7 @@ def status(directory: Optional[Path] = None) -> Dict[str, Any]:
             reason = "a PoB update replaced Modules/Main.lua"
         else:
             reason = "never injected"
-        result["reason"] = reason + "; run `poblink inject`, then restart PoB"
+        result["reason"] = reason + "; run `pob2-mcp inject`, then restart PoB"
     elif result["pob_running"] and not result["bridge_listening"]:
         result["reason"] = "hooks are in place but PoB has not loaded them yet; restart PoB"
     return result
@@ -423,7 +439,7 @@ def detach(directory: Optional[Path] = None) -> Dict[str, Any]:
         "removed_lines": removed,
         "backup": backup,
         "message": (f"removed {removed} line(s); restart Path of Building to unload the bridge" if removed
-                    else "no PoBLink hooks found; nothing changed"),
+                    else "no pob2-mcp hooks found; nothing changed"),
     }
 
 

@@ -4,8 +4,8 @@ import sys
 
 import pytest
 
-from poblink_mcp import framepump
-from poblink_mcp.live import Bridge
+from pob2_mcp import framepump
+from pob2_mcp.live import Bridge
 
 
 def test_switch_off(monkeypatch):

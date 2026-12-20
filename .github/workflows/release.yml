@@ -1,5 +1,5 @@
 # Release: push a tag vMAJOR.MINOR.PATCH (Semantic Versioning) whose section exists in
-# CHANGELOG.md (Keep a Changelog). The workflow runs the tests, builds PoBLink.exe and
+# CHANGELOG.md (Keep a Changelog). The workflow runs the tests, builds pob2-mcp.exe and
 # publishes a GitHub release with that changelog section as its notes.
 name: release
 
@@ -42,15 +42,20 @@ jobs:
       - name: Test
         run: python -m pytest -q
 
-      - name: Build PoBLink.exe
+      - name: Build pob2-mcp.exe
         run: >
-          pyinstaller --noconfirm --onefile --noconsole --name PoBLink
+          pyinstaller --noconfirm --onefile --noconsole --name pob2-mcp
           --add-data "lua;lua"
-          --collect-submodules poblink_mcp
+          --collect-submodules pob2_mcp
           --collect-submodules mcp.server --collect-submodules uvicorn --collect-all pystray
-          packaging/poblink_exe.py
+          packaging/pob2_mcp_exe.py
+
+      # Installs from before the rename (PoBLink 0.7.0 and older) update only from an asset
+      # called PoBLink.exe, so the same exe goes up under that name too.
+      - name: Copy the exe under its old name
+        run: Copy-Item dist/pob2-mcp.exe dist/PoBLink.exe
 
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$env:GITHUB_REF_NAME" dist/PoBLink.exe --title "$env:GITHUB_REF_NAME" --notes-file release-notes.md
+        run: gh release create "$env:GITHUB_REF_NAME" dist/pob2-mcp.exe dist/PoBLink.exe --title "$env:GITHUB_REF_NAME" --notes-file release-notes.md

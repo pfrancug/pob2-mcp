@@ -1,4 +1,4 @@
--- PoBLink lookups ------------------------------------------------------------
+-- pob2-mcp lookups ------------------------------------------------------------
 -- Read-only searches over the game data Path of Building already has loaded:
 -- gems, uniques, item mods and the passive tree. Nothing is copied to disk;
 -- every answer comes from PoB's own tables in memory (data.gems,

@@ -20,7 +20,7 @@ back as `null`.
 | `pob_stop(force=false)` | Closes PoB like its close button. If PoB stays open (it asks about unsaved work), it is left open unless `force=true`, which kills it and loses unsaved work. |
 | `pob_restart(force=false)` | Stop, then start. |
 | `pob_version(check_latest=true)` | Installed version, version the hooks were applied to, latest GitHub release, whether a staged update is real or only our hook. |
-| `bridge_switch(on)` | Off: PoB stays open, the bridge refuses everything but status and the switch. Same as the switch in the PoBLink window. |
+| `bridge_switch(on)` | Off: PoB stays open, the bridge refuses everything but status and the switch. Same as the switch in the pob2-mcp window. |
 
 ## Library (PoB's build folder)
 
@@ -35,7 +35,7 @@ its own build list does.
 | `new_build(name, xml="", discard_unsaved=false)` | Opens a new empty build, or one from build XML. Unsaved until `save_build_as`. |
 | `save_build_as(path, overwrite=false)` | Saves the open build under a new path; creates folders; refuses to overwrite another build unless `overwrite=true`, which copies the old file to the backups first. |
 | `move_build(path, to)` | Renames or moves a saved build. |
-| `delete_build(path, confirm=false)` | Deletes a build file after copying it to the backups (`~/.poblink/backups`). Ask the user, then `confirm=true`. |
+| `delete_build(path, confirm=false)` | Deletes a build file after copying it to the backups (`~/.pob2-mcp/backups`). Ask the user, then `confirm=true`. |
 | `create_folder(path)` / `delete_folder(path, confirm=false)` | Folder delete only works on empty folders. |
 
 ## The open build
@@ -48,7 +48,7 @@ its own build list does.
 | `get_stats(fields=None, xml="", skills=true)` | PoB's output for the open build or for the XML given. Default is a headline set (damage, life, energy shield, effective health, resistances, attributes, ...); `["*"]` returns every key. `skills` adds `skills`: one entry per skill group with its main skill, whether it is enabled and the main one, and PoB's own numbers for that skill (damage, combined damage, hit, speed, crit, hit chance, costs; `fields` picks other keys). |
 | `edit_build(changes, save=false)` | Applies changes to the open build in PoB, returns what changed and PoB's numbers before and after. Not written to disk unless `save=true`. |
 | `undo_edit` | Puts the open build back as it was before the last `edit_build` / `set_config` (20 steps, shared by every agent). Refuses if another build is open. An edit PoB does not take is rolled back automatically. |
-| `save_build` | PoB saves the open build to its file; a copy of the old file goes to `~/.poblink/backups`. |
+| `save_build` | PoB saves the open build to its file; a copy of the old file goes to `~/.pob2-mcp/backups`. |
 
 ### Change shapes (for `edit_build` and `compare_changes`)
 

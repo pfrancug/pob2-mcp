@@ -12,9 +12,9 @@ import pathlib
 
 import pytest
 
-from poblink_mcp import load
-from poblink_mcp.parser import model_from_document
-from poblink_mcp.xmlio import Document
+from pob2_mcp import load
+from pob2_mcp.parser import model_from_document
+from pob2_mcp.xmlio import Document
 
 FIXTURES = pathlib.Path(__file__).resolve().parents[1] / "fixtures"
 

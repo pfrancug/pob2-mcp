@@ -1,7 +1,7 @@
-"""Build-file commands: ``poblink parse``, ``poblink validate``, ``poblink diff``.
+"""Build-file commands: ``pob2-mcp parse``, ``pob2-mcp validate``, ``pob2-mcp diff``.
 
 Implemented with click so they can be mounted on the package-wide CLI group
-(see :mod:`poblink_mcp.cli`).  Each command returns a process exit code:
+(see :mod:`pob2_mcp.cli`).  Each command returns a process exit code:
 
 * ``0`` success / no differences / valid
 * ``1`` validation errors or differences found

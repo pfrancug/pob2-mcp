@@ -3,9 +3,9 @@ node values; the real one is PoB's), and the Party tab text moved between build 
 
 from __future__ import annotations
 
-from poblink_mcp import level_plan, party
-from poblink_mcp.api import Build
-from poblink_mcp.objective import Objective
+from pob2_mcp import level_plan, party
+from pob2_mcp.api import Build
+from pob2_mcp.objective import Objective
 
 #   start(1) - 2 - 3 - 4(notable, 50)          2, 3: travel, worth nothing
 #              |

@@ -7,9 +7,9 @@ import json
 import pytest
 from click.testing import CliRunner
 
-import poblink_mcp
-from poblink_mcp import core_cli
-from poblink_mcp.core_cli import diff_cmd, parse_cmd, register, summary, validate_cmd
+import pob2_mcp
+from pob2_mcp import core_cli
+from pob2_mcp.core_cli import diff_cmd, parse_cmd, register, summary, validate_cmd
 
 
 @pytest.fixture
@@ -109,7 +109,7 @@ def test_diff_identical(runner, fixtures_dir):
 def test_diff_changed(runner, fixtures_dir, tmp_path):
     original = tmp_path / "a.xml"
     modified = tmp_path / "b.xml"
-    build = poblink_mcp.Build.load(fixtures_dir / "full-featured.xml")
+    build = pob2_mcp.Build.load(fixtures_dir / "full-featured.xml")
     build.save(original)
     build.meta.level = 42
     build.save(modified)
@@ -151,7 +151,7 @@ def test_summary_helper(full_build):
 def test_register_mounts_commands():
     import click
 
-    group = click.Group("poblink_mcp")
+    group = click.Group("pob2_mcp")
 
     @group.command("hello")
     def hello() -> None:  # pragma: no cover - trivial
@@ -171,7 +171,7 @@ def test_core_commands_exposed():
 
 
 def test_package_cli_mounts_core_commands():
-    from poblink_mcp.cli import main
+    from pob2_mcp.cli import main
 
     assert {"parse", "validate", "diff"} <= set(main.commands)
     runner = CliRunner()

@@ -1,4 +1,4 @@
-"""Tests for poblink_mcp.xmlio: document parsing, serialization and atomic saving."""
+"""Tests for pob2_mcp.xmlio: document parsing, serialization and atomic saving."""
 
 from __future__ import annotations
 
@@ -6,9 +6,9 @@ from pathlib import Path
 
 import pytest
 
-import poblink_mcp
-from poblink_mcp.exceptions import EditError, ParseError, SaveError
-from poblink_mcp.xmlio import Document, append_child, insert_child_after, require_section, set_attribute, set_text_block
+import pob2_mcp
+from pob2_mcp.exceptions import EditError, ParseError, SaveError
+from pob2_mcp.xmlio import Document, append_child, insert_child_after, require_section, set_attribute, set_text_block
 
 
 def test_from_bytes_preserves_declaration_and_trailing_newline(minimal_xml):
@@ -186,7 +186,7 @@ def test_newlines_in_attributes_survive_parse_and_serialization():
 
 
 def test_nil_boolean_loads_as_false(tmp_path):
-    from poblink_mcp.parser import model_from_document
+    from pob2_mcp.parser import model_from_document
 
     xml = (
         b'<?xml version="1.0" encoding="UTF-8"?>\n'
@@ -313,7 +313,7 @@ def test_write_atomic_failure_cleans_tmp(tmp_path, minimal_xml, monkeypatch):
     def boom(src, dst):
         raise OSError("replace failed")
 
-    monkeypatch.setattr("poblink_mcp.xmlio.os.replace", boom)
+    monkeypatch.setattr("pob2_mcp.xmlio.os.replace", boom)
     with pytest.raises(SaveError, match="cannot write"):
         document.write_atomic(target, backup=False)
     assert target.read_bytes() == b"old"
@@ -328,7 +328,7 @@ def test_backup_failure(minimal_xml, tmp_path, monkeypatch):
     def boom(src, dst):
         raise OSError("copy failed")
 
-    monkeypatch.setattr("poblink_mcp.xmlio.shutil.copy2", boom)
+    monkeypatch.setattr("pob2_mcp.xmlio.shutil.copy2", boom)
     with pytest.raises(SaveError, match="cannot create backup"):
         document.write_atomic(target, backup=True)
 

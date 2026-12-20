@@ -4,7 +4,7 @@ Every number a tool returns is Path of Building's own: builds are calculated by 
 running PoB through the bridge (``lua/bridge.lua``). When PoB is not reachable a
 tool says so; it never estimates.
 
-Run it with ``poblink serve`` (stdio). Tool groups:
+Run it with ``pob2-mcp serve`` (stdio). Tool groups:
 
 * control  - status, inject/detach the hooks, start/stop/restart PoB, bridge on/off,
              PoB version
@@ -48,7 +48,7 @@ audit_config), compare on a hidden copy (compare_options, evaluate_many, rank_*,
 solve_for, fix_gaps, optimize_tree, optimize_build), apply the winner (edit_build),
 verify (get_stats again), undo_edit if it got worse."""
 
-mcp = MCPServer(name="poblink", instructions=INSTRUCTIONS)
+mcp = MCPServer(name="pob2-mcp", instructions=INSTRUCTIONS)
 prompts.register(mcp)
 
 #: the stats get_stats returns unless asked for others (keys of PoB's mainOutput)
@@ -204,11 +204,11 @@ def _special_passives(bridge: Bridge) -> Dict[str, Any]:
 
 def _refuse_weapon_set_only(nodes: List[int], special: Dict[str, Any]) -> None:
     """PoB takes some ascendancy passives only into a weapon set (its AllocNode ignores them
-    otherwise); PoBLink does not allocate weapon-set passives, so say so instead of doing nothing."""
+    otherwise); pob2-mcp does not allocate weapon-set passives, so say so instead of doing nothing."""
     only = {int(n["id"]): n.get("name") or str(n["id"]) for n in special.get("weapon_set_only") or []}
     blocked = [f"{only[n]} ({n})" for n in nodes if n in only]
     if blocked:
-        raise ValueError("these passives can only be taken into a weapon set, which PoBLink cannot do yet; "
+        raise ValueError("these passives can only be taken into a weapon set, which pob2-mcp cannot do yet; "
                          "allocate them in PoB's tree with a weapon set selected: " + ", ".join(blocked))
 
 
@@ -343,13 +343,13 @@ def _backup_library_file(path: str) -> Optional[str]:
 
 @mcp.tool()
 def pob_inject() -> Dict[str, Any]:
-    """Add or repair the PoBLink hooks in PoB's Modules/Main.lua. Takes effect after a PoB restart."""
+    """Add or repair the pob2-mcp hooks in PoB's Modules/Main.lua. Takes effect after a PoB restart."""
     return _safe(control.inject)
 
 
 @mcp.tool()
 def pob_detach() -> Dict[str, Any]:
-    """Remove the PoBLink hooks from PoB's Modules/Main.lua. Takes effect after a PoB restart."""
+    """Remove the pob2-mcp hooks from PoB's Modules/Main.lua. Takes effect after a PoB restart."""
     return _safe(control.detach)
 
 
@@ -2974,7 +2974,7 @@ def find_routes(node: str, via: Optional[List[str]] = None, avoid: Optional[List
 def _http(url: str, data: Optional[bytes] = None) -> str:
     import urllib.request
 
-    request = urllib.request.Request(url, data=data, headers={"User-Agent": "poblink"})
+    request = urllib.request.Request(url, data=data, headers={"User-Agent": "pob2-mcp"})
     if data is not None:
         request.add_header("Content-Type", "application/x-www-form-urlencoded")
     import urllib.error

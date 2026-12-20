@@ -2,8 +2,8 @@
 
 import pytest
 
-from poblink_mcp import server
-from poblink_mcp.objective import Objective
+from pob2_mcp import server
+from pob2_mcp.objective import Objective
 
 BASE = {"CombinedDPS": 1000.0, "TotalEHP": 5000.0, "Life": 3000.0, "MissingFireResist": 0.0,
         "MissingColdResist": 6.0, "MissingLightningResist": 0.0, "ManaCost": 20.0, "Mana": 100.0}

@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import pytest
 
-import poblink_mcp
-from poblink_mcp.api import Build
-from poblink_mcp.exceptions import EditError, NotFoundError, ValidationError
+import pob2_mcp
+from pob2_mcp.api import Build
+from pob2_mcp.exceptions import EditError, NotFoundError, ValidationError
 
 
 def test_meta_properties(minimal_build):

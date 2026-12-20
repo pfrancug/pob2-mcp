@@ -10,7 +10,7 @@ module PoB uses for its own build screen - loads the XML into it, reads
 object away.  The build the user has open in PoB is never touched, nothing is
 written to disk, and no PoB file is changed.
 
-    from poblink_mcp.pob_calc import calculate
+    from pob2_mcp.pob_calc import calculate
     result = calculate(xml_text)
     result.output["TotalDPS"]          # PoB's number
     result.groups[0].superseded        # supports PoB switched off
@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from poblink_mcp.live import Bridge, LiveError
+from pob2_mcp.live import Bridge, LiveError
 
 __all__ = ["PoBCalc", "PoBGroup", "PoBUnavailable", "PoBCalcError", "calculate", "calculate_file", "SOURCE_LABEL"]
 

@@ -54,27 +54,27 @@ def minimal_xml() -> str:
 
 @pytest.fixture
 def minimal_build():
-    import poblink_mcp
+    import pob2_mcp
 
-    return poblink_mcp.Build.loads(MINIMAL_XML)
+    return pob2_mcp.Build.loads(MINIMAL_XML)
 
 
 @pytest.fixture
 def full_build():
-    import poblink_mcp
+    import pob2_mcp
 
-    return poblink_mcp.Build.load(FIXTURES / "full-featured.xml")
+    return pob2_mcp.Build.load(FIXTURES / "full-featured.xml")
 
 
 @pytest.fixture
 def real_build():
-    import poblink_mcp
+    import pob2_mcp
 
-    return poblink_mcp.Build.load(FIXTURES / "build01-real.xml")
+    return pob2_mcp.Build.load(FIXTURES / "build01-real.xml")
 
 
 @pytest.fixture
 def multi_build():
-    import poblink_mcp
+    import pob2_mcp
 
-    return poblink_mcp.Build.load(FIXTURES / "multi-set.xml")
+    return pob2_mcp.Build.load(FIXTURES / "multi-set.xml")

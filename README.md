@@ -1,4 +1,13 @@
-# PoBLink
+# pob2-mcp
+
+[![Latest release](https://img.shields.io/github/v/release/pfrancug/pob2-mcp?label=release)](https://github.com/pfrancug/pob2-mcp/releases/latest)
+[![Release build](https://img.shields.io/github/actions/workflow/status/pfrancug/pob2-mcp/release.yml?label=release%20build)](https://github.com/pfrancug/pob2-mcp/actions/workflows/release.yml)
+[![Downloads](https://img.shields.io/github/downloads/pfrancug/pob2-mcp/total)](https://github.com/pfrancug/pob2-mcp/releases)
+[![Licence: GPL-3.0](https://img.shields.io/badge/licence-GPL--3.0-blue)](LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)](pyproject.toml)
+[![Windows](https://img.shields.io/badge/platform-Windows-0078D6)](#get-started)
+[![Path of Building PoE2 0.27](https://img.shields.io/badge/Path%20of%20Building%20PoE2-0.27-orange)](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2)
+[![MCP server](https://img.shields.io/badge/MCP-server-8A2BE2)](https://modelcontextprotocol.io)
 
 **Give your AI agent the keys to Path of Building.**
 
@@ -61,7 +70,7 @@ your machine unless you ask your agent to share one.
 
 You need Windows and [Path of Building Community (PoE2)](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2).
 
-1. Download **PoBLink.exe** from the [latest release](../../releases/latest) and run it.
+1. Download **pob2-mcp.exe** from the [latest release](../../releases/latest) and run it.
    In the window, click **Inject** to connect Path of Building (PoB restarts once).
 2. Using Claude Code or the Claude Desktop app? Click **Add to Claude** and you're done
    (reopen Claude Desktop once).
@@ -70,17 +79,17 @@ You need Windows and [Path of Building Community (PoE2)](https://github.com/Path
    not with web connectors such as claude.ai in the browser.
 
 That's it. The dot in the window turns green when Path of Building is connected. The
-link works while PoBLink is running: closing the window keeps it in the tray, and
+link works while pob2-mcp is running: closing the window keeps it in the tray, and
 right-clicking the tray icon lets you exit.
 
 To save a build someone shared, paste its code or link (poe.ninja, pobb.in, Maxroll...)
 into the **Import a build** box, pick a folder of PoB's build list or type a new name, and
-click **Import**. PoBLink saves it there (never over an existing file) and clears the box;
+click **Import**. pob2-mcp saves it there (never over an existing file) and clears the box;
 the folder stays selected for the next one. Path of Building must be connected. The build
 you have open in PoB is not touched.
 
-PoBLink checks for new versions on its own. When one is out, the window shows it: click
-**Update** and PoBLink downloads it, checks it and restarts, with Path of Building still
+pob2-mcp checks for new versions on its own. When one is out, the window shows it: click
+**Update** and pob2-mcp downloads it, checks it and restarts, with Path of Building still
 connected. You can switch off the check, or let updates install without a click.
 
 ## Tools
@@ -91,5 +100,7 @@ workflow prompts. The full list: [docs/tools.md](docs/tools.md).
 
 ## Licence
 
-[MIT](LICENSE). Not affiliated with or endorsed by Grinding Gear Games or the
-Path of Building Community.
+[GNU General Public License v3.0](LICENSE). Copyright (c) 2026 Piotr Francug. Not
+affiliated with or endorsed by Grinding Gear Games or the Path of Building Community.
+
+pob2-mcp was called PoBLink up to version 0.7.0.

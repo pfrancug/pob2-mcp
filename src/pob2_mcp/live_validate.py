@@ -9,7 +9,7 @@ PoB's silent failures into loud ones:
 * a level, quality or socket count outside what PoB accepts is clamped by PoB
   (or silently zeroed), so the declared value is compared with what PoB parsed;
 * class and ascendancy names are checked against the evidence-backed tables in
-  :mod:`poblink_mcp.live_edit` and rejected with the list of valid values.
+  :mod:`pob2_mcp.live_edit` and rejected with the list of valid values.
 
 Two layers:
 

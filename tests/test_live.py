@@ -1,4 +1,4 @@
-"""Tests for the live-PoB client (:mod:`poblink_mcp.live`, :mod:`poblink_mcp.live_edit`).
+"""Tests for the live-PoB client (:mod:`pob2_mcp.live`, :mod:`pob2_mcp.live_edit`).
 
 The real bridge belongs to the plugin/API side; these tests run the same
 line-JSON protocol from a fake socket server so the typed failures and the
@@ -17,10 +17,10 @@ from pathlib import Path
 
 import pytest
 
-from poblink_mcp import live_edit
-from poblink_mcp.api import Build
-from poblink_mcp.exceptions import EditError
-from poblink_mcp.live import (
+from pob2_mcp import live_edit
+from pob2_mcp.api import Build
+from pob2_mcp.exceptions import EditError
+from pob2_mcp.live import (
     Bridge,
     BridgeCommandError,
     BridgeNotLoadedError,
@@ -173,7 +173,7 @@ def test_ping_and_info_round_trip(baseline_xml):
 
 def test_connection_refused_says_not_running(monkeypatch):
     """Nothing listening + no PoB process -> PoBNotRunningError."""
-    monkeypatch.setattr("poblink_mcp.live.find_pob_processes", lambda: [])
+    monkeypatch.setattr("pob2_mcp.live.find_pob_processes", lambda: [])
     idle = socket.socket()
     idle.bind(("127.0.0.1", 0))
     port = idle.getsockname()[1]
@@ -189,7 +189,7 @@ def test_connection_refused_says_not_running(monkeypatch):
 def test_connection_refused_says_bridge_not_loaded(monkeypatch):
     """Nothing listening but PoB is running -> BridgeNotLoadedError, not 'not running'."""
     monkeypatch.setattr(
-        "poblink_mcp.live.find_pob_processes", lambda: [(4321, "PathOfBuilding-PoE2.exe")]
+        "pob2_mcp.live.find_pob_processes", lambda: [(4321, "PathOfBuilding-PoE2.exe")]
     )
     idle = socket.socket()
     idle.bind(("127.0.0.1", 0))
@@ -285,7 +285,7 @@ def test_edit_flow_writes_saves_and_backs_up(baseline_xml, tmp_path, monkeypatch
     build_file = tmp_path / "build #01.xml"
     build_file.write_text(baseline_xml, encoding="utf-8")
     backups = tmp_path / "backups"
-    monkeypatch.setattr("poblink_mcp.live.BACKUP_DIR", backups)
+    monkeypatch.setattr("pob2_mcp.live.BACKUP_DIR", backups)
 
     with FakePoB(baseline_xml, build_file=build_file) as fake:
         bridge = _bridge(fake)
@@ -321,7 +321,7 @@ def test_lying_pob_raises_verify_error(baseline_xml, tmp_path, monkeypatch):
     """PoB accepts the write but keeps the old document -> LiveVerifyError, no save."""
     build_file = tmp_path / "build.xml"
     build_file.write_text(baseline_xml, encoding="utf-8")
-    monkeypatch.setattr("poblink_mcp.live.BACKUP_DIR", tmp_path / "backups")
+    monkeypatch.setattr("pob2_mcp.live.BACKUP_DIR", tmp_path / "backups")
     before = build_file.read_bytes()
 
     with FakePoB(baseline_xml, build_file=build_file) as fake:

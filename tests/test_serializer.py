@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-import poblink_mcp
-from poblink_mcp.api import Build
+import pob2_mcp
+from pob2_mcp.api import Build
 
 
 def test_every_fixture_roundtrips_byte_identically(fixture_paths):
@@ -114,14 +114,14 @@ def test_new_item_serializes_cleanly(tmp_path, full_build):
 
 
 def test_serialize_build_wrapper(full_build):
-    text = poblink_mcp.serialize_build(full_build)
+    text = pob2_mcp.serialize_build(full_build)
     assert text.startswith("<?xml")
-    assert poblink_mcp.serialize_build(full_build, force=True).startswith("<?xml")
+    assert pob2_mcp.serialize_build(full_build, force=True).startswith("<?xml")
 
 
 def test_save_build_file_wrapper(tmp_path, full_build):
     target = tmp_path / "wrapper.xml"
-    written = poblink_mcp.save_build_file(full_build, target, backup=True)
+    written = pob2_mcp.save_build_file(full_build, target, backup=True)
     assert written == target
     assert target.exists()
     assert not target.with_suffix(".xml.bak").exists()  # no previous file to back up
@@ -129,7 +129,7 @@ def test_save_build_file_wrapper(tmp_path, full_build):
 
 def test_save_wrapper(tmp_path, full_build):
     target = tmp_path / "save.xml"
-    assert poblink_mcp.save(full_build, target) == target
+    assert pob2_mcp.save(full_build, target) == target
 
 
 def test_multiple_saves_are_atomic(tmp_path, full_build):

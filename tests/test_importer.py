@@ -2,8 +2,8 @@
 
 import pytest
 
-from poblink_mcp import importer, server
-from poblink_mcp.live import BridgeClosedError
+from pob2_mcp import importer, server
+from pob2_mcp.live import BridgeClosedError
 
 XML = '<PathOfBuilding2><Build level="92" className="Witch" ascendClassName="Lich"/></PathOfBuilding2>'
 

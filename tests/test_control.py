@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from poblink_mcp import control
+from pob2_mcp import control
 
 CLEAN = """#!/usr/bin/env lua
 local main = { }
@@ -112,7 +112,7 @@ def test_installed_version_reads_the_manifest(pob):
 
 
 def test_auto_reinject_skips_a_deliberate_detach(monkeypatch):
-    from poblink_mcp import control
+    from pob2_mcp import control
 
     monkeypatch.setattr(control, "_read_state", lambda: {"hooks": False})
     monkeypatch.setattr(control, "inject", lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("injected")))
@@ -120,7 +120,7 @@ def test_auto_reinject_skips_a_deliberate_detach(monkeypatch):
 
 
 def test_auto_reinject_restores_hooks_wiped_by_an_update(monkeypatch):
-    from poblink_mcp import control
+    from pob2_mcp import control
 
     calls = []
     monkeypatch.setattr(control, "_read_state", lambda: {"hooks": True, "pob_version": "0.26.0"})
@@ -136,3 +136,35 @@ def test_bridge_version_text_flags_a_mismatch_plainly():
     assert control.bridge_version_text("1.24", "1.24") == "Bridge 1.24 (running in PoB)"
     assert "not connected" in control.bridge_version_text("1.24", None)
     assert control.bridge_version_text(None, None) == "Bridge version unknown"
+
+
+POBLINK = CLEAN.replace(
+    "\tDraw()",
+    "-- >>> PoBLink frame hook (added by poblink; remove with `poblink detach`)\n"
+    "\tif _G.PobLinkFrame then pcall(_G.PobLinkFrame) end\n\tDraw()",
+).replace(
+    "return main",
+    "-- >>> PoBLink bridge (added by poblink; remove with `poblink detach`)\n"
+    'pcall(dofile, "C:/Users/x/AppData/Local/PoBLink/lua/bridge.lua")\n'
+    'pcall(dofile, "C:/Users/x/AppData/Local/PoBLink/lua/plugin/main.lua")\n\nreturn main',
+)
+
+
+def test_inject_replaces_hooks_written_by_poblink(pob):
+    (pob / "Modules" / "Main.lua").write_text(POBLINK, encoding="utf-8")
+    result = control.inject(pob)
+    assert result["replaced_old_hook_lines"] == 5
+    body = text(pob)
+    assert "PoBLink" not in body and "PobLinkFrame" not in body
+    assert control.hooks_present(body)
+
+
+def test_settings_of_the_old_install_are_carried_over_once(tmp_path):
+    old, new = tmp_path / "PoBLink", tmp_path / "pob2-mcp"
+    (old / ".state").mkdir(parents=True)
+    (old / ".state" / "app-settings.json").write_text('{"auto_update": true}', encoding="utf-8")
+    control._adopt_legacy_state(old, new)
+    assert (new / ".state" / "app-settings.json").read_text(encoding="utf-8") == '{"auto_update": true}'
+    (old / ".state" / "app-settings.json").write_text("{}", encoding="utf-8")
+    control._adopt_legacy_state(old, new)  # never again once the new folder has its own
+    assert (new / ".state" / "app-settings.json").read_text(encoding="utf-8") == '{"auto_update": true}'

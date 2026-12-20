@@ -1,4 +1,4 @@
-"""Entry point of the standalone PoBLink.exe: no arguments opens the window."""
+"""Entry point of the standalone pob2-mcp.exe: no arguments opens the window."""
 
 import os
 import sys
@@ -9,7 +9,7 @@ if sys.stdout is None:
 if sys.stderr is None:
     sys.stderr = open(os.devnull, "w")
 
-from poblink_mcp.cli import main  # noqa: E402
+from pob2_mcp.cli import main  # noqa: E402
 
 if __name__ == "__main__":
     if len(sys.argv) == 1:

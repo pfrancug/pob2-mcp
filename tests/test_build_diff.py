@@ -2,20 +2,20 @@
 
 from __future__ import annotations
 
-from poblink_mcp.build_diff import describe_diff
+from pob2_mcp.build_diff import describe_diff
 
 
 def test_identical_builds(full_build, fixtures_dir):
-    import poblink_mcp
+    import pob2_mcp
 
-    other = poblink_mcp.Build.load(fixtures_dir / "full-featured.xml")
+    other = pob2_mcp.Build.load(fixtures_dir / "full-featured.xml")
     assert describe_diff(full_build, other) == {"identical": True}
 
 
 def test_level_and_passive_differences(full_build, fixtures_dir):
-    import poblink_mcp
+    import pob2_mcp
 
-    other = poblink_mcp.Build.load(fixtures_dir / "full-featured.xml")
+    other = pob2_mcp.Build.load(fixtures_dir / "full-featured.xml")
     other.meta.level = 50
     node = other.tree.nodes()[0]
     other.tree.deallocate(node)

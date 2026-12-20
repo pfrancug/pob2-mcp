@@ -28,7 +28,7 @@ BACKGROUND_INTERVAL = 0.1
 #: seconds a found (or missing) window is trusted before looking again
 _CACHE_SECONDS = 5.0
 #: set to 0/false/off to turn the pump off
-ENV_SWITCH = "POBLINK_FRAME_PUMP"
+ENV_SWITCH = "POB2_MCP_FRAME_PUMP"
 
 _WM_MOUSEMOVE = 0x0200
 _PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
@@ -39,7 +39,8 @@ _AF_INET = 2
 def enabled() -> bool:
     if sys.platform != "win32":
         return False
-    return os.environ.get(ENV_SWITCH, "1").strip().lower() not in ("0", "false", "off", "no")
+    value = os.environ.get(ENV_SWITCH) or os.environ.get("POBLINK_FRAME_PUMP") or "1"  # old name still read
+    return value.strip().lower() not in ("0", "false", "off", "no")
 
 
 def _listener_pids(port: int) -> List[int]:

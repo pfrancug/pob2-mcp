@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from poblink_mcp.itemtext import ItemText
-from poblink_mcp.models import (
+from pob2_mcp.itemtext import ItemText
+from pob2_mcp.models import (
     AttributeOverride,
     Buffs,
     BuildMeta,

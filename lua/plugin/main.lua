@@ -1,8 +1,8 @@
--- PoBLink plugin for Path of Building Community (PoE2)
+-- pob2-mcp plugin for Path of Building Community (PoE2)
 --
--- PoB has no plugin API. `poblink inject` adds a dofile line for this file (and
+-- PoB has no plugin API. `pob2-mcp inject` adds a dofile line for this file (and
 -- one for ../bridge.lua) to PoB's Modules/Main.lua. This file then:
---   * adds a "PoBLink" button to the build tab's top bar,
+--   * adds a "pob2-mcp" button to the build tab's top bar,
 --   * opens a small window from it: bridge status, an on/off switch for the
 --     bridge, and a summary of the open build with PoB's own numbers.
 --
@@ -10,14 +10,14 @@
 -- from PoB's objects (build.calcsTab.mainOutput). Every lookup is guarded, so a
 -- PoB update that renames something degrades to "unknown" instead of an error.
 --
--- From PoB's console:  PobLink.Run("status") | PobLink.Run("build") | PobLink.Run("toggle")
+-- From PoB's console:  Pob2Mcp.Run("status") | Pob2Mcp.Run("build") | Pob2Mcp.Run("toggle")
 
-local PobLink = {}
+local Pob2Mcp = {}
 
 local unpack = table.unpack or unpack
 
-PobLink.NAME = "PoBLink"
-PobLink.VERSION = "2.0.0"
+Pob2Mcp.NAME = "pob2-mcp"
+Pob2Mcp.VERSION = "2.0.0"
 
 -- ---------------------------------------------------------------------------
 -- helpers
@@ -34,7 +34,7 @@ end
 
 local function notify(title, text)
 	if type(_G.ConPrintf) == "function" then
-		pcall(_G.ConPrintf, "PoBLink [" .. tostring(title) .. "]: " .. tostring(text) .. "\n")
+		pcall(_G.ConPrintf, "pob2-mcp [" .. tostring(title) .. "]: " .. tostring(text) .. "\n")
 	end
 end
 
@@ -71,10 +71,10 @@ end
 local commands = {}
 
 function commands.status()
-	local bridge = _G.PobLinkBridge
-	local lines = { "Path of Building version: " .. pob_version(), "Plugin version: " .. PobLink.VERSION }
+	local bridge = _G.Pob2McpBridge
+	local lines = { "Path of Building version: " .. pob_version(), "Plugin version: " .. Pob2Mcp.VERSION }
 	if type(bridge) ~= "table" then
-		lines[#lines + 1] = "Bridge: not loaded (run `poblink inject`, then restart PoB)"
+		lines[#lines + 1] = "Bridge: not loaded (run `pob2-mcp inject`, then restart PoB)"
 		return true, table.concat(lines, "\n")
 	end
 	lines[#lines + 1] = string.format("Bridge %s on %s:%d: %s", tostring(bridge.version), tostring(bridge.host),
@@ -93,7 +93,7 @@ function commands.status()
 end
 
 function commands.toggle()
-	local bridge = _G.PobLinkBridge
+	local bridge = _G.Pob2McpBridge
 	if type(bridge) ~= "table" then return false, "the bridge is not loaded" end
 	bridge.enabled = not bridge.enabled
 	return true, "bridge switched " .. (bridge.enabled and "ON" or "OFF")
@@ -122,9 +122,9 @@ function commands.build()
 	return true, table.concat(lines, "\n")
 end
 
-PobLink.commands = commands
+Pob2Mcp.commands = commands
 
-function PobLink.Run(id, ...)
+function Pob2Mcp.Run(id, ...)
 	local command = commands[id]
 	if not command then return false, "unknown command '" .. tostring(id) .. "'" end
 	local ran, ok, text = pcall(command, ...)
@@ -154,7 +154,7 @@ local function split_rows(text, width)
 end
 
 --- The window behind the top-bar button: status, on/off switch, build summary.
-function PobLink.ShowWindow()
+function Pob2Mcp.ShowWindow()
 	local main = _G.main
 	if type(main) ~= "table" or type(main.OpenPopup) ~= "function" or type(_G.new) ~= "function" then
 		return false, "PoB popup system unavailable"
@@ -173,64 +173,66 @@ function PobLink.ShowWindow()
 			{ 12, y, width - 24, 14 }, line)
 		y = y + rowHeight
 	end
-	local bridge = _G.PobLinkBridge
+	local bridge = _G.Pob2McpBridge
 	if type(bridge) == "table" and not bridge.stopped then
 		controls[#controls + 1] = _G.new("ButtonControl"):ButtonControl({ "BOTTOMLEFT", nil, "BOTTOMLEFT" },
 			{ 10, -8, 170, 20 }, bridge.enabled and "Switch bridge OFF" or "Switch bridge ON", function()
 				main:ClosePopup()
-				local live = _G.PobLink or PobLink
+				local live = _G.Pob2Mcp or Pob2Mcp
 				live.Run("toggle")
 				live.ShowWindow()
 			end)
 	end
 	controls[#controls + 1] = _G.new("ButtonControl"):ButtonControl({ "BOTTOMRIGHT", nil, "BOTTOMRIGHT" },
 		{ -10, -8, 70, 20 }, "Close", function() main:ClosePopup() end)
-	local ok, err = pcall(function() main:OpenPopup(width, height, PobLink.NAME, controls, nil, nil, "close") end)
+	local ok, err = pcall(function() main:OpenPopup(width, height, Pob2Mcp.NAME, controls, nil, nil, "close") end)
 	if not ok then return false, tostring(err) end
 	return true, "shown"
 end
 
---- Put the "PoBLink" button on a build tab's top bar (PoB rebuilds controls on Init).
-function PobLink.AttachTopBar(host)
+--- Put the "pob2-mcp" button on a build tab's top bar (PoB rebuilds controls on Init).
+function Pob2Mcp.AttachTopBar(host)
 	if type(host) ~= "table" then return false, "no build tab" end
 	host.controls = host.controls or {}
-	if host.controls.pobLink then return true, "already attached" end
+	host.controls.pobLink = nil  -- the button under the project's old name (PoBLink)
+	if host.controls.pob2mcp then return true, "already attached" end
 	local anchor = host.controls.characterLevel or host.controls.saveAs
 	if not anchor then return false, "top bar controls not found" end
 	if type(_G.new) ~= "function" then return false, "PoB control system (new) unavailable" end
 	local built, button = pcall(function()
-		return _G.new("ButtonControl"):ButtonControl({ "LEFT", anchor, "RIGHT" }, { 10, 0, 90, 20 }, "PoBLink", function()
-			-- resolve through the global: a reload replaces _G.PobLink, the button outlives it
-			local live = _G.PobLink or PobLink
+		return _G.new("ButtonControl"):ButtonControl({ "LEFT", anchor, "RIGHT" }, { 10, 0, 90, 20 }, "pob2-mcp", function()
+			-- resolve through the global: a reload replaces _G.Pob2Mcp, the button outlives it
+			local live = _G.Pob2Mcp or Pob2Mcp
 			live.ShowWindow()
 		end)
 	end)
 	if not built or not button then return false, "could not create the button: " .. tostring(button) end
-	host.controls.pobLink = button
+	host.controls.pob2mcp = button
 	return true, "attached"
 end
 
 --- Wrap the build tab's Init so the button survives PoB rebuilding its controls.
 -- Called every frame by the bridge's frame hook; cheap once hooked.
-function PobLink.InstallHook(main)
+function Pob2Mcp.InstallHook(main)
 	local build = current_build()
 	if not build then return false, "no build tab open yet" end
-	if build.__pobLinkHooked then
-		if not (build.controls and build.controls.pobLink) then pcall(PobLink.AttachTopBar, build) end
+	if build.__pob2mcpHooked then
+		if not (build.controls and build.controls.pob2mcp) then pcall(Pob2Mcp.AttachTopBar, build) end
 		return true, "already hooked"
 	end
 	local original = build.Init
 	if type(original) ~= "function" then return false, "build tab has no Init method" end
 	build.Init = function(self, ...)
 		local results = { original(self, ...) }
-		local live = _G.PobLink or PobLink
+		local live = _G.Pob2Mcp or Pob2Mcp
 		pcall(live.AttachTopBar, self)
 		return unpack(results)
 	end
-	build.__pobLinkHooked = true
-	if build.controls then pcall(PobLink.AttachTopBar, build) end
+	build.__pob2mcpHooked = true
+	if build.controls then pcall(Pob2Mcp.AttachTopBar, build) end
 	return true, "hooked"
 end
 
-_G.PobLink = PobLink
-return PobLink
+_G.Pob2Mcp = Pob2Mcp
+_G.PobLink = Pob2Mcp  -- build tabs hooked under the old name call through this
+return Pob2Mcp

@@ -1,4 +1,4 @@
--- PoBLink bridge ---------------------------------------------------------------
+-- pob2-mcp bridge ---------------------------------------------------------------
 -- Runs INSIDE the Path of Building (PoE2) Lua state and serves a line-delimited
 -- JSON protocol on 127.0.0.1:49571 so external tools can read, edit and save the
 -- build that is open right now.
@@ -14,9 +14,9 @@
 --           look_* / code_* (lua/lookup.lua) | char_* (lua/character.lua) |
 --           wi_links | wi_steps | lvl_check | party_export (lua/plan.lua)
 --
--- Loaded by the hook `poblink inject` adds to Modules/Main.lua:
+-- Loaded by the hook `pob2-mcp inject` adds to Modules/Main.lua:
 --   pcall(dofile, "C:/.../lua/bridge.lua")
--- Removing the hook (`poblink detach`) uninstalls the bridge completely (this
+-- Removing the hook (`pob2-mcp detach`) uninstalls the bridge completely (this
 -- file is inert until something loads it). On load the bridge writes
 -- <repo>/.state/bridge-status.txt so an external tool can confirm it is running.
 --
@@ -38,7 +38,7 @@ local M = {
 }
 
 -- Status and log files go to <repo>/.state/, found from this file's own path
--- (<repo>/lua/bridge.lua), so the repo can live anywhere. `poblink inject`
+-- (<repo>/lua/bridge.lua), so the repo can live anywhere. `pob2-mcp inject`
 -- creates the folder; without it the bridge just writes no status file.
 do
   local info = debug and debug.getinfo and debug.getinfo(1, "S")
@@ -97,7 +97,7 @@ if not (socket and json) then
   statusLines[#statusLines + 1] = "state=FAILED_MISSING_MODULES"
   writeStatus(statusLines)
   if ConPrintf then
-    ConPrintf("PoBLink bridge: missing modules (socket=%s json=%s)",
+    ConPrintf("pob2-mcp bridge: missing modules (socket=%s json=%s)",
       tostring(socketName), tostring(jsonName))
   end
   return false
@@ -116,7 +116,7 @@ if not okBind then
   server:close()
   statusLines[#statusLines + 1] = "state=FAILED_BIND " .. M.host .. ":" .. M.port
   writeStatus(statusLines)
-  if ConPrintf then ConPrintf("PoBLink bridge: cannot bind %s:%d", M.host, M.port) end
+  if ConPrintf then ConPrintf("pob2-mcp bridge: cannot bind %s:%d", M.host, M.port) end
   return false
 end
 
@@ -290,10 +290,10 @@ end
 
 local function evalLua(code)
   if type(code) ~= "string" then error("code parameter missing") end
-  local chunk, compileErr = loadstring(code, "=poblink")
+  local chunk, compileErr = loadstring(code, "=pob2-mcp")
   if not chunk then
     -- Convenience: allow a bare expression ("1 + 1", "main.modes['BUILD'].level")
-    chunk, compileErr = loadstring("return " .. code, "=poblink")
+    chunk, compileErr = loadstring("return " .. code, "=pob2-mcp")
   end
   if not chunk then error(compileErr or "could not compile Lua") end
 
@@ -488,7 +488,7 @@ function handlers.calc(req)
   local started = os.clock()
   local bm = LoadModule("Modules/Build")
   if type(bm) ~= "table" or not bm.Init then error("could not create a build object") end
-  local okInit, initErr = pcall(bm.Init, bm, false, req.name or "poblink-calc", req.xml)
+  local okInit, initErr = pcall(bm.Init, bm, false, req.name or "pob2-mcp-calc", req.xml)
   if not okInit then error("PoB could not load this build: " .. tostring(initErr)) end
   if not (bm.calcsTab and bm.calcsTab.mainOutput) then
     error("PoB loaded the build but produced no output (the file may need converting)")
@@ -608,8 +608,8 @@ end
 -- still too low. A change that sets or empties a charm slot itself forgets that slot.
 local function wiFullCalc(bm)
   local items = bm.itemsTab
-  local parked = bm.poblinkParkedCharms or {}
-  bm.poblinkParkedCharms = parked
+  local parked = bm.pob2mcpParkedCharms or {}
+  bm.pob2mcpParkedCharms = parked
   local set = items and items.activeItemSet
   for name, id in pairs(parked) do
     local slot = items.slots[name]
@@ -633,7 +633,7 @@ local function wiFullCalc(bm)
 end
 
 local function wiForgetCharm(bm, slotName)
-  if bm.poblinkParkedCharms and slotName then bm.poblinkParkedCharms[slotName] = nil end
+  if bm.pob2mcpParkedCharms and slotName then bm.pob2mcpParkedCharms[slotName] = nil end
 end
 
 -- A freshly loaded build can settle on its second calculation (PoB's own first pass
@@ -871,7 +871,7 @@ local function wiParseMods(lines)
     local mods, extra = modLib.parseMod(text)
     if not mods or extra then error("PoB does not understand the modifier '" .. text .. "'", 0) end
     for _, mod in ipairs(mods) do
-      if mod then list[#list + 1] = modLib.setSource(copyTable(mod), "Custom:PoBLink") end
+      if mod then list[#list + 1] = modLib.setSource(copyTable(mod), "Custom:pob2-mcp") end
     end
   end
   return list
@@ -934,7 +934,7 @@ function handlers.wi_open(req)
   if type(req.xml) ~= "string" or #req.xml < 20 then error("xml parameter missing") end
   local visible = buildMode()
   local bm = LoadModule("Modules/Build")
-  local okInit, initErr = pcall(bm.Init, bm, false, req.name or "poblink-whatif", req.xml)
+  local okInit, initErr = pcall(bm.Init, bm, false, req.name or "pob2-mcp-whatif", req.xml)
   restoreVisible(visible)
   if not okInit then error("PoB could not load this build: " .. tostring(initErr)) end
   -- keep at most 4 sessions; drop the least recently used
@@ -1178,7 +1178,7 @@ function handlers.wi_check(req)
   for i, change in ipairs(req.changes or {}) do
     local ok, out = pcall(function()
       local bm = LoadModule("Modules/Build")
-      local okInit, initErr = pcall(bm.Init, bm, false, "poblink-check", xml)
+      local okInit, initErr = pcall(bm.Init, bm, false, "pob2-mcp-check", xml)
       if not okInit then error("PoB could not load the build: " .. tostring(initErr), 0) end
       if sess.origConfig and bm.configTab then
         for k in pairs(sess.origConfig) do bm.configTab.input[k] = sess.bm.configTab.input[k] end
@@ -1321,7 +1321,7 @@ function handlers.wi_export(req)
       if v == false then cfg.input[k] = nil else cfg.input[k] = v end
     end
   end
-  local okSave, xml = pcall(sess.bm.SaveDB, sess.bm, "poblink-whatif")
+  local okSave, xml = pcall(sess.bm.SaveDB, sess.bm, "pob2-mcp-whatif")
   for k, v in pairs(swapped) do cfg.input[k] = v end
   if not okSave or not xml then error("PoB could not write the build") end
   return { xml = xml }
@@ -1546,7 +1546,7 @@ local function handleLine(client, line)
     return replyErr(client, id, "unknown cmd: " .. tostring(req.cmd))
   end
   if not M.enabled and not ALWAYS_ALLOWED[req.cmd] then
-    return replyErr(client, id, "the PoBLink bridge is switched off (send enable, or use the PoBLink button in PoB)")
+    return replyErr(client, id, "the pob2-mcp bridge is switched off (send enable, or use the pob2-mcp button in PoB)")
   end
   M.lastCmd = tostring(req.cmd)
   M.lastCmdAt = os.time()
@@ -1698,7 +1698,7 @@ end
 -- main:OnFrame (Modules/Main.lua). A source-level call survives PoB reloading its
 -- modules, which a post-hoc wrapper does not: after a reload the wrapper was gone
 -- while the socket kept listening, so the bridge went deaf.
-_G.PobLinkFrame = function()
+_G.Pob2McpFrame = function()
   if not M.stopped then
     local okPoll, pollErr = pcall(M.poll, M)
     if not okPoll then
@@ -1740,7 +1740,7 @@ _G.PobLinkFrame = function()
     end
     if not over then socket.sleep(0.04) end
   end
-  local plugin = _G.PobLink
+  local plugin = _G.Pob2Mcp
   if plugin then
     if plugin.InstallHook then pcall(plugin.InstallHook, _G.main) end
     -- run anything the menu queued; never from inside a handler (that would deadlock
@@ -1788,8 +1788,9 @@ local function onlyOurHook()
   return stagedVersion ~= nil and stagedVersion == tostring(launch.versionNumber)
 end
 
-if type(launch) == "table" and type(launch.OnSubFinished) == "function" and not _G.__POBLINK_UPDATE_WRAPPED then
-  _G.__POBLINK_UPDATE_WRAPPED = true
+if type(launch) == "table" and type(launch.OnSubFinished) == "function" and not _G.__POB2_MCP_UPDATE_WRAPPED
+    and not _G.__POBLINK_UPDATE_WRAPPED then  -- the bridge under its old name already wrapped it
+  _G.__POB2_MCP_UPDATE_WRAPPED = true
   local originalFinished = launch.OnSubFinished
   launch.OnSubFinished = function(self, id, ...)
     local isUpdate = self.subScripts and self.subScripts[id] and self.subScripts[id].type == "UPDATE"
@@ -1812,7 +1813,7 @@ end
 -- so the bridge went deaf whenever PoB sat behind the browser. PoB's own
 -- Common.lua registers every coroutine.create() in coroutine._list(), and the
 -- runtime keeps frames running while any of them is suspended. One suspended
--- coroutine of ours is enough; the pacing in PobLinkFrame keeps it cheap.
+-- coroutine of ours is enough; the pacing in Pob2McpFrame keeps it cheap.
 if not _G.__POB2_KEEPAWAKE and coroutine and coroutine.create then
   local co = coroutine.create(function() while true do coroutine.yield() end end)
   coroutine.resume(co)
@@ -1826,19 +1827,21 @@ if not _G.__POB2_BRIDGE_WRAPPED and type(main.OnFrame) == "function" then
   local originalOnFrame = main.OnFrame
   main.OnFrame = function(...)
     local results = { originalOnFrame(...) }
-    pcall(_G.PobLinkFrame)
+    pcall(_G.Pob2McpFrame)
     return unpack(results)
   end
   trace("OnFrame wrapped (fallback; frame patch not present)")
 end
 
 if ConPrintf then
-  ConPrintf("PoBLink bridge %s listening on %s:%d", M.version, M.host, M.port)
+  ConPrintf("pob2-mcp bridge %s listening on %s:%d", M.version, M.host, M.port)
 end
 
--- Hooks written before the rename call the old global; keep them working.
--- older hook lines call these names until `inject` rewrites them
-_G.PoeBuilderFrame = _G.PobLinkFrame
-_G.PobMcpFrame = _G.PobLinkFrame
+-- Hooks written under the project's earlier names (PoE Builder, PoB MCP, PoBLink) call
+-- the old globals; keep them working until `inject` rewrites them.
+_G.PoeBuilderFrame = _G.Pob2McpFrame
+_G.PobMcpFrame = _G.Pob2McpFrame
+_G.PobLinkFrame = _G.Pob2McpFrame
+_G.Pob2McpBridge = M
 _G.PobLinkBridge = M
 return true

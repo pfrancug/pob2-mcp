@@ -6,9 +6,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from poblink_mcp import build_opt, live_edit, live_gems, tree_opt
-from poblink_mcp.api import Build
-from poblink_mcp.objective import Objective
+from pob2_mcp import build_opt, live_edit, live_gems, tree_opt
+from pob2_mcp.api import Build
+from pob2_mcp.objective import Objective
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "build-002-warrior-titan-leap-slam.xml"
 # group 1: Leap Slam + Brambleslam, Fist Of Kalguur, Concussive Runes; group 2 also has Brambleslam

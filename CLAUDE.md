@@ -13,14 +13,14 @@ file that is never committed and never mentioned in other docs.
 3. **The user's builds** (`Documents\Path of Building (PoE2)\Builds\`) are
    changed only through explicit library/edit tools. Tests and probes must not modify
    them: hash before and after.
-4. **Test against the running PoB** (`poblink status`, then call the tools), not only
+4. **Test against the running PoB** (`pob2-mcp status`, then call the tools), not only
    with pytest.
 5. Plain language in anything a user sees. No game data is stored in the repo.
 
 ## How it works
 
 * **Hook.** PoB has no plugin API. `inject` adds one marked block to `Modules/Main.lua`:
-  a frame-hook line in `main:OnFrame` (`if _G.PobLinkFrame then pcall(_G.PobLinkFrame) end`)
+  a frame-hook line in `main:OnFrame` (`if _G.Pob2McpFrame then pcall(_G.Pob2McpFrame) end`)
   and `pcall(dofile, ...)` lines for `lua/bridge.lua` and `lua/plugin/main.lua` before
   `return main`. `inject` strips and re-applies (repairs after PoB updates, refuses if
   PoB's layout changed); `detach` removes only our lines. Backups and one pristine copy
@@ -48,19 +48,19 @@ file that is never committed and never mentioned in other docs.
   a session's allocated tree and PoB's Required Level per step via `EstimatePlayerProgress`;
   `lvl_check`: full calc at an earlier level; `party_export`: PoB's Export Support text). Result keys `id`/`ok` come
   back as `result_id`/`result_ok`. Status and log: `.state/bridge-status.txt`, `.state/bridge.log`.
-* **Plugin** (`lua/plugin/main.lua`): the "PoBLink" button in PoB's build tab (status,
+* **Plugin** (`lua/plugin/main.lua`): the "pob2-mcp" button in PoB's build tab (status,
   on/off, build summary).
-* **Python** (`src/poblink_mcp`): `server.py` MCP tools (`analyze_build` composes `build_warnings`, `fix_gaps`, `rank_items`, `rank_allocated` and `evaluate_scenarios`); `control.py` inject/detach/start/
+* **Python** (`src/pob2_mcp`): `server.py` MCP tools (`analyze_build` composes `build_warnings`, `fix_gaps`, `rank_items`, `rank_allocated` and `evaluate_scenarios`); `control.py` inject/detach/start/
   stop/restart/version; `app.py` the window (tkinter, closes to a pystray tray icon,
-  settings in `.state/app-settings.json`; shows the PoBLink version, the installed bridge version and the one PoB runs, flagging a mismatch); `updater.py` (exe self-update from this repo's
+  settings in `.state/app-settings.json`; shows the pob2-mcp version, the installed bridge version and the one PoB runs, flagging a mismatch); `updater.py` (exe self-update from this repo's
   GitHub releases: public API, no token; verifies size, the asset's `digest` SHA-256 and the
   `MZ` header; swaps by renaming the running exe to `.old`, relaunches with
-  `POBLINK_UPDATED_FROM`/`POBLINK_WAIT_PID`, the new instance waits, deletes `.old` and
+  `POB2_MCP_UPDATED_FROM`/`POB2_MCP_WAIT_PID`, the new instance waits, deletes `.old` and
   re-injects); `agents.py` the HTTP link server
   (127.0.0.1:49572) and desktop shortcut; `undo.py` edit history in `.state/undo/`;
   `live*.py` bridge client and verified push; `framepump.py` (while a reply is awaited,
   posts `WM_MOUSEMOVE` to a minimised or background PoB so its frame loop keeps polling
-  the bridge; `POBLINK_FRAME_PUMP=0` turns it off); `pob_calc.py`, `pob_whatif.py`; `objective.py` (goals and limits for
+  the bridge; `POB2_MCP_FRAME_PUMP=0` turns it off); `pob_calc.py`, `pob_whatif.py`; `objective.py` (goals and limits for
   `evaluate_many` and `rank_*`: weighted percent score, limit checks); `tree_opt.py`
   (`optimize_tree`'s search: greedy steps and respec swaps in a what-if session, then the
   change list checked with PoB's full calculation); `build_opt.py` (`optimize_build`: supports, uniques, anoints, spares and crafts as candidates
@@ -75,9 +75,9 @@ file that is never committed and never mentioned in other docs.
 
 * Python: `.venv\Scripts\python.exe` (3.14), package installed editable: `pip install -e ".[dev]"`.
 * Tests: `.venv\Scripts\python -m pytest`.
-* CLI: `poblink serve [--transport streamable-http] [--port N] | app | shortcut | status |
+* CLI: `pob2-mcp serve [--transport streamable-http] [--port N] | app | shortcut | status |
   inject | detach | start | stop | restart | version | parse | validate | diff`.
-* Changes to `lua/*.lua` need a PoB restart (`poblink restart`) to load; test new Lua
+* Changes to `lua/*.lua` need a PoB restart (`pob2-mcp restart`) to load; test new Lua
   first with the bridge's `eval` (`dofile` the file into a fresh table). The MCP server
   must be restarted by its client.
 * Runtime state is in `.state/` (ignored).

@@ -1,4 +1,4 @@
-"""``poblink`` command line: run the MCP server or the window, control PoB, inspect build files."""
+"""``pob2-mcp`` command line: run the MCP server or the window, control PoB, inspect build files."""
 
 from __future__ import annotations
 
@@ -16,9 +16,9 @@ def _print(result: dict) -> None:
 
 
 @click.group()
-@click.version_option(__version__, prog_name="poblink")
+@click.version_option(__version__, prog_name="pob2-mcp")
 def main() -> None:
-    """PoBLink: Path of Building (PoE2) as an MCP server."""
+    """pob2-mcp: Path of Building (PoE2) as an MCP server."""
 
 
 @main.command()
@@ -34,7 +34,7 @@ def serve(transport: str, port: int | None) -> None:
 
 @main.command()
 def app() -> None:
-    """Open the PoBLink window (status, MCP link, controls)."""
+    """Open the pob2-mcp window (status, MCP link, controls)."""
     from .app import run
 
     run()
@@ -42,7 +42,7 @@ def app() -> None:
 
 @main.command()
 def shortcut() -> None:
-    """Put a "PoBLink" shortcut on the desktop (opens the window, no console)."""
+    """Put a "pob2-mcp" shortcut on the desktop (opens the window, no console)."""
     from .agents import create_desktop_shortcut
 
     _print(create_desktop_shortcut())

@@ -29,7 +29,7 @@ def _request(command: str, **params: Any) -> Dict[str, Any]:
 def _pob_error(exc: Exception) -> str:
     if isinstance(exc, BridgeCommandError):
         return f"Path of Building refused: {exc}"
-    return (f"Path of Building is not connected ({exc}). Start Path of Building with the PoBLink hooks "
+    return (f"Path of Building is not connected ({exc}). Start Path of Building with the pob2-mcp hooks "
             "(Inject / Start PoB above), then try again.")
 
 

@@ -7,10 +7,10 @@ from collections import deque
 
 import pytest
 
-from poblink_mcp.api import Build
-from poblink_mcp.objective import Objective
-from poblink_mcp.server import _apply_changes
-from poblink_mcp import tree_opt
+from pob2_mcp.api import Build
+from pob2_mcp.objective import Objective
+from pob2_mcp.server import _apply_changes
+from pob2_mcp import tree_opt
 
 #        start(1) - 2 - 3 - 4(notable, 50)
 #                  \
@@ -231,7 +231,7 @@ def test_attributes_change_writes_pob_override(minimal_xml):
 
 
 def test_optimize_tree_checks_its_arguments_before_reaching_pob():
-    from poblink_mcp import server
+    from pob2_mcp import server
 
     assert "candidates" in server.optimize_tree(candidates=9)["error"]
     assert "max_path_cost" in server.optimize_tree(max_path_cost=0)["error"]

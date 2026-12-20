@@ -1,14 +1,14 @@
-"""PoBLink window: connection status, the MCP link, and Path of Building controls.
+"""pob2-mcp window: connection status, the MCP link, and Path of Building controls.
 
-Open it from the desktop shortcut ("PoBLink"). While the app runs the MCP link
+Open it from the desktop shortcut ("pob2-mcp"). While the app runs the MCP link
 (``http://127.0.0.1:49572/mcp``) is served on this computer; paste it into any agent
 as an MCP server. Closing the window hides it to a tray icon and the link keeps
 working (a tick box in the window turns that off, then the X quits); the tray
 icon's menu has Open and Exit (Exit stops the link). Settings: .state/app-settings.json.
 
-Updates: the window checks GitHub for a newer PoBLink on launch and every few hours
+Updates: the window checks GitHub for a newer pob2-mcp on launch and every few hours
 (a tick box turns that off) and offers an Update button; it installs without a click
-only when "Install updates automatically" is ticked. See :mod:`poblink_mcp.updater`.
+only when "Install updates automatically" is ticked. See :mod:`pob2_mcp.updater`.
 
 The window is tkinter (part of Python); the tray icon is pystray.
 """
@@ -84,7 +84,7 @@ class App:
         self.busy = False
 
         self.root = tk.Tk()
-        self.root.title("PoBLink")
+        self.root.title("pob2-mcp")
         self.root.resizable(False, False)
         self.root.protocol("WM_DELETE_WINDOW", self.close)
 
@@ -133,7 +133,7 @@ class App:
         ttk.Checkbutton(frame, text="Minimise to tray on close",
                         variable=self.to_tray, command=self._save_to_tray).grid(
             row=8, column=0, columnspan=3, sticky="w", pady=(10, 0))
-        ttk.Label(frame, text="The MCP link only works while PoBLink is running. Minimised to the tray it "
+        ttk.Label(frame, text="The MCP link only works while pob2-mcp is running. Minimised to the tray it "
                               "keeps working; Exit (or closing with this off) turns it off.",
                   foreground=GREY, wraplength=470, justify="left").grid(
             row=9, column=0, columnspan=3, sticky="w", pady=(2, 0))
@@ -142,7 +142,7 @@ class App:
         settings = _load_settings()
         ttk.Label(frame, text="Updates", font=("Segoe UI", 10, "bold")).grid(
             row=10, column=0, sticky="w", pady=(12, 0))
-        self.update_label = ttk.Label(frame, text=f"PoBLink {__version__}", wraplength=300, justify="left")
+        self.update_label = ttk.Label(frame, text=f"pob2-mcp {__version__}", wraplength=300, justify="left")
         self.update_label.grid(row=11, column=0, sticky="w", pady=(2, 0))
         self.bridge_label = ttk.Label(frame, text=control.bridge_version_text(control.bridge_file_version(), None),
                                       foreground=GREY, wraplength=300, justify="left")
@@ -207,7 +207,7 @@ class App:
         except ImportError:  # no tray: closing the window quits, as before
             return None
         self._image = lambda colour: self._dot_image(Image, ImageDraw, colour)
-        icon = pystray.Icon("poblink", self._image(GREY), "PoBLink", menu=pystray.Menu(
+        icon = pystray.Icon("pob2-mcp", self._image(GREY), "pob2-mcp", menu=pystray.Menu(
             pystray.MenuItem("Open", lambda: self.tasks.put(self.show_window), default=True),
             pystray.MenuItem("Exit", lambda: self.tasks.put(self.exit)),
         ))
@@ -378,20 +378,20 @@ class App:
         if result.get("error"):
             if manual:  # automatic checks fail quietly (offline, rate limit)
                 error = result["error"]
-                self.update_label.config(text=f"PoBLink {__version__}. {error[:1].upper()}{error[1:]}.",
+                self.update_label.config(text=f"pob2-mcp {__version__}. {error[:1].upper()}{error[1:]}.",
                                          foreground=GREY)
             return
         self.update_info = result
         if not result["available"]:
-            self.update_label.config(text=f"PoBLink {__version__} is up to date.", foreground="")
+            self.update_label.config(text=f"pob2-mcp {__version__} is up to date.", foreground="")
             self.btn_update.state(["disabled"])
             return
         latest = result["latest"]
         if not updater.can_self_update():
-            self.update_label.config(text=f"PoBLink {latest} is available (you have {__version__}). This copy "
+            self.update_label.config(text=f"pob2-mcp {latest} is available (you have {__version__}). This copy "
                                           "runs from source: update it with git or pip.", foreground=AMBER)
             return
-        self.update_label.config(text=f"PoBLink {latest} is available (you have {__version__}).",
+        self.update_label.config(text=f"pob2-mcp {latest} is available (you have {__version__}).",
                                  foreground=AMBER)
         self.btn_update.state(["!disabled"])
         if self.auto_install.get():
@@ -400,7 +400,7 @@ class App:
         if self.tray is not None and self.notified_version != latest and self.root.state() == "withdrawn":
             self.notified_version = latest
             try:
-                self.tray.notify(f"PoBLink {latest} is available. Open PoBLink and click Update.", "PoBLink")
+                self.tray.notify(f"pob2-mcp {latest} is available. Open pob2-mcp and click Update.", "pob2-mcp")
             except Exception:  # noqa: BLE001 - notifications are optional
                 pass
 
@@ -413,12 +413,12 @@ class App:
         self.busy = True
         self.btn_update.state(["disabled"])
         self.btn_check.state(["disabled"])
-        self.update_label.config(text=f"Downloading PoBLink {info['latest']}...", foreground=GREY)
+        self.update_label.config(text=f"Downloading pob2-mcp {info['latest']}...", foreground=GREY)
         exe = Path(sys.executable)
 
         def progress(done: int, total: int) -> None:
             self.root.after(0, lambda: self.update_label.config(
-                text=f"Downloading PoBLink {info['latest']}... {done * 100 // total}%"))
+                text=f"Downloading pob2-mcp {info['latest']}... {done * 100 // total}%"))
 
         def work():
             try:
@@ -439,7 +439,7 @@ class App:
         self.update_label.config(text=f"Update failed: {text}.", foreground=RED)
 
     def _restart_into(self, exe: Path, old: Path) -> None:
-        self.update_label.config(text="Restarting PoBLink...", foreground=GREY)
+        self.update_label.config(text="Restarting pob2-mcp...", foreground=GREY)
         self.root.update_idletasks()
         self.link.stop()  # the new copy serves the link once this one is gone
         try:
@@ -511,7 +511,7 @@ class App:
         self.status.config(text=text)
         if self.tray is not None:
             self.tray.icon = self._image(colour)
-            self.tray.title = ("PoBLink: " + text)[:127]
+            self.tray.title = ("pob2-mcp: " + text)[:127]
         self.btn_start.state(["disabled"] if state["running"] else ["!disabled"])
         self.btn_restart.state(["!disabled"] if state["running"] else ["disabled"])
         self.btn_bridge.state(["!disabled"] if state["listening"] else ["disabled"])
@@ -528,8 +528,8 @@ class App:
         if not self.told_about_tray:
             self.told_about_tray = True
             try:
-                self.tray.notify("PoBLink keeps running here and the MCP link still works. "
-                                 "Right-click the icon to open it again or exit.", "PoBLink")
+                self.tray.notify("pob2-mcp keeps running here and the MCP link still works. "
+                                 "Right-click the icon to open it again or exit.", "pob2-mcp")
             except Exception:  # noqa: BLE001 - notifications are optional
                 pass
 

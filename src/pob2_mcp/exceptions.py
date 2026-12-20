@@ -1,4 +1,4 @@
-"""Exception hierarchy for the :mod:`poblink_mcp` library."""
+"""Exception hierarchy for the :mod:`pob2_mcp` library."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from typing import Any, Iterable, Optional
 
 
 class PoB2Error(Exception):
-    """Base class for all poblink_mcp errors."""
+    """Base class for all pob2_mcp errors."""
 
 
 class ParseError(PoB2Error):

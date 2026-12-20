@@ -5,8 +5,8 @@ Real saves carry it in many numeric attributes (``statSetIndex``, ``corruptLevel
 treat ``nil`` as "not set", and write it back byte for byte.
 """
 
-from poblink_mcp import live_edit, live_gems, loads
-from poblink_mcp.validation import validate_build
+from pob2_mcp import live_edit, live_gems, loads
+from pob2_mcp.validation import validate_build
 
 NIL_XML = (
     '<?xml version="1.0" encoding="UTF-8"?>\n'

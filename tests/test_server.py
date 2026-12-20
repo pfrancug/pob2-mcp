@@ -6,7 +6,7 @@ import asyncio
 
 import pytest
 
-from poblink_mcp import server
+from pob2_mcp import server
 
 LOOKUPS = {"find_gems", "gem_info", "find_uniques", "find_mods", "find_passives", "passive_path",
            "find_routes", "find_spectres", "spectre_info"}
@@ -51,7 +51,7 @@ def test_spectre_lookups_send_only_given_arguments(monkeypatch):
 
 
 def test_bridge_unreachable_is_reported_not_raised(monkeypatch):
-    from poblink_mcp.live import BridgeClosedError
+    from pob2_mcp.live import BridgeClosedError
 
     def closed(*_args, **_kwargs):
         raise BridgeClosedError("closed")
@@ -78,7 +78,7 @@ def test_config_values_are_checked_against_pob_options():
 
 
 def test_undo_steps_are_kept_newest_last(tmp_path, monkeypatch):
-    from poblink_mcp import undo
+    from pob2_mcp import undo
 
     monkeypatch.setattr(undo, "UNDO_DIR", tmp_path / "undo")
     monkeypatch.setattr(undo, "KEEP", 3)
@@ -107,7 +107,7 @@ def test_character_tools_are_registered():
 
 def test_add_to_claude_writes_desktop_config(tmp_path, monkeypatch):
     import json
-    from poblink_mcp import agents
+    from pob2_mcp import agents
 
     desktop = tmp_path / "Roaming" / "Claude"
     desktop.mkdir(parents=True)
@@ -125,8 +125,8 @@ def test_add_to_claude_writes_desktop_config(tmp_path, monkeypatch):
     data = json.loads(config.read_text(encoding="utf-8"))
     assert data["keep"] == 1 and "other" in data["mcpServers"]
     assert "pob" not in data["mcpServers"]
-    assert data["mcpServers"]["poblink"]["args"][-1] == "serve"
-    assert (desktop / "claude_desktop_config.json.poblink.bak").exists()
+    assert data["mcpServers"]["pob2-mcp"]["args"][-1] == "serve"
+    assert (desktop / "claude_desktop_config.json.pob2-mcp.bak").exists()
     assert "Claude Desktop: added" in result["message"]
     assert "Claude Code: not installed" in result["message"]
 
@@ -394,7 +394,7 @@ def test_lua_trial_anoint_shapes():
 
 
 def test_whatif_eval_sends_large_requests_with_global_dedupe(monkeypatch):
-    from poblink_mcp import pob_whatif
+    from pob2_mcp import pob_whatif
 
     calls = []
 
@@ -782,7 +782,7 @@ class _QuestBridge:
 
 
 def test_quest_rewards_and_choose_write_nodes_and_variant_overrides(minimal_xml):
-    from poblink_mcp.api import Build
+    from pob2_mcp.api import Build
 
     build = Build.loads(minimal_xml)
     done = server._apply_changes(build, [{"type": "quest_rewards"}], _QuestBridge())
@@ -802,7 +802,7 @@ def test_quest_rewards_and_choose_write_nodes_and_variant_overrides(minimal_xml)
 
 
 def test_weapon_set_only_passives_are_refused(minimal_xml):
-    from poblink_mcp.api import Build
+    from pob2_mcp.api import Build
 
     with pytest.raises(ValueError, match="weapon set"):
         server._apply_changes(Build.loads(minimal_xml), [{"type": "allocate", "nodes": [5, 77]}], _QuestBridge())

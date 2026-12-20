@@ -1,4 +1,4 @@
-"""The PoBLink.exe updater: version comparison, the release check, download, verify and swap.
+"""The pob2-mcp.exe updater: version comparison, the release check, download, verify and swap.
 
 No test talks to GitHub: the network calls are replaced with fakes.
 """
@@ -12,15 +12,15 @@ from email.message import Message
 
 import pytest
 
-from poblink_mcp import updater
+from pob2_mcp import updater
 
 EXE = b"MZ" + b"\x90" * 5000
 SHA = hashlib.sha256(EXE).hexdigest()
-URL = updater.DOWNLOAD_PREFIX + "v9.9.9/PoBLink.exe"
+URL = updater.DOWNLOAD_PREFIX + "v9.9.9/pob2-mcp.exe"
 
 
 def release(tag="v9.9.9", digest=f"sha256:{SHA}", size=len(EXE), extra=()):
-    asset = {"name": "PoBLink.exe", "size": size, "browser_download_url": URL}
+    asset = {"name": "pob2-mcp.exe", "size": size, "browser_download_url": URL}
     if digest:
         asset["digest"] = digest
     return {"tag_name": tag, "html_url": "https://github.com/x/releases/tag/" + tag, "body": "notes",
@@ -68,9 +68,9 @@ def test_check_same_version_is_not_available():
 
 
 def test_check_reads_sha256_asset_when_no_digest(monkeypatch):
-    side = {"name": "PoBLink.exe.sha256", "browser_download_url": URL + ".sha256"}
+    side = {"name": "pob2-mcp.exe.sha256", "browser_download_url": URL + ".sha256"}
     data = release(digest=None, extra=[side])
-    info = updater.release_info(data, fetch_text=lambda url, timeout: f"{SHA}  PoBLink.exe\n")
+    info = updater.release_info(data, fetch_text=lambda url, timeout: f"{SHA}  pob2-mcp.exe\n")
     assert info["asset"]["sha256"] == SHA
 
 
@@ -83,7 +83,7 @@ def test_check_release_without_exe():
     data = release()
     data["assets"] = []
     result = updater.check("0.3.0", fetch_json=lambda url, timeout: data)
-    assert result["available"] is False and "no PoBLink.exe" in result["error"]
+    assert result["available"] is False and "no pob2-mcp.exe" in result["error"]
 
 
 def _http_error(code, remaining=None):
@@ -96,7 +96,7 @@ def _http_error(code, remaining=None):
 @pytest.mark.parametrize("exc,words", [
     (_http_error(403, "0"), "limit"),
     (_http_error(429), "limit"),
-    (_http_error(404), "no PoBLink release"),
+    (_http_error(404), "no pob2-mcp release"),
     (urllib.error.URLError("offline"), "could not reach GitHub"),
     (TimeoutError(), "could not reach GitHub"),
 ])
@@ -124,8 +124,8 @@ def test_check_sends_no_token_and_a_generic_agent(monkeypatch):
 
     monkeypatch.setattr(updater.urllib.request, "urlopen", urlopen)
     updater.check("0.3.0")
-    assert seen["url"] == "https://api.github.com/repos/pfrancug/poblink-mcp/releases/latest"
-    assert seen["headers"]["user-agent"] == "PoBLink-updater"
+    assert seen["url"] == "https://api.github.com/repos/pfrancug/pob2-mcp/releases/latest"
+    assert seen["headers"]["user-agent"] == "pob2-mcp-updater"
     assert "authorization" not in seen["headers"]
 
 
@@ -153,7 +153,7 @@ def asset(size=len(EXE), sha256=SHA, url=URL):
 
 def test_download_verifies_and_moves_into_place(tmp_path):
     progress = []
-    dest = tmp_path / "PoBLink.exe.download"
+    dest = tmp_path / "pob2-mcp.exe.download"
     updater.download(asset(), dest, progress=lambda d, t: progress.append((d, t)),
                      opener=lambda url, timeout: FakeResponse(EXE))
     assert dest.read_bytes() == EXE
@@ -168,7 +168,7 @@ def test_download_verifies_and_moves_into_place(tmp_path):
     (EXE + b"x", {}, "larger"),
 ])
 def test_download_rejects_bad_files_and_leaves_nothing(tmp_path, data, meta, words):
-    dest = tmp_path / "PoBLink.exe.download"
+    dest = tmp_path / "pob2-mcp.exe.download"
     with pytest.raises(updater.UpdateError, match=words):
         updater.download({**asset(), **meta}, dest, opener=lambda url, timeout: FakeResponse(data))
     assert list(tmp_path.iterdir()) == []
@@ -176,8 +176,8 @@ def test_download_rejects_bad_files_and_leaves_nothing(tmp_path, data, meta, wor
 
 def test_download_refuses_foreign_links_and_redirects(tmp_path):
     dest = tmp_path / "x"
-    with pytest.raises(updater.UpdateError, match="not on PoBLink"):
-        updater.download(asset(url="https://evil.example/PoBLink.exe"), dest,
+    with pytest.raises(updater.UpdateError, match="not on pob2-mcp"):
+        updater.download(asset(url="https://evil.example/pob2-mcp.exe"), dest,
                          opener=lambda url, timeout: FakeResponse(EXE))
     with pytest.raises(updater.UpdateError, match="redirected"):
         updater.download(asset(), dest, opener=lambda url, timeout: FakeResponse(EXE, "https://evil.example/x"))
@@ -203,9 +203,9 @@ def test_verify_size_only_when_no_checksum(tmp_path):
 
 
 def test_install_swaps_and_rollback_restores(tmp_path):
-    exe = tmp_path / "PoBLink.exe"
+    exe = tmp_path / "pob2-mcp.exe"
     exe.write_bytes(b"old")
-    new = tmp_path / "PoBLink.exe.download"
+    new = tmp_path / "pob2-mcp.exe.download"
     new.write_bytes(b"new")
     old = updater.install(new, exe)
     assert exe.read_bytes() == b"new" and old.read_bytes() == b"old" and not new.exists()
@@ -214,23 +214,23 @@ def test_install_swaps_and_rollback_restores(tmp_path):
 
 
 def test_install_failure_keeps_the_original(tmp_path):
-    exe = tmp_path / "PoBLink.exe"
+    exe = tmp_path / "pob2-mcp.exe"
     exe.write_bytes(b"old")
     with pytest.raises(updater.UpdateError):
         updater.install(tmp_path / "missing", exe)
     assert exe.read_bytes() == b"old"
-    assert [p.name for p in tmp_path.iterdir()] == ["PoBLink.exe"]
+    assert [p.name for p in tmp_path.iterdir()] == ["pob2-mcp.exe"]
 
 
 def test_cleanup_removes_old_copies(tmp_path):
-    exe = tmp_path / "PoBLink.exe"
+    exe = tmp_path / "pob2-mcp.exe"
     exe.write_bytes(b"x")
-    (tmp_path / "PoBLink.exe.old").write_bytes(b"x")
-    (tmp_path / "PoBLink.exe.old1").write_bytes(b"x")
-    (tmp_path / "PoBLink.exe.download.part").write_bytes(b"x")
+    (tmp_path / "pob2-mcp.exe.old").write_bytes(b"x")
+    (tmp_path / "pob2-mcp.exe.old1").write_bytes(b"x")
+    (tmp_path / "pob2-mcp.exe.download.part").write_bytes(b"x")
     (tmp_path / "keep.txt").write_bytes(b"x")
     assert updater.cleanup(exe) == 2
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["PoBLink.exe", "keep.txt"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["keep.txt", "pob2-mcp.exe"]
 
 
 def test_finish_update_reports_and_reinjects(monkeypatch):
@@ -238,5 +238,29 @@ def test_finish_update_reports_and_reinjects(monkeypatch):
     monkeypatch.setenv(updater.ENV_WAIT_PID, "")
     monkeypatch.setattr(updater, "can_self_update", lambda: False)
     text = updater.finish_update(lambda: "Hooks are in place.")
-    assert text.startswith("PoBLink was updated from 0.3.0 to ") and text.endswith("Hooks are in place.")
+    assert text.startswith("pob2-mcp was updated from 0.3.0 to ") and text.endswith("Hooks are in place.")
     assert updater.finish_update(lambda: "x") is None  # the variables were consumed
+
+
+def test_check_falls_back_to_the_old_project_name_and_asset():
+    legacy_url = updater.DOWNLOAD_PREFIXES[1] + "v9.9.9/PoBLink.exe"
+    asked = []
+
+    def fetch(url, timeout):
+        asked.append(url)
+        if url == updater.API_URL:
+            raise urllib.error.HTTPError(url, 404, "x", Message(), io.BytesIO())
+        data = release()
+        data["assets"][0].update(name="PoBLink.exe", browser_download_url=legacy_url)
+        return data
+    result = updater.check("0.3.0", fetch_json=fetch)
+    assert asked == [updater.API_URL, updater.LEGACY_API_URL]
+    assert result["available"] and result["asset"]["url"] == legacy_url
+
+
+def test_finish_update_after_an_exe_from_before_the_rename(monkeypatch):
+    monkeypatch.delenv(updater.ENV_FROM, raising=False)
+    monkeypatch.setenv(updater.LEGACY_ENV_FROM, "0.7.0")
+    monkeypatch.setenv(updater.LEGACY_ENV_WAIT_PID, "")
+    monkeypatch.setattr(updater, "can_self_update", lambda: False)
+    assert updater.finish_update(lambda: "ok").startswith("pob2-mcp was updated from 0.7.0 to ")

@@ -1,4 +1,4 @@
--- PoBLink character import ------------------------------------------------------
+-- pob2-mcp character import ------------------------------------------------------
 -- Drives Path of Building's own Import tab (Classes/ImportTab.lua) for the open
 -- build: the same login, character list and import functions its buttons call.
 -- Nothing of PoB is changed; downloads stay PoB's own (pathofexile.com API with

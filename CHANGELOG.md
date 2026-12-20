@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **PoBLink is now pob2-mcp.** The exe is `pob2-mcp.exe`, the command `pob2-mcp`, the Python package `pob2_mcp`, the MCP server name `pob2-mcp` and the button in PoB "pob2-mcp". An installed PoBLink updates itself to it: releases carry the exe under both names, hooks written under the old name are replaced on the next inject, and the window's settings and install state are carried over from the old `PoBLink` folder. Click **Add to Claude** once more to register it under the new name (the old `poblink` entry is removed).
+- The licence is now the GNU General Public License v3.0 (was MIT).
+- Path of Building 0.27 support: quest rewards are passives on the tree now, so the tree search, `leveling_plan`, `passive_path` and `find_routes` treat them as free and fixed; charm slots 4 to 6 are known. Needs bridge 1.28.
+
+### Added
+
+- `build_warnings` lists PoB's quest reward passives and flags the ones not taken; `edit_build` takes them with `{"type": "quest_rewards"}` and picks the option of a pick-one reward with `{"type": "choose", ...}`.
+
+### Fixed
+
+- What-if sessions put back charms PoB took off while a change lowered the charm limit (a belt or passive tried out), so later measurements in the same session still have them.
+- `edit_build` refuses passives PoB only takes into a weapon set instead of silently doing nothing.
+
 ## [0.7.0] - 2026-12-20
 
 ### Added

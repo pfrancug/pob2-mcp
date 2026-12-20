@@ -1,7 +1,7 @@
 """Pydantic models describing every PoB2 build component.
 
 The models are a typed, validated *view* of the XML document.  The lxml tree
-remains the source of truth for serialization (see :mod:`poblink_mcp.xmlio`), which
+remains the source of truth for serialization (see :mod:`pob2_mcp.xmlio`), which
 is what makes byte-faithful round-trips and preservation of unknown elements
 possible.  Models use ``extra="allow"`` so unrecognised attributes or future
 sections never cause data loss.

@@ -13,7 +13,7 @@ This module is the Python side of that contract:
   failure mapped onto a typed exception (see below) so a caller can never
   mistake "could not ask" for "asked and got a negative answer".
 * :class:`LiveSession` — the editing flow against the open build:
-  ``read -> poblink_mcp.Build -> edit -> byte-exact serialise -> write -> save``,
+  ``read -> pob2_mcp.Build -> edit -> byte-exact serialise -> write -> save``,
   with a verified backup of the build file before PoB touches the disk and a
   read-back verification of every edit afterwards.
 
@@ -82,7 +82,7 @@ CONNECT_TIMEOUT = 5.0
 #: how long PoB may take to swap the open build after a write
 SETTLE_TIMEOUT = 20.0
 #: where ``backup_build_file`` puts copies before PoB writes to disk
-BACKUP_DIR = Path.home() / ".poblink" / "backups"
+BACKUP_DIR = Path.home() / ".pob2-mcp" / "backups"
 
 EXIT_OK = 0
 EXIT_BRIDGE = 1
@@ -368,7 +368,7 @@ class Bridge:
                 hint=(
                     "Plugin/API owns the hook — the two lines appended to PoB's "
                     "Modules/Main.lua must run at startup (see docs/plugin.md), then "
-                    "restart PoB. `python -m poblink ping --wait 180` waits for it."
+                    "restart PoB. `python -m pob2_mcp ping --wait 180` waits for it."
                 ),
                 detail=f"{type(exc).__name__}: {exc}",
             )
@@ -386,7 +386,7 @@ class Bridge:
             hint=(
                 "Could not inspect the process list to tell 'PoB is closed' apart from "
                 "'bridge not loaded'. Is Path of Building running with "
-                "the PoBLink hook loaded? Run `poblink status`."
+                "the pob2-mcp hook loaded? Run `pob2-mcp status`."
             ),
             detail=f"{type(exc).__name__}: {exc}",
         )
@@ -446,7 +446,7 @@ class Bridge:
                 f"'ping' within {timeout:g}s.",
                 endpoint=self.endpoint,
                 hint="Something other than the PoB bridge may hold the port; the "
-                "bridge itself is not loaded. Check .state/bridge-status.txt, or run `poblink inject` and restart PoB.",
+                "bridge itself is not loaded. Check .state/bridge-status.txt, or run `pob2-mcp inject` and restart PoB.",
             )
         return BridgeTimeoutError(
             f"PoB did not answer '{command}' within {timeout:g}s.",
@@ -823,7 +823,7 @@ class LiveSession:
         return self.bridge.read()
 
     def build(self, *, validate: bool = False):
-        """Parse the live build with the poblink_mcp library (``poblink_mcp.Build``)."""
+        """Parse the live build with the pob2_mcp library (``pob2_mcp.Build``)."""
         from .api import Build
 
         return Build.loads(self.read_xml(), validate=validate)
@@ -851,9 +851,9 @@ class LiveSession:
         settle: float = SETTLE_TIMEOUT,
         timeout: Optional[float] = None,
     ) -> PushResult:
-        """Apply *build* (a ``poblink_mcp.Build`` or raw XML) to the open build.
+        """Apply *build* (a ``pob2_mcp.Build`` or raw XML) to the open build.
 
-        ``expect`` is a fingerprint (see :func:`poblink_mcp.live_edit.fingerprint`)
+        ``expect`` is a fingerprint (see :func:`pob2_mcp.live_edit.fingerprint`)
         whose keys named in *expect_fields* **must** show up in the live build
         after the write; anything else is reported as a note, not silently
         ignored.  A failure to apply raises :class:`LiveVerifyError`.
@@ -927,7 +927,7 @@ class LiveSession:
             f"(wanted {wanted}, saw { {k: observed.get(k) for k in wanted} }).",
             endpoint=self.bridge.endpoint,
             hint="The bridge may have failed to reload the document; run "
-            "`python -m poblink info` and check PoB's own error dialog.",
+            "`python -m pob2_mcp info` and check PoB's own error dialog.",
         )
 
     def _verify_live(self, pushed: Dict[str, Any], expect_fields: Sequence[str]) -> List[str]:
