@@ -44,7 +44,8 @@ by the AI.
 * **See how it holds up**: your build against mapping, boss, pinnacle and uber enemies side
   by side, PoB's own warnings, and what your Configuration tab assumes.
 * **Edit for real**, with undo: swap items, change gems, allocate passives, set the
-  level, flip config options such as boss type, quest rewards or "always moving".
+  level, take quest reward passives, flip config options such as boss type or
+  "always moving".
 * **Find things**: gems, uniques, item mods with tiers, passives near your tree and the
   exact path to reach them, through or around passives you choose.
 * **Switch sets**: passive trees, item sets, skill sets, config sets and loadouts.

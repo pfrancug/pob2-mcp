@@ -11,12 +11,16 @@ return function(handlers, shared)
 
 local session, pick, restore, buildMode, calculator, gemLevel =
   shared.session, shared.pick, shared.restore, shared.buildMode, shared.calculator, shared.gemLevel
+-- PoB's full calculation, putting back charms PoB took off while a change lowered the
+-- charm limit (bridge.lua wiFullCalc); plain BuildOutput with an older bridge
+local fullCalc = shared.fullCalc or function(bm) bm.calcsTab:BuildOutput() end
 
 -- A node the plan never orders: the class start, ascendancy passives and weapon-set
--- passives (paid from their own points) stay as they are in the build.
+-- passives (paid from their own points) and quest reward passives (free, earned in the
+-- campaign) stay as they are in the build.
 local function fixedNode(node)
   return node.type == "ClassStart" or node.type == "AscendClassStart" or node.ascendancyName ~= nil
-      or (node.allocMode or 0) ~= 0
+      or (node.allocMode or 0) ~= 0 or node.isFreeAllocate ~= nil
 end
 
 -- Gems of every socket group with PoB's level requirements: the character level at
@@ -112,7 +116,7 @@ function handlers.wi_steps(req)
   bm.characterLevelAutoMode, bm.characterLevel = auto, level
   pcall(function() bm.controls.characterLevel:SetText(level) end)
   bm.configTab:BuildModList()
-  bm.calcsTab:BuildOutput()
+  fullCalc(bm)
   calculator(sess)
   restore(visible)
   if not ok then error(err, 0) end

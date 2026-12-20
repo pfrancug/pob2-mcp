@@ -6,7 +6,8 @@ things in and compares PoB's numbers through an ``Objective``.
 
 The order (a "peel" of the finished tree, in a hidden what-if session):
 
-1. the passives that stay as they are: class start, ascendancy and weapon-set passives;
+1. the passives that stay as they are: class start, ascendancy, weapon-set and quest
+   reward passives;
 2. every other allocated passive is in some branch. A branch here is a leaf of the
    allocated tree plus the travel passives leading to it that only it needs (each has
    exactly two allocated neighbours). Each branch is measured taken out (PoB's fast

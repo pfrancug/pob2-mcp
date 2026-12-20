@@ -825,6 +825,8 @@ class TreeHandle(_Handle):
         self.set_nodes(nodes)
         if node in self.attribute_choices():
             self.set_attribute_choice(node, None)
+        if node in self.variant_choices():
+            self.set_variant_choice(node, None)
         return True
 
     _ATTRIBUTE_LISTS = {"Strength": "strNodes", "Dexterity": "dexNodes", "Intelligence": "intNodes"}
@@ -872,6 +874,48 @@ class TreeHandle(_Handle):
                 ids = sorted(ids + [node])
             if had or name == attribute:
                 element.set(key, ",".join(str(i) for i in ids))
+        self._touch()
+
+    def variant_choices(self) -> Dict[int, int]:
+        """Pick-one passives (e.g. quest rewards such as Clan Relics) with a chosen option:
+        node id -> effect id (PoB's ``Overrides/VariantOverride`` of the active spec)."""
+        overrides = self._active_spec_element().find("Overrides")
+        out: Dict[int, int] = {}
+        if overrides is None:
+            return out
+        for element in overrides.findall("VariantOverride"):
+            node, effect = element.get("nodeId", ""), element.get("effectId", "")
+            if node.isdigit() and effect.isdigit():
+                out[int(node)] = int(effect)
+        return out
+
+    def set_variant_choice(self, node_id: int, effect_id: Optional[int]) -> None:
+        """Choose the option a pick-one passive gives, by PoB's effect id (None clears it)."""
+        node = int(node_id)
+        spec = self._active_spec_element()
+        overrides = spec.find("Overrides")
+        if overrides is None:
+            if effect_id is None:
+                return
+            overrides = append_child(spec, etree.Element("Overrides"))
+        for element in overrides.findall("VariantOverride"):
+            if element.get("nodeId") == str(node):
+                if effect_id is None:
+                    previous = element.getprevious()
+                    if previous is not None:
+                        previous.tail = element.tail
+                    elif len(overrides) == 1:
+                        overrides.text = element.tail
+                    overrides.remove(element)
+                else:
+                    element.set("effectId", str(int(effect_id)))
+                self._touch()
+                return
+        if effect_id is None:
+            return
+        element = append_child(overrides, etree.Element("VariantOverride"))
+        element.set("nodeId", str(node))
+        element.set("effectId", str(int(effect_id)))
         self._touch()
 
     def is_allocated(self, node_id: int) -> bool:

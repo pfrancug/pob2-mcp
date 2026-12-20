@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 
+import pytest
+
 from poblink_mcp import server
 
 LOOKUPS = {"find_gems", "gem_info", "find_uniques", "find_mods", "find_passives", "passive_path",
@@ -751,3 +753,56 @@ def test_apply_winner_picks_the_ranked_result(monkeypatch):
     empty = {"results": []}
     server._apply_winner(empty, 1)
     assert "error" in empty["applied"]
+
+
+def test_build_warnings_points_out_quest_rewards_not_taken(monkeypatch):
+    reply = {"warnings": [], "resists": [], "reservation": [],
+             "quest_rewards": [{"id": 1, "name": "Vorana's Boon", "allocated": False, "stats": ["+5%"]},
+                               {"id": 2, "name": "Clan Relics", "allocated": True,
+                                "options": [{"effect_id": 9, "name": "Kabala Clan Relic", "stats": []}]},
+                               {"id": 3, "name": "Gemrot Skull", "allocated": True, "stats": ["+30 to Spirit"]}]}
+    monkeypatch.setattr(server, "_request", lambda command, timeout=20.0, **params: dict(reply))
+    attention = server.build_warnings()["attention"]
+    assert attention[0].startswith("1 of 3 quest reward passives are not taken: Vorana's Boon")
+    assert "give nothing: Clan Relics" in attention[1]
+
+
+QUESTS = {"quest_rewards": [
+    {"id": 10, "name": "Vorana's Boon", "allocated": False, "stats": ["+5% to all Elemental Resistances"]},
+    {"id": 11, "name": "Clan Relics", "allocated": False, "options": [
+        {"effect_id": 501, "name": "Kabala Clan Relic", "stats": ["+1 Charm Slot", "30% increased Charm Charges gained"]},
+        {"effect_id": 502, "name": "Sun Clan Relic", "stats": ["30% increased Charm Effect Duration", "+1 Charm Slot"]}]}],
+    "weapon_set_only": [{"id": 77, "name": "Weapon Mastery: Ruin", "ascendancy": "Master at Arms"}]}
+
+
+class _QuestBridge:
+    def request(self, command, **params):
+        assert command == "look_quests"
+        return QUESTS
+
+
+def test_quest_rewards_and_choose_write_nodes_and_variant_overrides(minimal_xml):
+    from poblink_mcp.api import Build
+
+    build = Build.loads(minimal_xml)
+    done = server._apply_changes(build, [{"type": "quest_rewards"}], _QuestBridge())
+    assert done[0]["quest_rewards"] == ["Vorana's Boon (10)"]
+    assert done[0]["choose_next"][0]["id"] == 11
+    done = server._apply_changes(build, [{"type": "choose", "nodes": {"11": "sun"}}], _QuestBridge())
+    assert done[0]["choose"] == {"11": "Sun Clan Relic: 30% increased Charm Effect Duration, +1 Charm Slot"}
+    assert build.tree.is_allocated(10) and build.tree.is_allocated(11)
+    assert build.tree.variant_choices() == {11: 502}
+    assert '<VariantOverride nodeId="11" effectId="502"/>' in build.serialize()
+    server._apply_changes(build, [{"type": "choose", "nodes": {"11": "charges gained"}}], _QuestBridge())
+    assert build.tree.variant_choices() == {11: 501}
+    with pytest.raises(ValueError, match="no single option"):
+        server._apply_changes(build, [{"type": "choose", "nodes": {"11": "charm slot"}}], _QuestBridge())
+    server._apply_changes(build, [{"type": "deallocate", "nodes": [11]}])
+    assert build.tree.variant_choices() == {} and "VariantOverride" not in build.serialize()
+
+
+def test_weapon_set_only_passives_are_refused(minimal_xml):
+    from poblink_mcp.api import Build
+
+    with pytest.raises(ValueError, match="weapon set"):
+        server._apply_changes(Build.loads(minimal_xml), [{"type": "allocate", "nodes": [5, 77]}], _QuestBridge())

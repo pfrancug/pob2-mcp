@@ -154,7 +154,17 @@ def _apply_changes(build: Build, changes: List[Dict[str, Any]], bridge: Optional
         elif kind in ("allocate", "deallocate"):
             fn = build.allocate if kind == "allocate" else build.deallocate
             nodes = [int(n) for n in change["nodes"]]
+            if kind == "allocate" and bridge is not None:
+                _refuse_weapon_set_only(nodes, _special_passives(bridge))
             done.append({kind: [n for n in nodes if fn(n)]})
+        elif kind == "choose":
+            if bridge is None:
+                raise ValueError("choosing a passive's option needs Path of Building running")
+            done.append({"choose": _choose_options(build, change.get("nodes"), _special_passives(bridge))})
+        elif kind == "quest_rewards":
+            if bridge is None:
+                raise ValueError("quest reward passives need Path of Building running")
+            done.append(_take_quest_rewards(build, _special_passives(bridge)))
         elif kind == "attributes":
             choices = change.get("nodes")
             if not isinstance(choices, dict) or not choices:
@@ -185,6 +195,65 @@ def _apply_changes(build: Build, changes: List[Dict[str, Any]], bridge: Optional
         else:
             raise ValueError(f"unknown change type {kind!r}")
     return done
+
+
+def _special_passives(bridge: Bridge) -> Dict[str, Any]:
+    """PoB's quest reward passives (with their options) and weapon-set-only passives."""
+    return bridge.request("look_quests")
+
+
+def _refuse_weapon_set_only(nodes: List[int], special: Dict[str, Any]) -> None:
+    """PoB takes some ascendancy passives only into a weapon set (its AllocNode ignores them
+    otherwise); PoBLink does not allocate weapon-set passives, so say so instead of doing nothing."""
+    only = {int(n["id"]): n.get("name") or str(n["id"]) for n in special.get("weapon_set_only") or []}
+    blocked = [f"{only[n]} ({n})" for n in nodes if n in only]
+    if blocked:
+        raise ValueError("these passives can only be taken into a weapon set, which PoBLink cannot do yet; "
+                         "allocate them in PoB's tree with a weapon set selected: " + ", ".join(blocked))
+
+
+def _choose_options(build: Build, choices: Any, special: Dict[str, Any]) -> Dict[str, str]:
+    """{"node id": "option name"} for pick-one passives: allocate each and choose its option."""
+    if not isinstance(choices, dict) or not choices:
+        raise ValueError('choose needs nodes: {"node id": "option name"} (build_warnings lists the options)')
+    rewards = {int(r["id"]): r for r in special.get("quest_rewards") or [] if r.get("options")}
+    chosen: Dict[str, str] = {}
+    for node, wanted in choices.items():
+        reward = rewards.get(int(node))
+        if reward is None:
+            raise ValueError(f"node {node} is not a passive with options to choose from")
+        text = str(wanted).strip().lower()
+        options = reward["options"]
+        match = [o for o in options if str(o.get("name", "")).lower() == text or str(o.get("effect_id")) == text]
+        if not match:
+            match = [o for o in options if text and text in str(o.get("name", "")).lower()]
+        if not match:
+            match = [o for o in options if text and any(text in str(s).lower() for s in o.get("stats") or [])]
+        if len(match) != 1:
+            listed = "; ".join(f"{o.get('name')}: {', '.join(o.get('stats') or [])}" for o in options)
+            raise ValueError(f"{reward['name']} has no single option matching {wanted!r}; its options: {listed}")
+        build.allocate(int(node))
+        build.tree.set_variant_choice(int(node), int(match[0]["effect_id"]))
+        chosen[str(int(node))] = f"{match[0].get('name')}: {', '.join(match[0].get('stats') or [])}"
+    return chosen
+
+
+def _take_quest_rewards(build: Build, special: Dict[str, Any]) -> Dict[str, Any]:
+    """Allocate every quest reward passive with a single reward; pick-one ones are listed,
+    since their option is the player's choice (the "choose" change takes it)."""
+    taken, choose = [], []
+    for reward in special.get("quest_rewards") or []:
+        if reward.get("options"):
+            if not reward.get("allocated") or not reward.get("chosen"):
+                choose.append({"id": reward["id"], "name": reward["name"],
+                               "options": [o.get("name") + ": " + ", ".join(o.get("stats") or [])
+                                           for o in reward["options"]]})
+        elif build.allocate(int(reward["id"])):
+            taken.append(f"{reward['name']} ({reward['id']})")
+    out: Dict[str, Any] = {"quest_rewards": taken}
+    if choose:
+        out["choose_next"] = choose
+    return out
 
 
 def _delta(before: Dict[str, Any], after: Dict[str, Any]) -> Dict[str, Any]:
@@ -451,7 +520,13 @@ def edit_build(changes: List[Dict[str, Any]], save: bool = False) -> Dict[str, A
           stores, by its id (optimize_build gives it); the item that was in the slot stays stored
       {"type": "remove_item", "slot": "Ring 2"}
       {"type": "level", "value": 90}
-      {"type": "allocate" | "deallocate", "nodes": [12345, ...]}
+      {"type": "allocate" | "deallocate", "nodes": [12345, ...]}: passives PoB only takes
+          into a weapon set (some ascendancy passives) are refused
+      {"type": "quest_rewards"}: take every quest reward passive with a single reward
+          (free, standing alone on the tree); pick-one rewards come back in `choose_next`
+      {"type": "choose", "nodes": {"22820": "Kabala Clan Relic"}}: take a pick-one passive
+          (quest rewards such as Clan Relics or the Tattoos) with that option, by its name,
+          effect id or a word of its stats (build_warnings lists the options)
       {"type": "attributes", "nodes": {"12345": "Dexterity"}}: the attribute an
           Attribute passive gives (Strength, Dexterity or Intelligence)
       {"type": "config", "name": "enemyLevel", "value": 84}
@@ -2543,7 +2618,8 @@ def leveling_plan(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
     calculator. Read backwards, that is the order to allocate: the branch worth most per
     point first, each from the tree outwards, so every step keeps the tree connected. It
     is measured at the build's own level with its own gear and gems. Class start,
-    ascendancy and weapon-set passives are not ordered; they stay as in the build.
+    ascendancy, weapon-set and quest reward passives are not ordered; they stay as in the
+    build.
 
     The levels: the steps are taken in that order in the hidden copy and, after each,
     PoB's own "Required Level" for that many points (its top bar: quest points per act and
@@ -2623,7 +2699,8 @@ def leveling_plan(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
         kept = [{"id": n, "name": names.get(n, "")} for n in fixed]
         notes = ["The order is measured at the build's own level with its own gear and gems; "
                  "a checkpoint shows PoB's numbers for that order at that level.",
-                 "Class start, ascendancy and weapon-set passives stay as in the build at every checkpoint.",
+                 "Class start, ascendancy, weapon-set and quest reward passives stay as in the build at every "
+                 "checkpoint (PoB does not say which act gives each quest reward).",
                  "Gem levels follow PoB's level requirements; how the game hands out gems is not modelled."]
         if anchored:
             notes.append("Some passives are needed by passives that stay (e.g. the path to a weapon-set passive); "
@@ -2808,7 +2885,8 @@ def find_passives(query: str = "", type: str = "", ascendancy: str = "", unalloc
 @mcp.tool()
 def passive_path(node: str) -> Dict[str, Any]:
     """The shortest path PoB finds from the open build's tree to a passive (name or id):
-    the points needed and every node on the way. Allocate them with edit_build."""
+    the points needed and every node on the way. Allocate them with edit_build. A quest
+    reward passive stands alone and costs 0 points."""
     return _look("look_path", node=node)
 
 
@@ -3041,7 +3119,7 @@ def import_character(name: str, tree: bool = True, items: bool = True, new_build
                      delete_equipment: bool = True, ignore_weapon_swap: bool = False,
                      discard_unsaved: bool = False) -> Dict[str, Any]:
     """Import a character from the game, as PoB's Import tab does ("Passive Tree and Jewels",
-    "Items and Skills", the same tick boxes). PoB also sets the quest-reward config from it.
+    "Items and Skills", the same tick boxes). The quest reward passives come in with the tree.
 
     new_build=true (default) opens a fresh build named after the character first, so no
     saved build is touched; false imports into the open build (undo_edit can revert it).
@@ -3102,8 +3180,13 @@ def build_warnings() -> Dict[str, Any]:
     resistance (value, how much is missing to the cap, how much is over it) and for each
     reservation pool (total, unreserved, reserved).
 
-    `attention` lists the resistances below their cap and the pools with nothing
-    unreserved, so the problems are easy to spot. The open build is not changed.
+    `quest_rewards` lists PoB's quest reward passives (free passives standing alone on the
+    tree; PoB 0.27 moved quest rewards there from the Configuration tab) with whether each
+    is taken and, for pick-one rewards, the options and the one chosen.
+
+    `attention` lists the resistances below their cap, the pools with nothing unreserved
+    and quest reward passives not taken, so the problems are easy to spot. The open build
+    is not changed.
     """
     def run() -> Dict[str, Any]:
         answer = _request("look_warnings")
@@ -3116,6 +3199,16 @@ def build_warnings() -> Dict[str, Any]:
                 attention.append(f"{pool['pool']} is over-reserved (unreserved {pool['unreserved']})")
             elif pool["total"] and pool["unreserved"] == 0:
                 attention.append(f"{pool['pool']} is fully reserved")
+        rewards = answer.get("quest_rewards") or []
+        missing = [r["name"] for r in rewards if not r.get("allocated")]
+        unchosen = [r["name"] for r in rewards if r.get("allocated") and r.get("options") and not r.get("chosen")]
+        if missing:
+            attention.append(f"{len(missing)} of {len(rewards)} quest reward passives are not taken: "
+                             + ", ".join(missing) + " (edit_build {\"type\": \"quest_rewards\"} and "
+                             "\"choose\" take them; a character still in the campaign may not have them yet)")
+        if unchosen:
+            attention.append("quest reward passives taken without choosing an option give nothing: "
+                             + ", ".join(unchosen) + " (edit_build \"choose\")")
         answer["attention"] = attention
         answer["source"] = "Path of Building"
         return answer
@@ -3205,7 +3298,7 @@ def evaluate_scenarios(scenarios: Optional[Dict[str, Dict[str, Any]]] = None,
 @mcp.tool()
 def audit_config(limit: int = 80) -> Dict[str, Any]:
     """What the open build's Configuration tab assumes: every option that differs from PoB's
-    default (enemy type and level, charges, conditions, quest rewards off, ...) with its
+    default (enemy type and level, charges, conditions, ...) with its
     value and default, grouped by section, so a number is not read without knowing what it
     was measured against. `enemy` lists the enemy options with the value PoB applies, also
     those still at their default (`is_default`); options PoB leaves empty are left out. The build is not changed."""
@@ -3421,12 +3514,13 @@ def switch_set(tree: str = "", items: str = "", skills: str = "", config: str = 
 @mcp.tool()
 def list_config(query: str = "", relevant_only: bool = True, changed_only: bool = False,
                 limit: int = 60) -> Dict[str, Any]:
-    """The open build's Configuration options as PoB lists them: quest rewards, enemy
-    (boss, level, resistances), charges, conditions ("always moving", "on full life"), ...
+    """The open build's Configuration options as PoB lists them: enemy (boss, level,
+    resistances), charges, conditions ("always moving", "on full life"), ... (quest rewards
+    are passives on the tree since PoB 0.27: build_warnings lists them)
 
     Each has var (pass it to set_config), label, section, value, default and, for lists,
     the options. relevant_only keeps what PoB shows for this build; changed_only keeps
-    options that differ from the default (e.g. quest rewards switched off).
+    options that differ from the default.
     """
     return _look("look_config", query=query, relevant_only=relevant_only, changed_only=changed_only, limit=limit)
 
@@ -3454,7 +3548,7 @@ def _config_value(option: Dict[str, Any], value: Any) -> Any:
 @mcp.tool()
 def set_config(settings: Dict[str, Any], save: bool = False) -> Dict[str, Any]:
     """Change Configuration options of the open build, e.g.
-    {"enemyIsBoss": "Uber", "conditionMoving": true, "questAct 1ClearfellBeira": true}.
+    {"enemyIsBoss": "Uber", "conditionMoving": true, "conditionFullLife": true}.
 
     Keys are vars from list_config; list options take their value or label. Returns
     PoB's numbers before and after. Not written to disk unless save=true.

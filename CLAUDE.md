@@ -37,10 +37,13 @@ file that is never committed and never mentioned in other docs.
   (what-if with PoB's fast calculator), `lib_*` (build folder via `main.buildPath`, `..`
   refused, unsaved-change guard), `enable`/`disable`, `eval` (debug, CPU-limited),
   `quit`. `wi_tree` gives a what-if session's own tree (reachable paths, allocated nodes) for
-  the tree search. `wi_eval` runs as a frame-sliced job (`M.jobHandlers`, `M:runJobs`): a coroutine
+  the tree search; quest reward passives (`isFreeAllocate`, free and standing alone since PoB
+  0.27) are left out of it and stay fixed in `wi_links`. Session full calcs go through
+  `wiFullCalc`, which re-equips charms PoB's `ReconcileCharmSlots` took off while a change
+  lowered the charm limit. `wi_eval` runs as a frame-sliced job (`M.jobHandlers`, `M:runJobs`): a coroutine
   that yields between trials after `M.sliceMs` per frame, with PoB's calc caches swapped for
   its own while it runs, so PoB keeps drawing and the build on screen needs no recalc. It loads `lua/lookup.lua` (`look_*` game-data searches over PoB's loaded
-  tables incl. the spectre and beast library for `find_spectres`/`spectre_info`, `look_spares`/`look_crafts` (stored items and the slots they fit, crafts from a worn item's affix list) for `optimize_build`, `look_config`, `code_*` build codes and PoB's build-site list) and
+  tables incl. the spectre and beast library for `find_spectres`/`spectre_info`, `look_spares`/`look_crafts` (stored items and the slots they fit, crafts from a worn item's affix list) for `optimize_build`, `look_config`, `look_quests` (quest reward passives with their pick-one options, weapon-set-only passives), `code_*` build codes and PoB's build-site list) and
   `lua/character.lua` (`char_*`: drives PoB's Import tab) and `lua/plan.lua` (`wi_links`, `wi_steps`:
   a session's allocated tree and PoB's Required Level per step via `EstimatePlayerProgress`;
   `lvl_check`: full calc at an earlier level; `party_export`: PoB's Export Support text). Result keys `id`/`ok` come

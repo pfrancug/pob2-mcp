@@ -27,7 +27,7 @@
 local M = {
   host = "127.0.0.1",
   port = 49571,
-  version = "1.27",
+  version = "1.28",
   clients = {},
   enabled = true,
   projectDir = "",
@@ -600,13 +600,49 @@ local function wiCalculator(sess)
   sess.attrCache = nil
 end
 
+-- PoB's full calculation (CalcsTab:BuildOutput) takes charms off when more are worn than
+-- the charm limit allows (PoB 0.27+, ItemsTab:ReconcileCharmSlots), and they stay off. A
+-- what-if change can lower the limit for a while (a belt or a passive that gives charm
+-- slots is tried out, then put back), so the charms PoB took off are remembered and worn
+-- again before each full calculation: PoB takes them off again only while the limit is
+-- still too low. A change that sets or empties a charm slot itself forgets that slot.
+local function wiFullCalc(bm)
+  local items = bm.itemsTab
+  local parked = bm.poblinkParkedCharms or {}
+  bm.poblinkParkedCharms = parked
+  local set = items and items.activeItemSet
+  for name, id in pairs(parked) do
+    local slot = items.slots[name]
+    if slot and slot.selItemId == 0 and items.items[id] then
+      slot:SetSelItemId(id)
+      slot.active = true
+      if set and set[name] then set[name].active = true end
+      if slot.controls and slot.controls.activate then slot.controls.activate.state = true end
+    end
+  end
+  local before = {}
+  for i = 1, 6 do
+    local slot = items and items.slots["Charm " .. i]
+    if slot then before[slot.slotName] = slot.selItemId end
+  end
+  bm.calcsTab:BuildOutput()
+  for name, id in pairs(before) do
+    local now = items.slots[name].selItemId
+    if id ~= 0 and now == 0 then parked[name] = id elseif now ~= 0 then parked[name] = nil end
+  end
+end
+
+local function wiForgetCharm(bm, slotName)
+  if bm.poblinkParkedCharms and slotName then bm.poblinkParkedCharms[slotName] = nil end
+end
+
 -- A freshly loaded build can settle on its second calculation (PoB's own first pass
 -- may run before skill parts, conditions or minion data exist). The session's
 -- baseline is the second pass; `gap` lists every number the first pass had
 -- different, as { field = { first, second } }, so noise is reported, never hidden.
 local function wiSettle(sess)
   local first = sess.base
-  sess.bm.calcsTab:BuildOutput()
+  wiFullCalc(sess.bm)
   wiCalculator(sess)
   local gap
   for k, v in pairs(sess.base) do
@@ -920,7 +956,7 @@ function handlers.wi_open(req)
       bm.configTab.input[k] = v
     end
     bm.configTab:BuildModList()
-    bm.calcsTab:BuildOutput()
+    wiFullCalc(bm)
   end
   wiCalculator(sess)
   wiSettle(sess)
@@ -1088,6 +1124,7 @@ local function wiApplyChange(bm, change)
   if change.remove_item then
     if change.item or change.anoint then error("give remove_item or item/anoint, not both", 0) end
     wiItemSlot(bm, change.remove_item):SetSelItemId(0)
+    wiForgetCharm(bm, tostring(change.remove_item))
     bm.itemsTab:PopulateSlots()
   end
   local item, slotName
@@ -1103,6 +1140,7 @@ local function wiApplyChange(bm, change)
     if not slot then error("PoB has no item slot " .. tostring(slotName)) end
     bm.itemsTab:AddItem(item, true)
     slot:SetSelItemId(item.id)
+    wiForgetCharm(bm, slotName)
     bm.itemsTab:PopulateSlots()
   end
   if type(change.mods) == "table" and #change.mods > 0 then wiAddMods(bm, change.mods) end
@@ -1110,7 +1148,7 @@ local function wiApplyChange(bm, change)
   if bm.skillsTab and bm.skillsTab.socketGroupList then
     for _, group in ipairs(bm.skillsTab.socketGroupList) do pcall(function() bm.skillsTab:ProcessSocketGroup(group) end) end
   end
-  bm.calcsTab:BuildOutput()
+  wiFullCalc(bm)
 end
 
 function handlers.wi_apply(req)
@@ -1176,7 +1214,7 @@ function handlers.wi_groups(req)
       if gem then gem.statSet = { [effect.id] = k } end
       pcall(function() bm.skillsTab:ProcessSocketGroup(group) end)
       bm.mainSocketGroup = i
-      local ok = pcall(function() bm.calcsTab:BuildOutput() end)
+      local ok = pcall(wiFullCalc, bm)
       out[#out + 1] = { group = i, statset = k, label = sets[k] and sets[k].label or "",
         skill = gem and (gem.nameSpec or (gem.gemData and gem.gemData.name)) or "",
         ok = ok, out = ok and pickFields(bm.calcsTab.mainOutput, req.fields) or nil }
@@ -1185,7 +1223,7 @@ function handlers.wi_groups(req)
     pcall(function() bm.skillsTab:ProcessSocketGroup(group) end)
   end
   bm.mainSocketGroup = main
-  pcall(function() bm.calcsTab:BuildOutput() end)
+  pcall(wiFullCalc, bm)
   wiCalculator(sess)
   restoreVisible(visible)
   return { groups = out }
@@ -1230,7 +1268,10 @@ function handlers.wi_tree(req)
     return ids, attr, anchors
   end
   for id, node in pairs(spec.nodes) do
-    if type(node) == "table" and node.id and not skip[node.type] and not node.ascendancyName then
+    -- quest reward passives (isFreeAllocate) cost no points and are earned in the
+    -- campaign, so the tree search never offers or removes them
+    if type(node) == "table" and node.id and not skip[node.type] and not node.ascendancyName
+        and not node.isFreeAllocate then
       if node.alloc then
         allocated[#allocated + 1] = wiTreeNode(spec, node)
         allocated[#allocated].removable = types[node.type] and (node.allocMode or 0) == 0 or false
@@ -1470,7 +1511,7 @@ end
 -- lua/plan.lua (wi_links, wi_steps, lvl_check, party_export: leveling plans and
 -- party play), which uses the what-if helpers below.
 M.shared = { session = wiSession, pick = pickFields, restore = restoreVisible, buildMode = buildMode,
-             calculator = wiCalculator, gemLevel = wiGemLevel }
+             calculator = wiCalculator, gemLevel = wiGemLevel, fullCalc = wiFullCalc }
 do
   local errors = {}
   for _, name in ipairs({ "lookup.lua", "character.lua", "plan.lua" }) do

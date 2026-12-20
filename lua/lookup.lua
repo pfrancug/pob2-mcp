@@ -7,7 +7,7 @@
 -- Loaded by bridge.lua, which passes its handler table in:
 --   dofile(".../lua/lookup.lua")(handlers)
 -- Commands: look_gems | look_gem | look_uniques | look_mods | look_passives |
---           look_path | look_route | look_anoints | look_spares | look_crafts | look_spectres | look_spectre | look_config | look_warnings | look_breakdown | set_list | set_switch | code_encode | code_decode | code_site
+--           look_path | look_route | look_anoints | look_spares | look_crafts | look_spectres | look_spectre | look_config | look_quests | look_warnings | look_breakdown | set_list | set_switch | code_encode | code_decode | code_site
 ------------------------------------------------------------------------------
 
 return function(handlers)
@@ -290,11 +290,15 @@ local function nodeInfo(node, spec)
     stats = node.sd,
     ascendancy = node.ascendancyName,
     attribute = node.isAttribute or nil,
+    quest_reward = node.isQuestReward or nil,
   }
   local live = spec and spec.nodes and spec.nodes[node.id]
   if live then
     info.allocated = live.alloc and true or false
-    if not live.alloc and live.pathDist and live.pathDist < 1000 then info.points_needed = live.pathDist end
+    if not live.alloc and live.pathDist and live.pathDist < 1000 then
+      -- quest reward passives stand alone and cost no points (PassiveSpec:CountAllocNodes)
+      info.points_needed = live.isFreeAllocate and 0 or live.pathDist
+    end
   end
   return info
 end
@@ -372,7 +376,7 @@ function handlers.look_path(req)
                         attribute = step.isAttribute or nil }
   end
   return { node = nodeInfo(target, spec), allocated = false, reachable = true,
-           points_needed = live.pathDist, path = path }
+           points_needed = live.isFreeAllocate and 0 or live.pathDist, path = path }
 end
 
 -- Route to a passive that must pass through some nodes and keep clear of others.
@@ -451,6 +455,13 @@ function handlers.look_route(req)
     local n = resolveNode(spec, ref)
     if have[n.id] then error("'" .. tostring(n.dn or n.name) .. "' is already allocated, so it cannot be avoided") end
     avoid[n.id] = true
+  end
+  if spec.nodes[target.id] and spec.nodes[target.id].isFreeAllocate and #(target.linked or {}) == 0 then
+    -- a quest reward passive stands alone: it is taken on its own, for no points
+    return { node = nodeInfo(target, spec), reachable = true, points_needed = 0, unconstrained_points = 0,
+             path = spec.nodes[target.id].alloc and {} or { { id = target.id, name = target.dn or target.name,
+             type = target.type, stats = target.sd } },
+             note = "a quest reward passive: it stands alone on the tree and costs no passive points" }
   end
   local goals = {}
   for _, ref in ipairs(req.via or {}) do goals[#goals + 1] = resolveNode(spec, ref) end
@@ -827,7 +838,7 @@ local function plain(text)
   return (tostring(text or ""):gsub("%^x%x%x%x%x%x%x", ""):gsub("%^%d", ""))
 end
 
--- PoB's own option list (the module ConfigTab requires, with the quest rewards).
+-- PoB's own option list (the module ConfigTab requires).
 local function configOptions()
   local list = package.loaded["Modules.ConfigOptions"]
   if type(list) ~= "table" then list = require("Modules.ConfigOptions") end
@@ -895,6 +906,48 @@ local ELEMENTS = { "Fire", "Cold", "Lightning", "Chaos" }
 local POOLS = { { "Life", "LifeUnreserved", "LifeReserved" }, { "Mana", "ManaUnreserved", "ManaReserved" },
                 { "Spirit", "SpiritUnreserved", "SpiritReserved" } }
 
+-- Quest reward passives (PoB 0.27+: tree nodes flagged isQuestReward, free to take and
+-- standing alone). A pick-one reward (isMultipleChoiceVariant) gives nothing until one
+-- of its options is chosen (PassiveSpec:SwitchVariantNode, saved as a VariantOverride).
+local function questRewards(bm)
+  local spec = bm and bm.spec
+  if not spec or not spec.tree then return {} end
+  local out = {}
+  for _, id in ipairs(sortedKeys(spec.tree.nodes)) do
+    local node = spec.tree.nodes[id]
+    if type(node) == "table" and node.isQuestReward then
+      local live = spec.nodes[id] or node
+      local chosen = spec.hashOverrides and spec.hashOverrides[id]
+      local entry = { id = id, name = node.dn or node.name, allocated = live.alloc and true or false }
+      if node.isMultipleChoiceVariant then
+        entry.options = {}
+        for i, option in ipairs(node.options or {}) do
+          entry.options[i] = { effect_id = option.effectId, name = option.dn or option.name, stats = option.sd }
+          if chosen and chosen.variantEffectId == option.effectId then entry.chosen = entry.options[i].name end
+        end
+      else
+        entry.stats = node.sd
+      end
+      out[#out + 1] = entry
+    end
+  end
+  return out
+end
+
+function handlers.look_quests(_req)
+  local bm = buildMode()
+  if not bm or not bm.spec then error("no build is open in PoB", 0) end
+  -- passives PoB only takes into a weapon set (PassiveSpec:AllocNode, isOnlyWeaponSet)
+  local only = {}
+  for _, id in ipairs(sortedKeys(bm.spec.tree.nodes)) do
+    local node = bm.spec.tree.nodes[id]
+    if type(node) == "table" and node.isOnlyWeaponSet then
+      only[#only + 1] = { id = id, name = node.dn or node.name, ascendancy = node.ascendancyName }
+    end
+  end
+  return { quest_rewards = questRewards(bm), weapon_set_only = only }
+end
+
 function handlers.look_warnings(_req)
   local bm = buildMode()
   if not bm or not bm.calcsTab or not bm.calcsTab.mainOutput then error("no build is open in PoB", 0) end
@@ -919,7 +972,7 @@ function handlers.look_warnings(_req)
       reservation[#reservation + 1] = { pool = pool[1], total = total, unreserved = unreserved, reserved = reserved }
     end
   end
-  return { warnings = lines, resists = resists, reservation = reservation }
+  return { warnings = lines, resists = resists, reservation = reservation, quest_rewards = questRewards(bm) }
 end
 
 
