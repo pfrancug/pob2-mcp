@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **PoBLink is now pob2-mcp.** The exe is `pob2-mcp.exe`, the command `pob2-mcp`, the Python package `pob2_mcp`, the MCP server name `pob2-mcp` and the button in PoB "pob2-mcp". An installed PoBLink updates itself to it: releases carry the exe under both names, hooks written under the old name are replaced on the next inject, and the window's settings and install state are carried over from the old `PoBLink` folder. Click **Add to Claude** once more to register it under the new name (the old `poblink` entry is removed).
+- **PoBLink is now pob2-mcp.** The exe is `pob2-mcp.exe`, the command `pob2-mcp`, the Python package `pob2_mcp`, the MCP server name `pob2-mcp` and the button in PoB "pob2-mcp". The GitHub project moved to `pfrancug/pob2-mcp`, so PoBLink 0.7.0 cannot update itself to this release: download `pob2-mcp.exe` once from the release page and close the old PoBLink.exe; updates work on their own again from then on. Hooks written under the old name are replaced on the next inject, and the window's settings and install state are carried over from the old `PoBLink` folder. Click **Add to Claude** once more to register it under the new name (the old `poblink` entry is removed).
 - The licence is now the GNU General Public License v3.0 (was MIT).
 - Path of Building 0.27 support: quest rewards are passives on the tree now, so the tree search, `leveling_plan`, `passive_path` and `find_routes` treat them as free and fixed; charm slots 4 to 6 are known. Needs bridge 1.28.
 
@@ -128,13 +128,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Version guard and automatic re-injection after a Path of Building update.
 - Release workflow building a standalone Windows executable.
 
-[Unreleased]: https://github.com/pfrancug/poblink-mcp/compare/v0.7.0...HEAD
-[0.7.0]: https://github.com/pfrancug/poblink-mcp/compare/v0.6.0...v0.7.0
-[0.6.0]: https://github.com/pfrancug/poblink-mcp/compare/v0.5.0...v0.6.0
-[0.5.0]: https://github.com/pfrancug/poblink-mcp/compare/v0.4.0...v0.5.0
-[0.4.0]: https://github.com/pfrancug/poblink-mcp/compare/v0.3.1...v0.4.0
-[0.3.1]: https://github.com/pfrancug/poblink-mcp/compare/v0.3.0...v0.3.1
-[0.3.0]: https://github.com/pfrancug/poblink-mcp/compare/v0.2.0...v0.3.0
-[0.2.0]: https://github.com/pfrancug/poblink-mcp/compare/v0.1.1...v0.2.0
-[0.1.1]: https://github.com/pfrancug/poblink-mcp/compare/v0.1.0...v0.1.1
-[0.1.0]: https://github.com/pfrancug/poblink-mcp/releases/tag/v0.1.0
+[Unreleased]: https://github.com/pfrancug/pob2-mcp/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/pfrancug/pob2-mcp/compare/v0.6.0...v0.7.0
+[0.6.0]: https://github.com/pfrancug/pob2-mcp/compare/v0.5.0...v0.6.0
+[0.5.0]: https://github.com/pfrancug/pob2-mcp/compare/v0.4.0...v0.5.0
+[0.4.0]: https://github.com/pfrancug/pob2-mcp/compare/v0.3.1...v0.4.0
+[0.3.1]: https://github.com/pfrancug/pob2-mcp/compare/v0.3.0...v0.3.1
+[0.3.0]: https://github.com/pfrancug/pob2-mcp/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/pfrancug/pob2-mcp/compare/v0.1.1...v0.2.0
+[0.1.1]: https://github.com/pfrancug/pob2-mcp/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/pfrancug/pob2-mcp/releases/tag/v0.1.0

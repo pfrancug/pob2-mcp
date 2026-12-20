@@ -31,13 +31,9 @@ from urllib.parse import urlparse
 from . import __version__
 
 REPO = "pfrancug/pob2-mcp"
-LEGACY_REPO = "pfrancug/poblink-mcp"  # the project's GitHub name while it was called PoBLink
 API_URL = f"https://api.github.com/repos/{REPO}/releases/latest"
-LEGACY_API_URL = f"https://api.github.com/repos/{LEGACY_REPO}/releases/latest"
 DOWNLOAD_PREFIX = f"https://github.com/{REPO}/releases/download/"
-DOWNLOAD_PREFIXES = (DOWNLOAD_PREFIX, f"https://github.com/{LEGACY_REPO}/releases/download/")
 ASSET_NAME = "pob2-mcp.exe"
-LEGACY_ASSET_NAME = "PoBLink.exe"  # releases also carry the exe under its old name for old installs
 USER_AGENT = "pob2-mcp-updater"
 # Where GitHub serves release files from after its redirect.
 DOWNLOAD_HOSTS = ("github.com", "githubusercontent.com")
@@ -46,8 +42,6 @@ CHECK_INTERVAL = 6 * 3600  # automatic checks: on launch, then every 6 hours
 
 ENV_FROM = "POB2_MCP_UPDATED_FROM"  # set for the new instance: the version it replaced
 ENV_WAIT_PID = "POB2_MCP_WAIT_PID"  # and the old instance's process, to wait for
-# what an exe from before the rename (PoBLink) sets when it starts this one
-LEGACY_ENV_FROM, LEGACY_ENV_WAIT_PID = "POBLINK_UPDATED_FROM", "POBLINK_WAIT_PID"
 
 
 class UpdateError(Exception):
@@ -114,8 +108,7 @@ def release_info(data: Dict[str, Any], timeout: float = 10.0,
     """The parts of a GitHub release the updater needs (raises UpdateError when unusable)."""
     tag = str(data.get("tag_name") or "")
     assets = data.get("assets") or []
-    exe = next((a for a in assets if a.get("name") == ASSET_NAME), None) \
-        or next((a for a in assets if a.get("name") == LEGACY_ASSET_NAME), None)
+    exe = next((a for a in assets if a.get("name") == ASSET_NAME), None)
     if exe is None:
         raise UpdateError(f"release {tag} has no {ASSET_NAME}")
     sha256 = None
@@ -123,8 +116,8 @@ def release_info(data: Dict[str, Any], timeout: float = 10.0,
     if digest.lower().startswith("sha256:"):
         sha256 = digest.split(":", 1)[1].strip().lower()
     else:
-        side = next((a for a in assets if a.get("name") == str(exe.get("name")) + ".sha256"), None)
-        if side and str(side.get("browser_download_url", "")).startswith(DOWNLOAD_PREFIXES):
+        side = next((a for a in assets if a.get("name") == ASSET_NAME + ".sha256"), None)
+        if side and str(side.get("browser_download_url", "")).startswith(DOWNLOAD_PREFIX):
             try:
                 found = re.search(r"\b[0-9a-fA-F]{64}\b", fetch_text(side["browser_download_url"], timeout))
                 sha256 = found.group(0).lower() if found else None
@@ -144,13 +137,7 @@ def check(current: str = __version__, timeout: float = 10.0,
     """Is a newer pob2-mcp released? Never raises; ``error`` says why it is unknown."""
     result: Dict[str, Any] = {"current": current, "latest": None, "available": False, "error": None}
     try:
-        try:
-            data = fetch_json(API_URL, timeout)
-        except urllib.error.HTTPError as exc:
-            # until the GitHub project is renamed its releases are under the old name
-            if exc.code != 404:
-                raise
-            data = fetch_json(LEGACY_API_URL, timeout)
+        data = fetch_json(API_URL, timeout)
         info = release_info(data, timeout)
     except urllib.error.HTTPError as exc:
         result["error"] = _http_error_text(exc)
@@ -201,7 +188,7 @@ def download(asset: Dict[str, Any], dest: Path, progress: Optional[Callable[[int
              timeout: float = 30.0, opener: Callable[[str, float], Any] = _open_url) -> Path:
     """Download the release's exe to ``dest`` and verify it; nothing is left behind on failure."""
     url, size = str(asset.get("url") or ""), int(asset.get("size") or 0)
-    if not url.startswith(DOWNLOAD_PREFIXES):
+    if not url.startswith(DOWNLOAD_PREFIX):
         raise UpdateError("the release's download link is not on pob2-mcp's GitHub page")
     if not 0 < size <= MAX_SIZE:
         raise UpdateError("the release lists an implausible file size")
@@ -330,10 +317,6 @@ def finish_update(reinject: Callable[[], Optional[str]]) -> Optional[str]:
     """
     previous = os.environ.pop(ENV_FROM, None)
     pids = os.environ.pop(ENV_WAIT_PID, "")
-    legacy_previous = os.environ.pop(LEGACY_ENV_FROM, None)
-    legacy_pids = os.environ.pop(LEGACY_ENV_WAIT_PID, "")
-    if previous is None and legacy_previous is not None:
-        previous, pids = legacy_previous, legacy_pids
     os.environ.pop("PYINSTALLER_RESET_ENVIRONMENT", None)
     if previous is None:
         if can_self_update():

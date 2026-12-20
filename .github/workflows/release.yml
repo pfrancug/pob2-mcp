@@ -50,12 +50,7 @@ jobs:
           --collect-submodules mcp.server --collect-submodules uvicorn --collect-all pystray
           packaging/pob2_mcp_exe.py
 
-      # Installs from before the rename (PoBLink 0.7.0 and older) update only from an asset
-      # called PoBLink.exe, so the same exe goes up under that name too.
-      - name: Copy the exe under its old name
-        run: Copy-Item dist/pob2-mcp.exe dist/PoBLink.exe
-
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$env:GITHUB_REF_NAME" dist/pob2-mcp.exe dist/PoBLink.exe --title "$env:GITHUB_REF_NAME" --notes-file release-notes.md
+        run: gh release create "$env:GITHUB_REF_NAME" dist/pob2-mcp.exe --title "$env:GITHUB_REF_NAME" --notes-file release-notes.md

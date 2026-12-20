@@ -241,26 +241,3 @@ def test_finish_update_reports_and_reinjects(monkeypatch):
     assert text.startswith("pob2-mcp was updated from 0.3.0 to ") and text.endswith("Hooks are in place.")
     assert updater.finish_update(lambda: "x") is None  # the variables were consumed
 
-
-def test_check_falls_back_to_the_old_project_name_and_asset():
-    legacy_url = updater.DOWNLOAD_PREFIXES[1] + "v9.9.9/PoBLink.exe"
-    asked = []
-
-    def fetch(url, timeout):
-        asked.append(url)
-        if url == updater.API_URL:
-            raise urllib.error.HTTPError(url, 404, "x", Message(), io.BytesIO())
-        data = release()
-        data["assets"][0].update(name="PoBLink.exe", browser_download_url=legacy_url)
-        return data
-    result = updater.check("0.3.0", fetch_json=fetch)
-    assert asked == [updater.API_URL, updater.LEGACY_API_URL]
-    assert result["available"] and result["asset"]["url"] == legacy_url
-
-
-def test_finish_update_after_an_exe_from_before_the_rename(monkeypatch):
-    monkeypatch.delenv(updater.ENV_FROM, raising=False)
-    monkeypatch.setenv(updater.LEGACY_ENV_FROM, "0.7.0")
-    monkeypatch.setenv(updater.LEGACY_ENV_WAIT_PID, "")
-    monkeypatch.setattr(updater, "can_self_update", lambda: False)
-    assert updater.finish_update(lambda: "ok").startswith("pob2-mcp was updated from 0.7.0 to ")
