@@ -30,7 +30,7 @@ and answers with **PoB's own calculation**. The AI never estimates a number.
 
 > [!IMPORTANT]
 > Made for **Path of Exile 2 version 1.0** and **Path of Building 2** (Path of Building Community for PoE2, 0.27 or newer).
-> It does not work with Path of Exile 1, the original Path of Building, or builds from earlier PoE2 leagues.
+> It is not for Path of Exile 1, the original Path of Building, or earlier Path of Exile 2 versions.
 
 ## Features
 
