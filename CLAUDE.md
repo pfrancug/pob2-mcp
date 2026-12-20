@@ -1,8 +1,9 @@
 # CLAUDE.md
 
-Guide for agents working on this code. User-facing docs: `README.md` and
-`docs/tools.md` with one page per group in `docs/tools/` (tools only, no internals). Open work is in `docs/todo.md`, a local
-file that is never committed and never mentioned in other docs.
+Guide for agents working on this code. User-facing docs: `README.md`, and the tool
+reference `docs/tools.md` (overview) with one page per group in `docs/tools/` (tools only,
+no internals). Open work is in `docs/todo.md`, a local file that is never committed and
+never mentioned in other docs.
 
 ## Rules
 
@@ -16,8 +17,16 @@ file that is never committed and never mentioned in other docs.
 4. **Test against the running PoB** (`pob2-mcp status`, then call the tools), not only
    with pytest.
 5. Plain language in anything a user sees. No game data is stored in the repo.
+6. **Never reassign `main.modes["BUILD"]` in an `eval`**, not even with a restore: PoB
+   then shows the hidden copy and the open build's unsaved changes are lost. Give the
+   handler a session parameter instead.
+7. Keep the compatibility code for the project's old names (PoBLink, PoB MCP, PoE Builder):
+   old hook markers and globals, the old `%LOCALAPPDATA%\PoBLink` state, the old `poblink`
+   Claude entry, old `POBLINK_*` environment variables. Old installs still rely on it.
 
 ## How it works
+
+Targets Path of Building for Path of Exile 2 ("Path of Building 2", 0.27+) and PoE2 1.0.
 
 * **Hook.** PoB has no plugin API. `inject` adds one marked block to `Modules/Main.lua`:
   a frame-hook line in `main:OnFrame` (`if _G.Pob2McpFrame then pcall(_G.Pob2McpFrame) end`)
@@ -31,53 +40,86 @@ file that is never committed and never mentioned in other docs.
   `Main.lua` looks like an update at the same version. The bridge wraps
   `launch:OnSubFinished` in memory and hides the prompt only when the staged update is
   just `Modules/Main.lua` at the same version.
-* **Bridge** (`lua/bridge.lua`, version string checked by the version guard): TCP
-  `127.0.0.1:49571`, one JSON object per line, polled each frame. Commands: `ping`,
-  `info`, `read`, `write`, `save`, `reload`, `calc` (hidden build object), `wi_*`
-  (what-if with PoB's fast calculator), `lib_*` (build folder via `main.buildPath`, `..`
-  refused, unsaved-change guard), `enable`/`disable`, `eval` (debug, CPU-limited),
-  `quit`. `wi_tree` gives a what-if session's own tree (reachable paths, allocated nodes) for
-  the tree search; quest reward passives (`isFreeAllocate`, free and standing alone since PoB
-  0.27) are left out of it and stay fixed in `wi_links`. Session full calcs go through
-  `wiFullCalc`, which re-equips charms PoB's `ReconcileCharmSlots` took off while a change
-  lowered the charm limit. `wi_eval` runs as a frame-sliced job (`M.jobHandlers`, `M:runJobs`): a coroutine
-  that yields between trials after `M.sliceMs` per frame, with PoB's calc caches swapped for
-  its own while it runs, so PoB keeps drawing and the build on screen needs no recalc. It loads `lua/lookup.lua` (`look_*` game-data searches over PoB's loaded
-  tables incl. the spectre and beast library for `find_spectres`/`spectre_info`, `look_spares`/`look_crafts` (stored items and the slots they fit, crafts from a worn item's affix list) for `optimize_build`, `look_config`, `look_quests` (quest reward passives with their pick-one options, weapon-set-only passives), `code_*` build codes and PoB's build-site list) and
-  `lua/character.lua` (`char_*`: drives PoB's Import tab) and `lua/plan.lua` (`wi_links`, `wi_steps`:
-  a session's allocated tree and PoB's Required Level per step via `EstimatePlayerProgress`;
-  `lvl_check`: full calc at an earlier level; `party_export`: PoB's Export Support text). Result keys `id`/`ok` come
-  back as `result_id`/`result_ok`. Status and log: `.state/bridge-status.txt`, `.state/bridge.log`.
+* **Bridge** (`lua/bridge.lua`): TCP `127.0.0.1:49571`, one JSON object per line, polled
+  each frame. Result keys `id`/`ok` come back as `result_id`/`result_ok`. Status and log:
+  `.state/bridge-status.txt`, `.state/bridge.log`.
+  * Commands: `ping`, `info`, `read`, `write`, `save`, `reload`, `calc` (hidden build
+    object), `wi_*` (what-if with PoB's fast calculator), `lib_*` (build folder via
+    `main.buildPath`, `..` refused, unsaved-change guard), `enable`/`disable`, `eval`
+    (debug, CPU-limited), `quit`.
+  * `wi_tree` gives a what-if session's own tree (reachable paths, allocated nodes) for the
+    tree search. Session full calcs go through `wiFullCalc`, which re-equips charms PoB's
+    `ReconcileCharmSlots` took off while a change lowered the charm limit.
+  * `wi_eval` runs as a frame-sliced job (`M.jobHandlers`, `M:runJobs`): a coroutine that
+    yields between trials after `M.sliceMs` per frame, with PoB's calc caches swapped for
+    its own, so PoB keeps drawing and the build on screen needs no recalc.
+  * It loads `lua/lookup.lua` (`look_*` game-data searches over PoB's loaded tables: gems,
+    uniques, mods, passives, the spectre and beast library, `look_spares`/`look_crafts` for
+    `optimize_build`, `look_config`, `look_quests`; `code_*` build codes and PoB's
+    build-site list), `lua/character.lua` (`char_*`: drives PoB's Import tab) and
+    `lua/plan.lua` (`wi_links`, `wi_steps`: a session's allocated tree and PoB's Required
+    Level per step via `EstimatePlayerProgress`; `lvl_check`: full calc at an earlier level;
+    `party_export`: PoB's Export Support text).
+* **PoB 0.27 specifics.** Quest rewards are tree nodes (`isQuestReward`, `isFreeAllocate`:
+  free, standing alone); they are left out of `wi_tree` and stay fixed in `wi_links`. Seven
+  are pick-one (`isMultipleChoiceVariant`), saved as `<Overrides><VariantOverride>` and
+  set by `edit_build`'s `choose` change. Master at Arms nodes with `isOnlyWeaponSet` are
+  refused by `allocate`. Charm slots are 1 to 6.
 * **Plugin** (`lua/plugin/main.lua`): the "pob2-mcp" button in PoB's build tab (status,
   on/off, build summary).
-* **Python** (`src/pob2_mcp`): `server.py` MCP tools (`analyze_build` composes `build_warnings`, `fix_gaps`, `rank_items`, `rank_allocated` and `evaluate_scenarios`); `control.py` inject/detach/start/
-  stop/restart/version; `app.py` the window (tkinter, closes to a pystray tray icon,
-  settings in `.state/app-settings.json`; shows the pob2-mcp version, the installed bridge version and the one PoB runs, flagging a mismatch); `updater.py` (exe self-update from this repo's
-  GitHub releases: public API, no token; verifies size, the asset's `digest` SHA-256 and the
-  `MZ` header; swaps by renaming the running exe to `.old`, relaunches with
-  `POB2_MCP_UPDATED_FROM`/`POB2_MCP_WAIT_PID`, the new instance waits, deletes `.old` and
-  re-injects); `agents.py` the HTTP link server
-  (127.0.0.1:49572) and desktop shortcut; `undo.py` edit history in `.state/undo/`;
-  `live*.py` bridge client and verified push; `framepump.py` (while a reply is awaited,
-  posts `WM_MOUSEMOVE` to a minimised or background PoB so its frame loop keeps polling
-  the bridge; `POB2_MCP_FRAME_PUMP=0` turns it off); `pob_calc.py`, `pob_whatif.py`; `objective.py` (goals and limits for
-  `evaluate_many` and `rank_*`: weighted percent score, limit checks); `tree_opt.py`
-  (`optimize_tree`'s search: greedy steps and respec swaps in a what-if session, then the
-  change list checked with PoB's full calculation); `build_opt.py` (`optimize_build`: supports, uniques, anoints, spares and crafts as candidates
-  measured once and shortlisted, then gem and item swaps in a what-if session alternating with
-  `tree_opt` passive phases, full-calc check and trim; later runs ban earlier runs' biggest swap);
-  `level_plan.py` (`leveling_plan`: peel the finished tree by least loss per point, reverse it);
-  `party.py` (the Party tab's `<ImportedBuffs>` text, written verbatim); the
-  byte-faithful file layer `xmlio.py`, `parser.py`, `models.py`, `api.py`, `itemtext.py`,
-  `validation.py`, `diff.py`, `build_diff.py` (`diff_builds`) (PoB's `"nil"` values mean "not set").
+* **Python** (`src/pob2_mcp`):
+  * Server and app: `server.py` MCP tools (`analyze_build` composes `build_warnings`,
+    `fix_gaps`, `rank_items`, `rank_allocated` and `evaluate_scenarios`); `prompts.py` MCP
+    prompts; `cli.py` + `core_cli.py` the command line; `app.py` the window (tkinter, closes
+    to a pystray tray icon, settings in `.state/app-settings.json`, shows the pob2-mcp,
+    installed bridge and running bridge versions); `importer.py` the window's "Import a
+    build" box; `agents.py` the HTTP link server (127.0.0.1:49572), "Add to Claude" and the
+    desktop shortcut.
+  * PoB control: `control.py` inject/detach/start/stop/restart/version and the version
+    guard (bridge version on disk vs the one PoB runs); `live*.py` bridge client and
+    verified push; `framepump.py` (while a reply is awaited, posts `WM_MOUSEMOVE` to a
+    minimised or background PoB so its frame loop keeps polling; `POB2_MCP_FRAME_PUMP=0`
+    turns it off); `undo.py` edit history in `.state/undo/`.
+  * `updater.py`: exe self-update from GitHub releases of `pfrancug/pob2-mcp` (public API,
+    no token; verifies size, the asset's `digest` SHA-256 and the `MZ` header; renames the
+    running exe to `.old`, relaunches with `POB2_MCP_UPDATED_FROM`/`POB2_MCP_WAIT_PID`; the
+    new instance waits, deletes `.old` and re-injects).
+  * Measuring and searching: `pob_calc.py`, `pob_whatif.py`; `objective.py` (goals and
+    limits for `evaluate_many` and `rank_*`: weighted percent score, limit checks);
+    `tree_opt.py` (`optimize_tree`: greedy steps and respec swaps in a what-if session, then
+    the change list checked with PoB's full calculation); `build_opt.py` (`optimize_build`:
+    supports, uniques, anoints, spares and crafts measured once and shortlisted, then gem
+    and item swaps alternating with `tree_opt` passive phases, full-calc check and trim;
+    later runs ban earlier runs' biggest swap); `level_plan.py` (`leveling_plan`: peel the
+    finished tree by least loss per point, reverse it); `party.py` (the Party tab's
+    `<ImportedBuffs>` text, written verbatim).
+  * Byte-faithful file layer: `xmlio.py`, `parser.py`, `models.py`, `api.py`,
+    `itemtext.py`, `validation.py`, `diff.py`, `build_diff.py` (`diff_builds`),
+    `constants.py`. PoB's `"nil"` values mean "not set".
 
 ## Working here
 
-* Python: `.venv\Scripts\python.exe` (3.14), package installed editable: `pip install -e ".[dev]"`.
+* Python: `.venv\Scripts\python.exe` (3.14; the release build uses 3.13;
+  `requires-python >=3.10`), package installed editable: `pip install -e ".[dev]"`.
 * Tests: `.venv\Scripts\python -m pytest`.
 * CLI: `pob2-mcp serve [--transport streamable-http] [--port N] | app | shortcut | status |
   inject | detach | start | stop | restart | version | parse | validate | diff`.
 * Changes to `lua/*.lua` need a PoB restart (`pob2-mcp restart`) to load; test new Lua
-  first with the bridge's `eval` (`dofile` the file into a fresh table). The MCP server
+  first with the bridge's `eval` (`dofile` the file into a fresh table). Bump `version` in
+  `lua/bridge.lua` when the bridge changes, so the version guard notices. The MCP server
   must be restarted by its client.
-* Runtime state is in `.state/` (ignored).
+* **If an installed `pob2-mcp.exe` is running**, it owns the hooks: they point at its copy
+  in `%LOCALAPPDATA%\pob2-mcp\lua`, and it rewrites hooks that point at the repo. Don't
+  stop the user's exe. To test repo Lua, swap the bridge in PoB's memory through `eval`
+  (`_G.Pob2McpBridge.stopped = true`, close its `server`, `dofile` the repo's
+  `lua/bridge.lua`); it lasts until PoB restarts. Edit tools refuse while the exe owns
+  the hooks.
+* Runtime state is in `.state/` (ignored): the repo's in development, the exe's in
+  `%LOCALAPPDATA%\pob2-mcp\.state`.
+* **Adding or changing a tool**: document it on its group page in `docs/tools/`, add it to
+  the overview table in `docs/tools.md`, keep the tool count in the README's MCP shield
+  right, and add a line under `[Unreleased]` in `CHANGELOG.md`.
+* **Releasing**: set the version in `pyproject.toml` and `src/pob2_mcp/__init__.py`, turn
+  `[Unreleased]` into a dated `[x.y.z]` section, then push tag `vx.y.z`. The release
+  workflow checks the tag against `pyproject.toml` and the changelog, runs the tests,
+  builds `pob2-mcp.exe` and publishes it with that changelog section as the notes.
