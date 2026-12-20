@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-20
+
 ### Added
 
 - The PoBLink window has an **Import a build** box: paste a build code or a link (poe.ninja, pobb.in, Maxroll...), pick a folder of PoB's build list or type a new one, and **Import** saves the build there under a name from its class and level, never over an existing file. The code box clears, the folder stays. The build open in PoB is not touched.
@@ -111,7 +113,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Version guard and automatic re-injection after a Path of Building update.
 - Release workflow building a standalone Windows executable.
 
-[Unreleased]: https://github.com/pfrancug/poblink-mcp/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/pfrancug/poblink-mcp/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/pfrancug/poblink-mcp/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/pfrancug/poblink-mcp/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/pfrancug/poblink-mcp/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/pfrancug/poblink-mcp/compare/v0.3.1...v0.4.0
