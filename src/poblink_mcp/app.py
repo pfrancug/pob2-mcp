@@ -25,7 +25,7 @@ from pathlib import Path
 from tkinter import ttk
 from typing import Any, Callable, Dict, Optional
 
-from . import __version__, agents, control, updater
+from . import __version__, agents, control, importer, updater
 from .live import Bridge, LiveError
 
 SETTINGS_FILE = control.STATE_DIR / "app-settings.json"
@@ -167,6 +167,29 @@ class App:
         self.updating = False
         self.notified_version: Optional[str] = None
 
+        # import a build code into PoB's build folder
+        ttk.Label(frame, text="Import a build", font=("Segoe UI", 10, "bold")).grid(
+            row=15, column=0, sticky="w", pady=(12, 0))
+        self.code_box = tk.Text(frame, width=58, height=3, wrap="char", font=("Consolas", 9))
+        self.code_box.grid(row=16, column=0, columnspan=3, sticky="we", pady=(2, 4))
+        catalog_row = ttk.Frame(frame)
+        catalog_row.grid(row=17, column=0, columnspan=3, sticky="we")
+        ttk.Label(catalog_row, text="Catalog").grid(row=0, column=0, padx=(0, 6))
+        self.catalog = tk.StringVar(value=settings.get("import_catalog", ""))
+        self.catalog_box = ttk.Combobox(catalog_row, textvariable=self.catalog, width=34)
+        self.catalog_box.grid(row=0, column=1, sticky="we")
+        self.catalog_box.bind("<FocusIn>", lambda _e: self.load_catalogs())
+        self.btn_import = ttk.Button(catalog_row, text="Import", width=12, command=self.import_code)
+        self.btn_import.grid(row=0, column=2, padx=(8, 0))
+        ttk.Label(frame, text="Paste a share code or a link (poe.ninja, pobb.in, Maxroll...). Pick a folder of "
+                              "PoB's build list or type a new name; empty saves into the build list itself.",
+                  foreground=GREY, wraplength=470, justify="left").grid(
+            row=18, column=0, columnspan=3, sticky="w", pady=(2, 0))
+        self.import_message = ttk.Label(frame, text="", wraplength=470, justify="left")
+        self.import_message.grid(row=19, column=0, columnspan=3, sticky="w", pady=(4, 0))
+        self.importing = False
+        self.root.after(1500, self.load_catalogs)
+
         self.tasks: "queue.Queue[Callable[[], None]]" = queue.Queue()
         self.tray = self._make_tray()
         self.told_about_tray = False
@@ -276,6 +299,51 @@ class App:
         self.busy = False
         self.message.config(text=text[:1].upper() + text[1:], foreground=colour)
         self.refresh(reschedule=False)
+
+    # -- import ------------------------------------------------------------
+    def load_catalogs(self) -> None:
+        """Fill the dropdown with PoB's build folders (quietly empty when PoB is not connected)."""
+        def work():
+            try:
+                names = importer.list_catalogs()
+            except Exception:  # noqa: BLE001 - the box still accepts a typed name
+                return
+            self.root.after(0, lambda: self.catalog_box.config(values=names))
+        threading.Thread(target=work, daemon=True).start()
+
+    def import_code(self) -> None:
+        if self.importing:
+            return
+        code = self.code_box.get("1.0", "end").strip()
+        catalog = self.catalog.get()
+        if not code:
+            self.import_message.config(text="Paste a build code or a link first.", foreground=RED)
+            return
+        self.importing = True
+        self.btn_import.state(["disabled"])
+        self.import_message.config(text="Importing...", foreground=GREY)
+
+        def work():
+            try:
+                result = importer.import_code(code, catalog)
+                ok, text = True, result["message"]
+            except Exception as exc:  # noqa: BLE001 - shown to the user
+                ok, text = False, str(exc) or type(exc).__name__
+            self.root.after(0, lambda: self.import_done(ok, text, code))
+        threading.Thread(target=work, daemon=True).start()
+
+    def import_done(self, ok: bool, text: str, code: str) -> None:
+        self.importing = False
+        self.btn_import.state(["!disabled"])
+        self.import_message.config(text=text, foreground=GREEN if ok else RED)
+        if ok:
+            # clear the code only if the user has not pasted another since; the catalog stays
+            if self.code_box.get("1.0", "end").strip() == code:
+                self.code_box.delete("1.0", "end")
+            settings = _load_settings()
+            settings["import_catalog"] = self.catalog.get()
+            _save_settings(settings)
+            self.load_catalogs()
 
     # -- updates -----------------------------------------------------------
     def _save_update_settings(self) -> None:

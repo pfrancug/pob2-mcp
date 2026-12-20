@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The PoBLink window has an **Import a build** box: paste a build code or a link (poe.ninja, pobb.in, Maxroll...), pick a folder of PoB's build list or type a new one, and **Import** saves the build there under a name from its class and level, never over an existing file. The code box clears, the folder stays. The build open in PoB is not touched.
+
 ## [0.6.0] - 2026-12-19
 
 ### Added
