@@ -113,3 +113,29 @@ from the first option, `best_in_game`, `best_in_pob`, a `summary` in plain words
 
 The two numbers of one option need not match in size, because PoB counts the enemy and the
 game's tooltip does not. Compare the percent changes.
+
+## After a Path of Building update (no build is touched)
+
+What an update changed, and what it does to your builds. pob2-mcp keeps a copy of each PoB
+version's data in its own state folder (about 2 MB per version) when it sets up its hooks, so
+comparisons start with the first version it has seen.
+
+| Tool | Does |
+|---|---|
+| `remember_builds(folder="", paths=None)` | Stores PoB's numbers for your saved builds, so the next update can be compared with them. Call it before you update PoB. `folder` takes only that folder of PoB's build folder, `paths` only those builds. A build already stored with this PoB version and not changed since is skipped. The build files are only read. PoB pauses for about a second per build; after 45 seconds the call ends and `remaining` says how many builds are left: call it again to go on. |
+| `compare_pob_versions(old="", new="", builds="", check_builds=true, kind="", search="", limit=10, offset=0, changelog=true)` | What changed between two PoB versions, and which saved builds it affects. Default: the last version before the installed one, against the installed one. `old` and `new` also take a version pob2-mcp has kept (`kept_versions` lists them) or a folder with another PoB, such as an older copy or its source code. `kind` and `search` narrow the lists, `limit` and `offset` page them. |
+
+What `compare_pob_versions` returns:
+
+| Key | Meaning |
+|---|---|
+| `changelog` | PoB's own release notes for the versions in between. |
+| `data` | Per kind (`gems`, `spectres`, `other_skills`, `bases`, `uniques`, `runes`, `mods`, `passives`): how many are new, gone and changed, their names, and what changed in each (old value -> new value). `records` says how many of the same name changed the same way. |
+| `shared_changes` | Changes in how PoB counts one stat that touch ten or more gems, told once with the number of gems. Gems with nothing else changed are counted in `only_labels_or_shared_changes`; find them with `search`. |
+| `calculation_code_changed` | PoB's calculation files that differ. A build's numbers can move because of these alone. |
+| `builds` | `changed`: builds stored by `remember_builds` whose numbers moved, biggest change first, with PoB's old and new number per stat and skill and what they use that changed (`uses`). `same`: stored builds whose numbers did not move. `uses_something_changed` and `uses_nothing_changed`: builds without stored numbers, so whether their numbers moved is unknown. `remaining`: stored builds still to calculate; call again. |
+
+A stored build is calculated again exactly as it was stored, also when you have edited it since, so
+only PoB makes the difference. A unique in a build keeps its own text: a changed roll in PoB's
+data reaches the build only with a new copy of the item. The lists leave out uniques that PoB
+puts together itself from other data.
