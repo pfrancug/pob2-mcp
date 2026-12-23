@@ -85,12 +85,75 @@ def test_peel_orders_best_value_per_point_first_and_keeps_the_tree_connected():
         have.add(n)
 
 
-def test_checkpoints_and_steps_by_level():
+def test_checkpoint_levels():
     assert level_plan.checkpoint_levels(None, 35) == [10, 20, 30, 35]
     assert level_plan.checkpoint_levels([50, 5], 40) == [5, 40]
-    assert level_plan.steps_by_level([3, 6, 10, 12], 9) == 2
-    assert level_plan.steps_by_level([3, 6, 10, 12], 1) == 0
-    assert level_plan.steps_by_level([3, 6, 10, 12], 99) == 4
+
+
+class LeveledPoB:
+    """A build at level 9 with the toy tree: one level per passive. Below level 5 the arm 6-9
+    is worth most, above it the notable 4; with its items on it always has damage, without
+    them (they need level 5) none."""
+
+    def __init__(self):
+        self.checks = []
+
+    def check(self, **p):
+        self.checks.append(p)
+        return {"xml": p, "stats": {"Life": 1}}
+
+    def session(self, p):
+        early, bare = p["level"] < 5, p["level"] < 5 and p["items"]
+        wi = FakeWhatIf()
+        worth = {4: 1, 5: 1, 6: 9, 7: 9, 8: 9, 9: 9} if early else VALUES
+        wi._stats = lambda alloc: {"CombinedDPS": 0.0 if bare else 1.0 + sum(worth.get(n, 0) for n in alloc)}
+        wi.alloc -= set(p["remove"])
+        wi.base = wi._stats(wi.alloc)
+        wi.level = lambda: {"required_level": len(wi.alloc), "points_used": len(wi.alloc) - 1}
+        wi.close = lambda: None
+        return wi
+
+
+def _make(levels, **kwargs):
+    pob = LeveledPoB()
+    tree = {"nodes": [{"id": n, "links": around, "fixed": n == 1} for n, around in _links().items()]}
+    return pob, level_plan.make("<own/>", tree, levels, Objective.parse("CombinedDPS"), pob.session, pob.check, **kwargs)
+
+
+def test_each_checkpoint_is_ordered_at_its_own_level_without_refunds():
+    pob, plan = _make([4, 6, 9])
+    by_level = {row["level"]: row for row in plan["checkpoints"]}
+    assert [row["level"] for row in plan["checkpoints"]] == [4, 6, 9]
+    assert by_level[9]["have"] == set(range(1, 10)) and by_level[9]["steps"] == len(plan["order"])
+    # at level 6 the notable stays (50); at level 4 what is left of the arm is worth more
+    assert 4 in by_level[6]["have"] and 4 not in by_level[4]["have"] and 6 in by_level[4]["have"]
+    assert by_level[4]["have"] < by_level[6]["have"] < by_level[9]["have"]
+    assert all(len(by_level[lv]["have"]) <= lv for lv in by_level)
+    have, last = {1}, 0
+    for unit in plan["order"]:
+        for n in unit["nodes"]:
+            assert any(m in have for m in _links()[n])
+            have.add(n)
+        assert unit["required_level"] == len(have) >= last
+        last = len(have)
+        assert unit["measured_at"] == (4 if len(have) <= 6 else 6)
+    assert plan["start_level"] == 1 and plan["anchored"] == []
+
+
+def test_a_checkpoint_without_damage_is_ordered_with_the_builds_items():
+    pob, plan = _make([4, 9])
+    assert "all of the build's items" in plan["checkpoints"][0]["ordered_with"]
+    # the checkpoint's own numbers still leave the items off
+    assert pob.checks[-1]["items"] is True and "export" not in pob.checks[-1]
+    _, plan = _make([6, 9])
+    assert "items the character can wear" in plan["checkpoints"][0]["ordered_with"]
+
+
+def test_goals_that_drop_to_zero_do_not_break_the_order():
+    wi = FakeWhatIf()
+    removed, _, left = level_plan.peel(wi, Objective.parse(None, {"CombinedDPS": 1}), _links(),
+                                       set(range(2, 10)), set(_links()))
+    assert left == [] and round(sum(u["loss"] for u in removed), 2) == 100
 
 
 def test_party_sections_are_written_verbatim_and_replace_the_old_ones(minimal_xml):

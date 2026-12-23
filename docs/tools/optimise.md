@@ -93,19 +93,26 @@ socket groups takes about 2 minutes for three candidates. Apply a result with
 
 How the order is found: in a hidden copy the finished tree is taken apart, each time
 removing the branch that loses least per point (an end passive and the travel passives
-only it needs, whole or cut short), measured with PoB's fast calculator at the build's own
-level with its own gear and gems. Read backwards, that is the order to allocate: the
-branch worth most per point first, each from the tree outwards, so every step keeps the
-tree connected. Passives that cost a point but give the metric nothing still appear when
-something worth more lies behind them. The steps are then taken in that order and, after
-each, PoB's own "Required Level" for that many points is read (the one in its top bar,
-with quest points per act and extra points). A checkpoint gets every step whose required
-level it meets and is PoB's full calculation of a fresh copy at that level.
+only it needs, whole or cut short), measured with PoB's fast calculator. Read backwards,
+that is the order to allocate: the branch worth most per point first, each from the tree
+outwards, so every step keeps the tree connected. Passives that cost a point but give the
+metric nothing still appear when something worth more lies behind them.
 
-Returns `order` (each step: `passives`, `required_level`, `points_used` and
-`gain_per_point`, or `score_per_point` with goals, as measured when the branch was taken
-out), `checkpoints` (`level`, `steps`, `points_used`, `new_passives` since the last
-checkpoint, `stats`, `gems_lowered`, `gems_off`, `items_off` and a `note` when the weapon
+Each checkpoint has its own order. It starts from the tree of the next higher checkpoint,
+puts the build at the checkpoint's level with the gems and gear the character can use
+there, and takes branches out until PoB's own "Required Level" (the one in its top bar,
+with quest points per act and extra points) is low enough. So the passives you take between
+level 20 and 30 are the ones worth most with level 20 gear, and nothing is ever refunded.
+When that gear does no damage, because the weapon needs a higher level, the passives
+cannot be told apart; the checkpoint is then measured with all of the build's items, and if
+that is not enough with its own gem levels too. `ordered_with` says which was used. The
+checkpoint's `stats` always come from PoB's full calculation with the gear and gems of that
+level.
+
+Returns `order` (each step: `passives`, `required_level`, `points_used`, `measured_at`, the
+checkpoint level it was measured at, and `gain_per_point`, or `score_per_point` with goals;
+gains measured at different levels cannot be compared), `checkpoints` (`level`, `steps`, `points_used`, `new_passives` since the last
+checkpoint, `stats`, `gems_lowered`, `gems_off`, `items_off`, `ordered_with` and a `note` when the weapon
 is off), `gems` (per gem: `usable_from`, the level its level 1 needs, and
 `build_level_from`, the level its build level needs), `items` (each item's level
 requirement), `kept` (passives not ordered), `taken_first` (passives that passives which

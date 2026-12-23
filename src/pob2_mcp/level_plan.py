@@ -4,7 +4,7 @@ what the build looks like at earlier character levels.
 Every number comes from Path of Building. This module only decides the order to try
 things in and compares PoB's numbers through an ``Objective``.
 
-The order (a "peel" of the finished tree, in a hidden what-if session):
+The order (a "peel" of the finished tree, in hidden what-if sessions):
 
 1. the passives that stay as they are: class start, ascendancy, weapon-set and quest
    reward passives;
@@ -18,20 +18,26 @@ The order (a "peel" of the finished tree, in a hidden what-if session):
 3. read backwards, that is the order to allocate in: the branch worth most per point
    first, each branch from the tree outwards. Every prefix is a connected tree.
 
-Then the same session takes the passives back in that order and asks PoB, after each
-step, for the character level its top bar requires for that many points (quest points
-per act and extra points included). A checkpoint level gets every step whose required
-level it meets, and is calculated in full by PoB on a fresh copy of the build at that
-level (passives not reached yet taken out, gems at the highest level the character can
-use, items that need a higher level taken off).
+Each checkpoint level has its own order (`make`). The peel starts at the highest
+checkpoint with the finished tree. For each checkpoint the build is put at that level
+(gems at the highest level the character can use, items that need a higher level taken
+off) and passives go until the level PoB's top bar requires for the rest is met. What is
+left is the checkpoint's tree, and the next lower checkpoint starts from it with its own
+gear and gems. So every checkpoint's tree is part of the next one's and nothing is ever
+refunded, and the passives between two checkpoints are ordered by what they are worth
+with the gear and gems of the lower one, which the character wears while taking them.
+
+Gear that does no damage at a level (the weapon needs a higher one) cannot tell passives
+apart, so a checkpoint whose metric is 0 is ordered with the items kept, and if that is
+not enough with the build's own gems too; `ordered_with` says which.
 """
 
 from __future__ import annotations
 
 import time
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
-from .objective import Objective
+from .objective import Objective, endless_damage
 
 #: default checkpoint levels (those below the build's own level are used, plus its level)
 CHECKPOINTS = (10, 20, 30, 40, 50, 60, 70, 80, 90)
@@ -67,16 +73,25 @@ def branches(alive: Set[int], links: Mapping[int, Sequence[int]], orderable: Set
 
 
 def peel(wi: Any, objective: Objective, links: Mapping[int, Sequence[int]], orderable: Set[int],
-         alive: Set[int], deadline: Optional[float] = None) -> Tuple[List[Dict[str, Any]], int, List[int]]:
+         alive: Set[int], deadline: Optional[float] = None,
+         state: Optional[Callable[[], Dict[str, Any]]] = None,
+         stop: Optional[Callable[[Dict[str, Any]], bool]] = None) -> Tuple[List[Dict[str, Any]], int, List[int]]:
     """Take the tree apart, cheapest branch per point first. Returns the units in removal
     order ({"nodes": [leaf .. inwards], "loss": score lost, "per_point": loss / points}),
     the number of trials PoB ran, and the passives that could not be taken out without
-    disconnecting a passive that stays (e.g. the path to a weapon-set passive)."""
+    disconnecting a passive that stays (e.g. the path to a weapon-set passive).
+
+    `state` reads the session before each removal; what it returns is kept with the unit
+    (the tree with that unit still in it), and the peel ends once `stop` says so."""
     removed: List[Dict[str, Any]] = []
     alive = set(alive)
     trials = 0
+    start = dict(wi.base)  # goals are percents of this, also once a stat has dropped to 0
     singles = False  # measure single passives instead of branches (loops, or no branch could go)
     while alive & orderable:
+        now = state() if state else {}
+        if stop and stop(now):
+            return removed, trials, []
         if deadline is not None and time.monotonic() > deadline:
             raise PlanError("ran out of time ordering the passives; give it more max_seconds")
         units = [] if singles else [chain[:k] for chain in branches(alive, links, orderable)
@@ -86,12 +101,12 @@ def peel(wi: Any, objective: Objective, links: Mapping[int, Sequence[int]], orde
             units = [[n] for n in sorted(alive & orderable)]
         rows = wi.eval([{"remove": list(u)} for u in units])
         trials += len(units)
-        base = wi.base
+        base = objective.score(wi.base, start)
         best: Optional[Tuple[float, int]] = None
         for i, (unit, row) in enumerate(zip(units, rows)):
             if not row.get("ok") or row.get("orphaned"):
                 continue  # PoB refused, or it takes other passives with it
-            loss = -objective.score(row.get("out") or {}, base)
+            loss = base - objective.score({**wi.base, **(row.get("out") or {})}, start)
             per = loss / len(unit)
             if best is None or per < best[0] - EPS:
                 best = (per, i)
@@ -105,7 +120,7 @@ def peel(wi: Any, objective: Objective, links: Mapping[int, Sequence[int]], orde
         unit = units[i]
         wi.apply({"remove": list(unit)})
         alive -= set(unit)
-        removed.append({"nodes": list(unit), "loss": per * len(unit), "per_point": per})
+        removed.append({"nodes": list(unit), "loss": per * len(unit), "per_point": per, **now})
     return removed, trials, []
 
 
@@ -119,16 +134,95 @@ def checkpoint_levels(asked: Optional[Sequence[int]], build_level: int) -> List[
     return out
 
 
-def steps_by_level(required: Sequence[int], level: int) -> int:
-    """How many steps a character of `level` has: the steps up to the last one whose
-    required level (PoB's) is at most `level`. Required levels never go down."""
-    count = 0
-    for i, need in enumerate(required):
-        if need <= level:
-            count = i + 1
+def _measurable(objective: Objective, base: Mapping[str, Any]) -> bool:
+    """True when every stat the order is judged by is there to lose."""
+    for stat in objective.goals or [objective.metric]:
+        value = base.get(stat)
+        if not isinstance(value, (int, float)) or not value or endless_damage(str(stat), value):
+            return False
+    return True
+
+
+def _ways(gems: bool, items: bool) -> List[Tuple[bool, bool, str]]:
+    """How a level can be measured, most faithful first: (gems, items, what that means)."""
+    ways = [(gems, items)]
+    if items:
+        ways.append((gems, False))
+    if gems:
+        ways.append((False, False))
+    return [(g, i, ("gems of this level" if g else "the build's own gem levels") + ", "
+             + ("items the character can wear" if i else "all of the build's items")) for g, i in ways]
+
+
+def make(xml: str, tree: Mapping[str, Any], levels: Sequence[int], objective: Objective,
+         open_session: Callable[[str], Any], check: Callable[..., Dict[str, Any]],
+         gems: bool = True, items: bool = True, deadline: Optional[float] = None) -> Dict[str, Any]:
+    """The plan. `tree` is WhatIf.links() of the build; `levels` come from
+    `checkpoint_levels` (the last is the build's own). `open_session(xml)` gives a what-if
+    session; `check(xml=, level=, remove=, gems=, items=, export=)` is PoB's lvl_check.
+
+    Returns `order` (units first to last: nodes from the tree outwards, per_point,
+    required_level, points_used, measured_at), `checkpoints` (level, steps, have, the
+    lvl_check reply and ordered_with), `anchored`, `start_level` and `trials`."""
+    links = {n["id"]: n["links"] for n in tree["nodes"]}
+    orderable = {n["id"] for n in tree["nodes"] if not n["fixed"]}
+    have = set(links)
+    removed: List[Dict[str, Any]] = []
+    rows: List[Dict[str, Any]] = []
+    trials = 0
+    anchored: List[int] = []
+    start_level = None
+
+    for level in sorted(levels, reverse=True):
+        own, lowest = level == max(levels), level == min(levels)
+        ordered_with = None
+
+        def snapshot() -> None:
+            rows.append({"level": level, "removed": len(removed), "have": set(have),
+                         "check": check(xml=xml, level=level, remove=sorted(set(links) - have), gems=gems,
+                                        items=items)})
+
+        if own:
+            snapshot()  # the build as it is, whatever PoB says its points need
+        if own and not lowest:
+            continue
+        for with_gems, with_items, ordered_with in _ways(gems, items):
+            leveled = check(xml=xml, level=level, remove=sorted(set(links) - have), gems=with_gems,
+                            items=with_items, export=True)
+            if not leveled.get("xml"):
+                raise PlanError("PoB runs an older bridge that cannot plan per checkpoint: restart PoB")
+            wi = open_session(leveled["xml"])
+            if _measurable(objective, wi.base):
+                break
+            wi.close()
         else:
-            break
-    return count
+            raise PlanError(f"{objective.metric or 'a goal stat'} is 0 for this build at level {level}, so its "
+                            "passives cannot be ordered; use another metric")
+        try:
+            def take(stop: Optional[Callable[[Dict[str, Any]], bool]]) -> List[int]:
+                nonlocal trials
+                gone, tried, left = peel(wi, objective, links, orderable, have, deadline, wi.level, stop)
+                trials += tried
+                for unit in gone:
+                    have.difference_update(unit["nodes"])
+                    removed.append({**unit, "measured_at": level})
+                return left
+
+            if not own:
+                take(lambda now: now["required_level"] <= level)
+                snapshot()
+            if lowest:
+                anchored = take(None)
+                start_level = wi.level()["required_level"]
+        finally:
+            wi.close()
+        rows[-1]["ordered_with"] = ordered_with
+
+    order = [{**unit, "nodes": list(reversed(unit["nodes"]))} for unit in reversed(removed)]
+    for row in rows:
+        row["steps"] = len(removed) - row.pop("removed")
+    return {"order": order, "checkpoints": rows[::-1], "anchored": anchored, "start_level": start_level,
+            "trials": trials}
 
 
-__all__ = ["PlanError", "branches", "peel", "checkpoint_levels", "steps_by_level", "CHECKPOINTS"]
+__all__ = ["PlanError", "branches", "peel", "checkpoint_levels", "make", "CHECKPOINTS"]

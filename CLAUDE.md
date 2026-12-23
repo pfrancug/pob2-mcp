@@ -70,8 +70,9 @@ Targets Path of Building for Path of Exile 2 ("Path of Building 2", 0.27+) and P
     uniques, mods, passives, the spectre and beast library, `look_spares`/`look_crafts` for
     `optimize_build`, `look_config`, `look_quests`; `code_*` build codes and PoB's
     build-site list), `lua/character.lua` (`char_*`: drives PoB's Import tab) and
-    `lua/plan.lua` (`wi_links`, `wi_steps`: a session's allocated tree and PoB's Required
-    Level per step via `EstimatePlayerProgress`; `lvl_check`: full calc at an earlier level;
+    `lua/plan.lua` (`wi_links`, `wi_level`: a session's allocated tree and PoB's Required
+    Level for it via `EstimatePlayerProgress`; `lvl_check`: full calc at an earlier level, with
+    `export` also that copy's XML;
     `party_export`: PoB's Export Support text) and `lua/checks.lua` (`shared.flags`: the lines
     of PoB's "Warnings" badge for a hidden build, and supports of one family in a group;
     returned by `wi_open`, `wi_apply` and `calc` with `flags`). `plan.lua` loads `lua/sets.lua`
@@ -135,7 +136,8 @@ Targets Path of Building for Path of Exile 2 ("Path of Building 2", 0.27+) and P
     supports, uniques, anoints, spares and crafts measured once and shortlisted, then gem
     and item swaps alternating with `tree_opt` passive phases, full-calc check and trim;
     later runs ban earlier runs' biggest swap); `level_plan.py` (`leveling_plan`: peel the
-    finished tree by least loss per point, reverse it); `item_labels.py` (puts `{tags:}`/`{range:}` that item text lost back, for `edit_build`
+    finished tree by least loss per point, reverse it; from the highest checkpoint down, each in a
+    session at its own level, so trees nest and nothing is refunded); `item_labels.py` (puts `{tags:}`/`{range:}` that item text lost back, for `edit_build`
     items and `evaluate_many` trials only: texts from PoB itself stay as they are);
     `ingame.py` (numbers the player read in game, one JSON file per test in `.state/ingame/` with
     each option's build XML; compares winners; its tools are in `tools/ingame.py`, compare group);
