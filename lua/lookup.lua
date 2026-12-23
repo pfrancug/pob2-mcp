@@ -5,12 +5,12 @@
 -- main.uniqueDB, data.itemMods, the tree of the open build).
 --
 -- Loaded by bridge.lua, which passes its handler table in:
---   dofile(".../lua/lookup.lua")(handlers)
+--   dofile(".../lua/lookup.lua")(handlers, shared)
 -- Commands: look_gems | look_gem | look_uniques | look_mods | look_passives |
 --           look_path | look_route | look_anoints | look_spares | look_crafts | look_spectres | look_spectre | look_config | look_quests | look_weapon_set | look_warnings | look_breakdown | set_list | set_switch | code_encode | code_decode | code_site
 ------------------------------------------------------------------------------
 
-return function(handlers)
+return function(handlers, shared)
 
 local function lower(s) return tostring(s or ""):lower() end
 
@@ -1014,6 +1014,9 @@ end
 -- hovered (formula lines, per-source tables, the modifiers with where they come
 -- from). PoB's own CalcBreakdownControl builds the tables, on a private instance,
 -- so the Calcs tab on screen is untouched; nothing is computed here.
+-- The rows are read from PoB's main calculation (mainEnv, the one behind the sidebar and
+-- its hover breakdowns), not from the Calcs tab's own one, which follows the skill picked
+-- in that tab. Another skill is explained on a hidden copy where it is the main skill.
 
 local breakdownControl
 
@@ -1038,6 +1041,130 @@ local function cellSources(colData)
   return names
 end
 
+-- How a Calcs-tab cell relates to a stat (`wanted`: lower case, no spaces), best first.
+-- "MainHand.CritChance" counts as CritChance, just below a cell without a hand.
+local MATCH_KINDS = { [6] = "shows", [5] = "shows", [4] = "breakdown", [3] = "modifiers", [1] = "enemy modifiers" }
+
+local function statScore(colData, wanted)
+  if wanted == "" then return 0 end
+  local function same(name, full, perHand)
+    name = lower(name)
+    if name == wanted then return full end
+    return name:match("%.(%a+)$") == wanted and perHand or 0
+  end
+  local score = 0
+  for _, ref in ipairs(outputRefs(colData.format)) do score = math.max(score, same(ref, 6, 5)) end
+  for _, entry in ipairs(colData) do
+    if type(entry) == "table" then
+      if entry.breakdown then score = math.max(score, same(entry.breakdown, 4, 4)) end
+      local names = type(entry.modName) == "table" and entry.modName or { entry.modName }
+      -- modifiers on the enemy: the enemy's own crit chance is not the player's
+      local value = entry.enemy and 1 or 3
+      for _, name in ipairs(names) do score = math.max(score, same(name, value, 0)) end
+    end
+  end
+  return score
+end
+
+local function effectName(skill)
+  local effect = skill and skill.activeEffect
+  return effect and effect.grantedEffect and effect.grantedEffect.name or nil
+end
+
+-- The names of a socket group's active skills, in PoB's order. PoB lists them only for
+-- groups it calculated (switched on, same weapon set); for the others the gems tell.
+local function groupSkills(group)
+  local names = {}
+  for _, skill in ipairs(group.displaySkillList or {}) do names[#names + 1] = effectName(skill) end
+  if #names == 0 then
+    for _, gem in ipairs(group.gemList or {}) do
+      local effect = gem.gemData and gem.gemData.grantedEffect or gem.grantedEffect
+      if effect and not effect.support then names[#names + 1] = effect.name end
+    end
+  end
+  return names
+end
+
+-- The socket group and skill a caller means: by name, by group number, or both. An exact
+-- name wins over a part of one, then the sidebar's group, then groups that are switched on.
+-- Returns the group number, the skill's name, its place in the group and the other groups
+-- that have the same skill.
+local function pickSkill(groups, mainGroup, wantedSkill, wantedGroup)
+  if wantedGroup and not groups[wantedGroup] then
+    error("there is no skill group " .. tostring(wantedGroup) .. "; the build has " .. #groups, 0)
+  end
+  local wanted = lower(wantedSkill)
+  local best, found, known = nil, {}, {}
+  for i, group in ipairs(groups) do
+    if not wantedGroup or i == wantedGroup then
+      for place, name in ipairs(groupSkills(group)) do
+        local label = i .. ": " .. name
+        if known[#known] ~= label then known[#known + 1] = label end
+        local score = 0
+        if wanted == "" then
+          score = place == (group.mainActiveSkill or 1) and 100 or 10
+        elseif lower(name) == wanted then
+          score = 100
+        elseif lower(name):find(wanted, 1, true) then
+          score = 10
+        end
+        if score > 0 then
+          if i == mainGroup then score = score + 2 end
+          if group.enabled ~= false then score = score + 1 end
+          local entry = { group = i, name = name, place = place, score = score }
+          found[#found + 1] = entry
+          if not best or score > best.score then best = entry end
+        end
+      end
+    end
+  end
+  if not best then
+    error("the build has no skill " .. (wanted ~= "" and "'" .. tostring(wantedSkill) .. "'" or "")
+          .. (wantedGroup and " in group " .. wantedGroup or "") .. "; its skills (group: skill) are "
+          .. (#known > 0 and table.concat(known, ", ") or "none"), 0)
+  end
+  local others = {}
+  for _, entry in ipairs(found) do
+    if entry.name == best.name and entry.group ~= best.group and others[#others] ~= entry.group then
+      others[#others + 1] = entry.group
+    end
+  end
+  return best.group, best.name, best.place, others
+end
+
+-- A hidden copy of the open build with the given skill as its main skill, calculated by
+-- PoB. The caller puts the visible build back (shared.restore) when done with it.
+local function hiddenWithMainSkill(groupIndex, name, place)
+  local bm = LoadModule("Modules/Build")
+  local ok, err = pcall(bm.Init, bm, false, "pob2-mcp-explain", handlers.read({}).xml)
+  if not ok then error("PoB could not load a copy of this build: " .. tostring(err), 0) end
+  local group = bm.skillsTab and bm.skillsTab.socketGroupList[groupIndex]
+  if not group then error("PoB's copy of this build has no skill group " .. groupIndex, 0) end
+  local fullCalc = shared.fullCalc or function(b) b.calcsTab:BuildOutput() end
+  bm.mainSocketGroup = groupIndex
+  group.mainActiveSkill = place
+  bm.calcsTab.input.skill_number = groupIndex
+  group.mainActiveSkillCalcs = place
+  fullCalc(bm)
+  local function current() return effectName(bm.calcsTab.mainEnv.player.mainSkill) end
+  if current() ~= name then
+    -- the place came from the gems (a group PoB had not calculated yet): look again
+    for i, skill in ipairs(group.displaySkillList or {}) do
+      if effectName(skill) == name then
+        group.mainActiveSkill = i
+        group.mainActiveSkillCalcs = i
+        fullCalc(bm)
+        break
+      end
+    end
+  end
+  if current() ~= name then
+    error("PoB does not calculate " .. name .. " in group " .. groupIndex .. " (it uses "
+          .. tostring(current()) .. " instead)", 0)
+  end
+  return bm
+end
+
 local function cellText(value)
   if type(value) == "number" then
     if value ~= value or value == math.huge or value == -math.huge then return tostring(value) end
@@ -1050,11 +1177,13 @@ local function cellText(value)
 end
 
 -- The sections PoB's breakdown control built for one Calcs-tab cell, as plain data.
-local function readBreakdown(calcsTab, colData, forceActor, maxRows)
-  if not breakdownControl or breakdownControl.calcsTab ~= calcsTab then
+local function readBreakdown(calcsTab, envName, colData, forceActor, maxRows)
+  if not breakdownControl then
     breakdownControl = new("CalcBreakdownControl"):CalcBreakdownControl(calcsTab)
     breakdownControl.clearDisplayFunc = function() end
   end
+  breakdownControl.calcsTab = calcsTab
+  breakdownControl.envName = envName
   breakdownControl.sourceData = nil
   breakdownControl:SetBreakdownData(colData, false, forceActor)
   local parts = {}
@@ -1086,17 +1215,17 @@ local function readBreakdown(calcsTab, colData, forceActor, maxRows)
   return parts
 end
 
-function handlers.look_breakdown(req)
-  local bm = buildMode()
-  local calcsTab = bm and bm.calcsTab
-  if not calcsTab or not calcsTab.calcsEnv then error("no build is open in PoB", 0) end
-  local env = calcsTab.calcsEnv
+-- The breakdown of one stat for the main skill of `calcsTab`'s build.
+local function explain(calcsTab, req)
+  local env = calcsTab.mainEnv
   local minion = req.minion and true or false
-  if minion and not env.minion then error("the skill shown in PoB's Calcs tab has no minion", 0) end
+  if minion and not env.minion then
+    error((effectName(env.player.mainSkill) or "the main skill") .. " has no minion", 0)
+  end
   local actor = minion and env.minion or env.player
   local forceActor = minion and "minion" or "player"
   local stat = tostring(req.stat or "")
-  local wanted = lower(stat)
+  local wanted = lower(stat):gsub("%s", "")
   local limit = limitOf(req, 6)
   local maxRows = tonumber(req.max_rows) or 40
 
@@ -1111,17 +1240,9 @@ function handlers.look_breakdown(req)
             for _, colData in ipairs(rowData) do
               if type(colData) == "table" and colData.format then
                 order = order + 1
-                local score = 0
-                if wanted ~= "" then
-                  for _, ref in ipairs(outputRefs(colData.format)) do
-                    if lower(ref) == wanted then score = math.max(score, 3) end
-                  end
-                  for _, name in ipairs(cellSources(colData)) do
-                    if lower(name) == wanted then score = math.max(score, 2) end
-                  end
-                end
                 cells[#cells + 1] = { section = group, subsection = plain(subSec.label), row = plain(rowData.label),
-                                      colData = colData, calcSection = section, score = score, order = order }
+                                      colData = colData, calcSection = section,
+                                      score = statScore(colData, wanted), order = order }
               end
             end
           end
@@ -1130,11 +1251,15 @@ function handlers.look_breakdown(req)
     end
   end
 
-  local picked, exact = {}, false
+  -- `exact`: a row shows the stat itself or its breakdown, not only modifiers of that name.
+  -- Rows that only read it on the enemy are left out when there is a better one.
+  local picked, best = {}, 0
+  for _, cell in ipairs(cells) do best = math.max(best, cell.score) end
+  local exact = best >= 4
   for _, cell in ipairs(cells) do
-    if cell.score > 0 then picked[#picked + 1] = cell; exact = true end
+    if cell.score > 0 and (cell.score > 1 or best == 1) then picked[#picked + 1] = cell end
   end
-  if not exact and wanted ~= "" then
+  if #picked == 0 and wanted ~= "" then
     for _, cell in ipairs(cells) do
       if matches(stat, cell.section, cell.subsection, cell.row) then picked[#picked + 1] = cell end
     end
@@ -1144,23 +1269,20 @@ function handlers.look_breakdown(req)
     return a.order < b.order
   end)
 
-  local function skillOf(who)
-    local skill = who and who.mainSkill
-    local effect = skill and skill.activeEffect
-    return effect and effect.grantedEffect and effect.grantedEffect.name or nil
-  end
-  local mainEnv = calcsTab.mainEnv
-  local result = { stat = stat, actor = forceActor, calcs_skill = skillOf(env.player),
-                   main_skill = mainEnv and skillOf(mainEnv.player) or nil, total = #picked,
+  local result = { stat = stat, actor = forceActor, skill = effectName(env.player.mainSkill), total = #picked,
                    exact = exact, rows = {} }
   if type(actor.output[stat]) == "number" then result.value = actor.output[stat] end
   for i, cell in ipairs(picked) do
     if i > limit then break end
-    local ok, shown = pcall(cell.calcSection.FormatStr, cell.calcSection, cell.colData.format, actor, cell.colData)
-    local ok2, parts = pcall(readBreakdown, calcsTab, cell.colData, forceActor, maxRows)
+    -- PoB lists the active buffs, combat buffs and curses only in the Calcs tab's own calculation
+    local envName = cell.calcSection.id == "SkillSelect" and "calcsEnv" or "mainEnv"
+    local rowActor = calcsTab[envName][forceActor] or actor
+    local ok, shown = pcall(cell.calcSection.FormatStr, cell.calcSection, cell.colData.format, rowActor, cell.colData)
+    local ok2, parts = pcall(readBreakdown, calcsTab, envName, cell.colData, forceActor, maxRows)
     result.rows[#result.rows + 1] = {
       section = cell.section, subsection = cell.subsection ~= cell.section and cell.subsection or nil,
-      row = cell.row, shows = ok and cellText(shown) or nil, stats = outputRefs(cell.colData.format),
+      row = cell.row, match = MATCH_KINDS[cell.score] or "label",
+      shows = ok and cellText(shown) or nil, stats = outputRefs(cell.colData.format),
       sources = cellSources(cell.colData), breakdown = ok2 and parts or nil,
       breakdown_error = not ok2 and tostring(parts) or nil,
     }
@@ -1175,6 +1297,43 @@ function handlers.look_breakdown(req)
     end
     result.available = rows
   end
+  return result
+end
+
+--   req.skill: the skill to explain (a name or part of one); req.group: its group number.
+--   Without either, the sidebar's main skill.
+function handlers.look_breakdown(req)
+  local visible = buildMode()
+  local calcsTab = visible and visible.calcsTab
+  if not calcsTab or not calcsTab.mainEnv then error("no build is open in PoB", 0) end
+  local mainSkill, mainGroup = effectName(calcsTab.mainEnv.player.mainSkill), visible.mainSocketGroup
+  local wantedGroup = tonumber(req.group)
+  if wantedGroup == 0 then wantedGroup = nil end
+
+  local groupIndex, name, place, others = mainGroup, mainSkill, nil, nil
+  if wantedGroup or tostring(req.skill or "") ~= "" then
+    groupIndex, name, place, others = pickSkill(visible.skillsTab.socketGroupList, mainGroup, req.skill, wantedGroup)
+  end
+  local result
+  if groupIndex == mainGroup and name == mainSkill then
+    result = explain(calcsTab, req)
+  else
+    local ok, answer = pcall(function()
+      return explain(hiddenWithMainSkill(groupIndex, name, place).calcsTab, req)
+    end)
+    if breakdownControl then
+      -- do not keep the hidden copy alive
+      breakdownControl:SetBreakdownData()
+      breakdownControl.sectionList = {}
+      breakdownControl.calcsTab = calcsTab
+    end
+    shared.restore(visible)
+    if not ok then error(answer, 0) end
+    result = answer
+  end
+  result.group = groupIndex
+  result.main_skill, result.main_group = mainSkill, mainGroup
+  if others and #others > 0 then result.same_skill_in_groups = others end
   return result
 end
 
