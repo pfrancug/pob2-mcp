@@ -301,6 +301,16 @@ def _keep_pristine(pristine: str, version_label: Optional[str]) -> Path:
     return target
 
 
+def _keep_version(directory: Path) -> None:
+    """Keep this PoB version's data for `compare_pob_versions`; the hooks work without it."""
+    from . import pob_versions  # it imports this module
+
+    try:
+        pob_versions.keep(directory)
+    except (OSError, ValueError):
+        pass
+
+
 # ---------------------------------------------------------------------------
 # commands
 # ---------------------------------------------------------------------------
@@ -407,6 +417,7 @@ def inject(directory: Optional[Path] = None) -> Dict[str, Any]:
         path.write_text(patched, encoding="utf-8", newline="")
     installed = installed_version(directory)
     _keep_pristine(stripped, installed["version"])
+    _keep_version(directory)
     state = _read_state()
     state.update({"pob_version": installed["version"], "pob_branch": installed["branch"], "hooks": True,
                   "main_lua_sha": _sha(patched), "applied_at": time.strftime("%Y-%m-%dT%H:%M:%S")})

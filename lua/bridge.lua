@@ -1832,12 +1832,14 @@ end
 -- lua/plan.lua (wi_links, wi_steps, wi_gem_groups, lvl_check, party_export: leveling
 -- plans, the gem group limit and party play), which uses the what-if helpers below;
 -- lua/checks.lua says what PoB flags about a hidden build (shared.flags);
--- lua/skills.lua lists the choices PoB offers for a skill (skill_options, skill_monster).
+-- lua/skills.lua lists the choices PoB offers for a skill (skill_options, skill_monster);
+-- lua/versions.lua compares the data files of two PoB versions (ver_diff).
 M.shared = { session = wiSession, pick = pickFields, restore = restoreVisible, buildMode = buildMode,
-             hidden = hiddenBuild, calculator = wiCalculator, gemLevel = wiGemLevel, fullCalc = wiFullCalc }
+             hidden = hiddenBuild, calculator = wiCalculator, gemLevel = wiGemLevel, fullCalc = wiFullCalc,
+             jobs = M.jobHandlers, yieldIfDue = function() M.yieldIfDue() end }
 do
   local errors = {}
-  for _, name in ipairs({ "checks.lua", "lookup.lua", "character.lua", "plan.lua", "skills.lua" }) do
+  for _, name in ipairs({ "checks.lua", "lookup.lua", "character.lua", "plan.lua", "skills.lua", "versions.lua" }) do
     local loaded, add = pcall(dofile, M.luaDir .. name)
     if loaded and type(add) == "function" then
       add(handlers, M.shared)

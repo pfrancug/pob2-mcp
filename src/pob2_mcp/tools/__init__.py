@@ -16,6 +16,7 @@ from . import game_data
 from . import ingame
 from . import party
 from . import planner
+from . import versions
 
 __all__ = ["common", "setup", "changes", "build", "sets", "evaluate", "compare", "rankings", "optimise", "solve",
-           "checks", "game_data", "ingame", "party", "planner"]
+           "checks", "game_data", "ingame", "party", "planner", "versions"]

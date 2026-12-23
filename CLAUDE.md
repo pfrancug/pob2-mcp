@@ -140,6 +140,12 @@ Targets Path of Building for Path of Exile 2 ("Path of Building 2", 0.27+) and P
     each option's build XML; compares winners; its tools are in `tools/ingame.py`, compare group);
     `party.py` (the Party tab's
     `<ImportedBuffs>` text, written verbatim).
+  * `pob_versions.py` (`remember_builds`, `compare_pob_versions`; tools in `tools/versions.py`,
+    compare group): `inject` keeps each PoB version's data files in `.state/pob-versions/<version>.zip`,
+    because an update overwrites them; `<version>.builds.json` holds remembered builds (XML and PoB's
+    numbers). `lua/versions.lua` (`ver_diff`, a frame-sliced job) runs both versions' data files in an
+    empty environment with stand-ins for `mod`, `flag`, `skill`, `SkillType`, ... and compares record by
+    record. A data file that uses a new global lands in `could_not_compare`: add a stand-in to `newSide`.
   * `diagnostics.py`: text notes, never numbers. `EFFECTS` is the table of what PoB does not
     count, each row with its source, checked with PoB `CHECKED_WITH`: re-check it after a PoB
     update. `notes(xml, result)` gives a tool's `not_modelled` and `damage_notes` (`get_stats`
