@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `optimize_tree` and `optimize_build` counted unspent passive points against level 100, so a level 94 character seemed to have 6 more points than it does. They now count the points at the build's character level. Needs bridge 1.30.
 - `gem_info` showed a skill's types as "true" instead of their names.
 - Normal and magic items showed "Unique ID: …" as their base.
+- `diff_builds` called two builds identical when only their pick-one quest rewards differed.
 
 ## [0.8.2] - 2026-12-20
 

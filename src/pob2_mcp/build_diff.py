@@ -73,6 +73,12 @@ def _passives(a: Build, b: Build, names: Optional[Dict[int, Dict[str, Any]]]) ->
     out: Dict[str, Any] = {"points_a": len(nodes_a), "points_b": len(nodes_b),
                            "only_in_a": [label(n) for n in only_a],
                            "only_in_b": [label(n) for n in only_b]}
+    # pick-one rewards: the same passive can be taken in both builds with another option
+    pick_a, pick_b = a.tree.variant_choices(), b.tree.variant_choices()
+    picks = [{**label(n), "a_effect_id": pick_a.get(n), "b_effect_id": pick_b.get(n)}
+             for n in sorted(set(pick_a) | set(pick_b)) if pick_a.get(n) != pick_b.get(n)]
+    if picks:
+        out["reward_choices"] = picks
     mast_a, mast_b = a.tree.masteries, b.tree.masteries
     if mast_a != mast_b:
         out["masteries"] = {"a": {str(k): v for k, v in mast_a.items()},
@@ -157,7 +163,8 @@ def describe_diff(a: Build, b: Build, names: Optional[Dict[int, Dict[str, Any]]]
     for key, value in (("items", _items(a, b)), ("passives", _passives(a, b, names)),
                        ("gems", _gems(a, b)), ("config", _config(a, b))):
         if key == "passives":
-            if value["only_in_a"] or value["only_in_b"] or "masteries" in value or "tree_version" in value:
+            if (value["only_in_a"] or value["only_in_b"]
+                    or {"masteries", "tree_version", "reward_choices"} & set(value)):
                 out[key] = value
         elif value:
             out[key] = value
