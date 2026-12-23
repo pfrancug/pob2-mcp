@@ -78,6 +78,10 @@ Targets Path of Building for Path of Exile 2 ("Path of Building 2", 0.27+) and P
     `.build` export and Import tab functions), and `lua/skills.lua` (`skill_options`,
     `skill_monster`: the choices PoB offers for a skill). PoB counts gems in a global
     table (`GlobalGemAssignments`), so `countGems` runs before each such calculation.
+  * `lookup.lua` loads `lua/tabs.lua` (`power_report`: the Compare tab's `ComparePowerBuilder` on a
+    hidden copy; `look_bosses`: boss skill presets and the enemy values PoB fills in;
+    `look_crafting`: essences, liquid emotions, runeforging). `look_breakdown` takes `buff_mode`,
+    the Calcs tab's mode, on a hidden copy.
 * **PoB 0.27 specifics.** Quest rewards are tree nodes (`isQuestReward`, `isFreeAllocate`:
   free, standing alone); they are left out of `wi_tree` and stay fixed in `wi_links`. Seven
   are pick-one (`isMultipleChoiceVariant`), saved as `<Overrides><VariantOverride>` and
