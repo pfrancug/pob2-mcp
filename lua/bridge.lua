@@ -27,7 +27,7 @@
 local M = {
   host = "127.0.0.1",
   port = 49571,
-  version = "1.29",
+  version = "1.30",
   clients = {},
   enabled = true,
   projectDir = "",
@@ -690,7 +690,8 @@ local function wiGemLevel(bm, gemData, cap)
 end
 
 -- Passive points as PoB's own top bar counts them (Build.lua EstimatePlayerProgress):
--- normal points used / available (quest points included), weapon-set points.
+-- normal points used / available at level 100 (quest points included), the points the
+-- character has at its level (normal_level_max), weapon-set points.
 local function wiPoints(bm)
   local used, ascUsed, _, _, w1, w2, w3 = bm.spec:CountAllocNodes()
   local ws = { w1 or 0, w2 or 0, w3 or 0 }
@@ -700,7 +701,15 @@ local function wiPoints(bm)
   for set = 1, count do shared = shared + ws[set] end
   local out = bm.calcsTab.mainOutput or {}
   local maxSets = bm.maxWeaponSets or 0
-  return { normal_used = used - shared, normal_max = 99 + maxSets + (out.ExtraPoints or 0),
+  local extra = out.ExtraPoints or 0
+  local normalMax = 99 + maxSets + extra
+  -- PoB's top bar compares against level 100; the points the character has now are
+  -- one per level after the first plus every quest point (PoB assumes all of them).
+  local acts = bm.acts or {}
+  local quest = (acts[bm.maxActs or #acts] or {}).questPoints or maxSets
+  local level = math.max(1, math.min(100, tonumber(bm.characterLevel) or 100))
+  local levelMax = math.min(normalMax, level - 1 + quest + extra)
+  return { normal_used = used - shared, normal_max = normalMax, normal_level_max = levelMax,
            weapon_set_used = { ws[1], ws[2], ws[3] }, weapon_set_max = maxSets + (out.PassivePointsToWeaponSetPoints or 0),
            ascendancy_used = ascUsed, ascendancy_max = 8 }
 end

@@ -46,7 +46,8 @@ class WhatIf:
         #: numbers PoB's first calculation of the freshly loaded build had different from
         #: the second (the baseline): ``{field: [first, second]}``, empty when none
         self.baseline_gap: dict[str, list[float]] = reply.get("baseline_gap") or {}
-        #: PoB's own point accounting: normal_used/normal_max (quest points included),
+        #: PoB's own point accounting: normal_used/normal_max (level 100, quest points included),
+        #: normal_level_max (at the build's level, bridge 1.30+),
         #: weapon_set_used/weapon_set_max, ascendancy_used/ascendancy_max
         self.points: dict = reply.get("points") or {}
         self.groups: list[dict[str, Any]] = reply.get("groups") or []

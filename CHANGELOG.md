@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `optimize_tree` and `optimize_build` counted unspent passive points against level 100, so a level 94 character seemed to have 6 more points than it does. They now count the points at the build's character level. Needs bridge 1.30.
+
 ## [0.8.2] - 2026-12-20
 
 ### Changed

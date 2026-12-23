@@ -237,3 +237,14 @@ def test_optimize_tree_checks_its_arguments_before_reaching_pob():
     assert "max_path_cost" in server.optimize_tree(max_path_cost=0)["error"]
     assert "unknown passive type" in server.optimize_tree(types=["Wheel"])["error"]
     assert "goals" in server.optimize_tree(goals={"CombinedDPS": 0})["error"]
+
+
+def test_unspent_points_uses_character_level():
+    # level 94: 93 + 24 quest points = 117 available, PoB's level-100 ceiling is 123
+    pts = {"normal_used": 113, "normal_max": 123, "normal_level_max": 117}
+    assert tree_opt.unspent_points(pts) == 4
+
+
+def test_unspent_points_old_bridge_falls_back_to_level_100():
+    assert tree_opt.unspent_points({"normal_used": 113, "normal_max": 123}) == 10
+    assert tree_opt.unspent_points({"normal_used": 130, "normal_level_max": 117}) == 0

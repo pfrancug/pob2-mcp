@@ -1757,7 +1757,7 @@ def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
                 objective.check(base)
                 tree = tree_opt.resolve(wi, settings)
                 pts = tree.get("points") or wi.points or {}
-                unspent = max(0, int(pts.get("normal_max", 0)) - int(pts.get("normal_used", 0)))
+                unspent = tree_opt.unspent_points(pts)
                 settings.budget = unspent if points is None else int(points)
                 original = [int(a["id"]) for a in tree.get("allocated") or []]
                 names = {int(a["id"]): a.get("name") for a in tree.get("allocated") or []}
@@ -2120,7 +2120,7 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
                 objective.check(base)
                 tree = tree_opt.resolve(wi, tree_settings)
                 pts = tree.get("points") or wi.points or {}
-                unspent = max(0, int(pts.get("normal_max", 0)) - int(pts.get("normal_used", 0)))
+                unspent = tree_opt.unspent_points(pts)
                 tree_settings.budget = unspent if points is None else int(points)
                 original = [int(a["id"]) for a in tree.get("allocated") or []]
                 names = {int(a["id"]): a.get("name") for a in tree.get("allocated") or []}

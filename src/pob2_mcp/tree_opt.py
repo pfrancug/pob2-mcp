@@ -75,6 +75,16 @@ class Settings:
         return self.deadline is not None and time.monotonic() > self.deadline
 
 
+def unspent_points(points: Mapping[str, Any]) -> int:
+    """Passive points the character has but has not allocated, from the bridge's point
+    accounting. ``normal_level_max`` counts the points at the build's character level
+    (bridge 1.30+); an older bridge only gives ``normal_max``, PoB's level 100 ceiling."""
+    available = points.get("normal_level_max")
+    if available is None:
+        available = points.get("normal_max", 0)
+    return max(0, int(available or 0) - int(points.get("normal_used", 0) or 0))
+
+
 def resolve(wi: Any, settings: Settings) -> Dict[str, Any]:
     """Turn `avoid` and `keep` names or ids into node ids (every passive of that name).
     Returns the session's tree with the original allocation and points."""
