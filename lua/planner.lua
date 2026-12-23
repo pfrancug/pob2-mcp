@@ -121,6 +121,31 @@ local function notInFile(bm, spec)
   return { tree_jewels = #jewels > 0 and jewels or nil, pick_one_choices = #choices > 0 and names(choices) or nil }
 end
 
+-- The file says which attribute an Attribute passive gives only as a note ("Allocate
+-- Intelligence"). PoB's import looks that word up in lower case, finds nothing and takes
+-- Strength, so set the noted attribute afterwards with PoB's own functions.
+local function setAttributes(spec, passives)
+  local ids, count = spec.tree.nodeIdByStringId or {}, 0
+  for _, passive in ipairs(passives) do
+    local id = type(passive) == "table" and ids[passive.id]
+    local note = id and type(passive.additional_text) == "string" and passive.additional_text
+    -- notes marked by colour are read right by PoB itself
+    if note and spec.allocNodes[id] and not note:match("<rgb%(") then
+      local lower = note:lower()
+      local word = lower:match("strength") or lower:match("dexterity") or lower:match("intelligence")
+      local name = word and word:sub(1, 1):upper() .. word:sub(2)
+      local index = name and spec:GetAttributeIndexForNodeId(id, name) or 0
+      if index > 0 then
+        spec:SwitchAttributeNode(id, index)
+        if spec.hashOverrides[id] then spec:ReplaceNode(spec.nodes[id], spec.hashOverrides[id]) end
+        if spec.nodeNotes and spec.nodeNotes[id] == "Allocate " .. name then spec.nodeNotes[id] = nil end
+        count = count + 1
+      end
+    end
+  end
+  return count
+end
+
 -- What a written file holds, read back with PoB's own reader.
 local function summary(Export, path)
   local t = Export.ReadFile(path)
@@ -220,7 +245,10 @@ function handlers.planner_import(req)
   local popup = rawget(main, "OpenMessagePopup")
   main.OpenMessagePopup = function(_, title, text) notes[#notes + 1] = plain(title) .. ": " .. plain(text) end
   local ok, failure = pcall(function()
-    if req.tree then bm.importTab:ImportBuildPlannerTree(path) end
+    if req.tree then
+      bm.importTab:ImportBuildPlannerTree(path)
+      setAttributes(bm.treeTab.specList[bm.treeTab.activeSpec], content.passives)
+    end
     if req.skills then bm.importTab:ImportBuildPlannerSkills(path) end
   end)
   main.OpenMessagePopup = popup

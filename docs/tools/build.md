@@ -163,6 +163,9 @@ different numbers:
   quality, without Full DPS marks;
 - items are only notes, and an Attribute passive that has its own note loses its attribute.
 
+Attribute passives keep their Strength, Dexterity or Intelligence: PoB's own import button
+gives them all Strength, and `import_planner` sets what the file names afterwards.
+
 | Tool | Does |
 |---|---|
 | `list_planner_files(folder="")` | The `.build` files there, with their full paths. |
