@@ -203,6 +203,12 @@ def _advice_gaps(out: Dict[str, Any]) -> List[Dict[str, Any]]:
                           if moves else "PoB shows this as a problem; closing it moves no other headline stat")
         else:
             row["why"] = "PoB shows this as a problem"
+        for key, name in (("drop_groups", "switch_off"), ("drop", "switch_off")):
+            if gap.get(key):
+                row[name] = [{"group": d["group"], "gems": d["gems"]} for d in gap[key][:3]]
+        if gap.get("drop_any"):
+            row["switch_off_any"] = {"pick": gap["drop_any"]["pick"],
+                                     "of": [{"group": d["group"], "gems": d["gems"]} for d in gap["drop_any"]["of"]]}
         passives = gap.get("passives") or []
         if passives:
             best = passives[0]
