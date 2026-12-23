@@ -121,6 +121,8 @@ Targets Path of Building for Path of Exile 2 ("Path of Building 2", 0.27+) and P
     later runs ban earlier runs' biggest swap); `level_plan.py` (`leveling_plan`: peel the
     finished tree by least loss per point, reverse it); `item_labels.py` (puts `{tags:}`/`{range:}` that item text lost back, for `edit_build`
     items and `evaluate_many` trials only: texts from PoB itself stay as they are);
+    `ingame.py` (numbers the player read in game, one JSON file per test in `.state/ingame/` with
+    each option's build XML; compares winners; its tools are in `tools/ingame.py`, compare group);
     `party.py` (the Party tab's
     `<ImportedBuffs>` text, written verbatim).
   * `diagnostics.py`: text notes, never numbers. `EFFECTS` is the table of what PoB does not

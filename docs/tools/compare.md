@@ -76,3 +76,39 @@ too.
 | `evaluate_scenarios(scenarios=None, fields=None)` | The build measured against different enemies, side by side. Default: PoB's enemy presets `mapping` (not a boss), `boss`, `pinnacle` and `uber`. A scenario can be any `{"var": value}` set of Configuration options (checked like `set_config`). Returns the stats per scenario and how each differs from the first (`vs_first`). The build and its configuration are not changed. |
 | `audit_config(limit=80)` | What the Configuration tab assumes: every option that differs from PoB's default (value and default, grouped by section) and the enemy options with the value PoB applies, so a number is not read without knowing what it was measured against. |
 | `analyze_build(metric="CombinedDPS", top=3, config=None)` | One-call report on the open build from `build_warnings`, `fix_gaps`, `rank_items`, `rank_allocated` and `evaluate_scenarios`, condensed, with PoB's own numbers only. `warnings`: PoB's red-badge lines and what is below its cap. `gaps`: each problem with what closes it (`fix_with_gear`: the smallest modifier an item or rune must add; `fix_with_passives`: the best unallocated path, whether it closes the gap and what else it moves) and a `why`. `weakest_items` and `wasted_passives`: the `top` equipped items and allocated passives worth least, ranked by damage (`metric`) and `TotalEHP` weighted equally (`worth` is that score), re-checked with PoB's full calculation, each with a `why` (what the build changes by without it, or that nothing PoB reports changes, so the point is wasted). `scenarios`: `metric` and TotalEHP against PoB's mapping, boss, pinnacle and uber enemies. A part PoB cannot answer is listed under `could_not_answer` with the reason. The open build is not changed; about 20 to 40 s. |
+
+## In-game results (no build is touched)
+
+Numbers you read in the game, stored beside PoB's for the same choice, so a change PoB likes
+but the game does not is not recommended twice. They are kept on your computer, in
+pob2-mcp's own state folder.
+
+| Tool | Does |
+|---|---|
+| `record_ingame(test, options, stat="", skill="", note="", less_is_better=None, expected_build="")` | Stores what you read in game for each option of a choice, with PoB's full calculation of the same build beside it, and says whether both pick the same winner. `test` names the choice (`"sceptre rune"`); calling again with that name adds options, and an option of the same name is replaced. `stat` is the PoB stat to put beside your number (default `CombinedDPS`), `skill` the skill it belongs to when it is not the main skill; both stay the same for the whole test. `less_is_better` is for costs and the like. If PoB cannot calculate an option, nothing is stored. |
+| `ingame_results(test="", only_disagreements=false, recalculate=false, tolerance_percent=1)` | The stored tests, latest first, or one by name. `disagreements` lists those where PoB picks another winner than the game or sees no difference. `recalculate` has PoB calculate each option again from the build kept with it, for example after a PoB update; `pob_before` shows a number that moved. Options within `tolerance_percent` of the best count as equal. |
+| `delete_ingame(test, option="", confirm=false)` | Deletes a stored test, or one option of it. Cannot be undone, so it needs `confirm=true`. |
+
+`options` is `{"option name": {...}}`; the first one recorded is what the others are compared with:
+
+| Key | Meaning |
+|---|---|
+| `in_game` | The number you read in game, such as `514000`. Required. |
+| `build` | The build you read it on: `"open"` (default) or a path in PoB's build folder. |
+| `changes` | What the option changes on that build ([change shapes](build.md#change-shapes-for-edit_build-and-compare_changes)). Leave it out when the build already is that option. |
+| `support` | A support build's path in PoB's build folder. Its party effects go into the Party tab first, as `party_apply` does, for a number read on a carry playing with that support. |
+| `note` | Anything worth keeping, such as `"hideout, banners planted"`. |
+
+Each test comes back with the `in_game` and `pob` number per option, the percent change of each
+from the first option, `best_in_game`, `best_in_pob`, a `summary` in plain words and a `verdict`:
+
+| Verdict | Meaning |
+|---|---|
+| `agree` | PoB and the game pick the same option. |
+| `disagree` | They pick different options. |
+| `pob_sees_no_difference` | The game has a winner, PoB's numbers are equal: PoB may not count the effect. |
+| `no_difference_in_game` | The in-game numbers are equal. |
+| `not_enough` | Fewer than two options have both numbers. |
+
+The two numbers of one option need not match in size, because PoB counts the enemy and the
+game's tooltip does not. Compare the percent changes.
