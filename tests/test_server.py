@@ -944,3 +944,43 @@ def test_weapon_set_trials_reach_the_bridge_as_alloc_mode():
     assert evaluate_tools._lua_trial(None, 1, {"allocate": [5], "weapon_set": 2}) == {"add": [5], "alloc_mode": 2}
     with pytest.raises(ValueError, match="1, 2 or 3"):
         evaluate_tools._lua_trial(None, 1, {"allocate": [5], "weapon_set": 4})
+
+
+class _GemBridge:
+    """PoB's gem data for resolve_gem: two gems."""
+
+    def eval(self, code, **_kwargs):
+        items = [{"name": n, "gem_id": f"Gem/{n}", "variant_id": n, "skill_id": f"{n}Player", "gem_type": "Spell",
+                  "max_level": 20} for n in ("Spark", "Fireball")]
+        return {"total": len(items), "next_index": len(items) + 1, "items": items}
+
+
+@pytest.fixture()
+def gem_bridge(monkeypatch):
+    from pob2_mcp import live_validate
+
+    monkeypatch.setattr(live_validate, "_gem_cache", live_validate._Cache())
+    return _GemBridge()
+
+
+def test_skill_group_changes(minimal_xml, gem_bridge):
+    from pob2_mcp.api import Build
+    from pob2_mcp.live_gems import read_skill_groups
+
+    build = Build.loads(minimal_xml)
+    done = changes_tools._apply_changes(build, [
+        {"type": "add_group", "label": "Clear", "gems": ["Spark"]},
+        {"type": "add_group", "gems": ["Spark", {"name": "Fireball", "level": 12, "enabled": False}], "main": True},
+        {"type": "set_gem", "group": 1, "index": 1, "enabled": "false", "quality": 20},
+        {"type": "set_group", "group": 2, "label": "Boss"},
+        {"type": "add_group", "label": "Empty", "enabled": False},
+        {"type": "remove_group", "group": 1},
+    ], gem_bridge)
+    assert done[1]["added"] == 2 and done[1]["gems"] == ["Spark", "Fireball"] and done[1]["main_group"] == 2
+    assert done[2]["after"] == {"level": 20, "quality": 20, "enabled": False}
+    groups = read_skill_groups(build)
+    assert [(g["label"], g["enabled"], g["main"]) for g in groups["groups"]] == [("Boss", True, True), ("Empty", False, False)]
+    assert [(g["name"], g["level"], g["enabled"]) for g in groups["groups"][0]["gems"]] == [
+        ("Spark", 20, True), ("Fireball", 12, False)]
+    with pytest.raises(ValueError, match="true or false"):
+        changes_tools._apply_changes(build, [{"type": "set_group", "group": 1, "enabled": "maybe"}], gem_bridge)

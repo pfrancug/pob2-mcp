@@ -101,6 +101,15 @@ def edit_build(changes: List[Dict[str, Any]], save: bool = False, expected_build
       {"type": "add_gem", "group": 1, "name": "Martial Tempo", "level": 20, "quality": 0}
       {"type": "replace_gem", "group": 1, "index": 2, "name": "...", "level": 20}
       {"type": "remove_gem", "group": 1, "index": 3}
+      {"type": "set_gem", "group": 1, "index": 3, "enabled": false}: switch a gem on or off,
+          or change its "level" or "quality"
+      {"type": "add_group", "label": "Boss", "gems": ["Spark", {"name": "...", "level": 18}]}:
+          a new skill group at the end of the list; optional "enabled" and "main": true
+      {"type": "set_group", "group": 2, "label": "Clear", "enabled": false}: rename a group,
+          switch it on or off
+      {"type": "remove_group", "group": 2}: later groups move up by one, also for the
+          changes that follow in the same list. A group an item or passive grants can only
+          be switched off
       {"type": "main_group", "group": 2}
     Groups and indexes are 1-based (see get_build). save=true also writes the file.
     expected_build: name or path of the build that must be open; refuses if another one is.

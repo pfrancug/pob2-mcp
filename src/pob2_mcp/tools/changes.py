@@ -74,16 +74,56 @@ def _apply_changes(build: Build, changes: List[Dict[str, Any]], bridge: Optional
             options = {"level": change.get("level"), "quality": change.get("quality")}
             if kind == "add_gem":
                 done.append(live_gems.add_gem(build, int(change["group"]), gem, position=change.get("position"),
-                                              **options))
+                                              enabled=_flag(change, "enabled"), **options))
             else:
                 done.append(live_gems.replace_gem(build, int(change["group"]), int(change["index"]), gem,
                                                   **options))
         elif kind == "remove_gem":
             done.append(live_gems.remove_gem(build, int(change["group"]), int(change["index"])))
+        elif kind == "set_gem":
+            done.append(live_gems.set_gem(build, int(change["group"]), int(change["index"]),
+                                          level=change.get("level"), quality=change.get("quality"),
+                                          enabled=_flag(change, "enabled")))
+        elif kind == "add_group":
+            done.append(_add_group(build, change, bridge))
+        elif kind == "remove_group":
+            done.append(live_gems.remove_group(build, int(change["group"])))
+        elif kind == "set_group":
+            done.append(live_gems.set_group(build, int(change["group"]), label=change.get("label"),
+                                            enabled=_flag(change, "enabled")))
         elif kind == "main_group":
             done.append(live_gems.set_main_group(build, int(change["group"])))
         else:
             raise ValueError(f"unknown change type {kind!r}")
+    return done
+
+
+def _flag(change: Dict[str, Any], key: str) -> Optional[bool]:
+    """A change's true/false value, None when it is left out."""
+    value = change.get(key)
+    if value is None or isinstance(value, bool):
+        return value
+    if str(value).strip().lower() in ("true", "false"):
+        return str(value).strip().lower() == "true"
+    raise ValueError(f"{key} must be true or false")
+
+
+def _add_group(build: Build, change: Dict[str, Any], bridge: Optional[common.Bridge]) -> Dict[str, Any]:
+    """Add a skill group with its gems (names, or {"name", "level", "quality", "enabled"})."""
+    gems = change.get("gems") or []
+    if not isinstance(gems, list):
+        raise ValueError('add_group takes gems as a list: ["Spark", {"name": "...", "level": 18}]')
+    if gems and bridge is None:
+        raise ValueError("gem changes need Path of Building running")
+    done = live_gems.create_group(build, change.get("label"), enabled=_flag(change, "enabled") is not False)
+    done["gems"] = []
+    for entry in gems:
+        entry = {"name": entry} if isinstance(entry, str) else entry
+        gem = live_gems.add_gem(build, done["added"], resolve_gem(bridge, entry["name"]), level=entry.get("level"),
+                                quality=entry.get("quality"), enabled=_flag(entry, "enabled"))
+        done["gems"].append(gem["name"])
+    if _flag(change, "main"):
+        done["main_group"] = live_gems.set_main_group(build, done["added"])["new"]
     return done
 
 

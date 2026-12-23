@@ -38,6 +38,8 @@ __all__ = [
     "read_skill_groups",
     "gem_element",
     "create_group",
+    "remove_group",
+    "set_group",
     "add_gem",
     "replace_gem",
     "remove_gem",
@@ -106,7 +108,13 @@ def _groups(build: Build) -> List[etree._Element]:
     active = _active_set(build)
     if active is None:
         return []
-    return [child for child in active if child.tag == "Skill"]
+    return _listed(active)
+
+
+def _listed(skill_set: etree._Element) -> List[etree._Element]:
+    """The groups PoB lists. It also stores, marked removed="true", the settings of groups
+    whose item or passive is gone; those are not in its list and have no index."""
+    return [child for child in skill_set if child.tag == "Skill" and child.get("removed") != "true"]
 
 
 def _group_at(build: Build, group: int) -> etree._Element:
@@ -181,9 +189,7 @@ def read_skill_groups(build: Build) -> Dict[str, Any]:
     sets_payload: List[Dict[str, Any]] = []
     for skill_set in _skill_sets(build):
         groups_payload: List[Dict[str, Any]] = []
-        for group_index, group in enumerate(
-            [child for child in skill_set if child.tag == "Skill"], start=1
-        ):
+        for group_index, group in enumerate(_listed(skill_set), start=1):
             gems = [_gem_dict(gem, position) for position, gem in enumerate(_gems(group), start=1)]
             groups_payload.append(
                 {
@@ -195,6 +201,7 @@ def read_skill_groups(build: Build) -> Dict[str, Any]:
                     "include_in_full_dps": (group.get("includeInFullDPS") or "false") == "true",
                     "gem_count": len(gems),
                     "gems": gems,
+                    **({"source": group.get("source")} if group.get("source") else {}),
                 }
             )
         sets_payload.append(
@@ -251,12 +258,69 @@ def create_group(build: Build, label: Optional[str] = None, *, enabled: bool = T
     for name, default in _SKILL_ATTR_DEFAULTS.items():
         group.set(name, default)
     group.set("enabled", "true" if enabled else "false")
-    groups = [child for child in active if child.tag == "Skill"]
+    groups = _listed(active)
     group.set("label", label if label is not None else f"Group {len(groups) + 1}")
     append_child(active, group)
     _touch(build)
     index = len(groups) + 1
     return {"field": "skill_group", "added": index, "label": group.get("label")}
+
+
+def _granted(group_element: etree._Element) -> bool:
+    """True for a group PoB makes itself from an item, a passive or a default attack."""
+    return bool(group_element.get("source"))
+
+
+def remove_group(build: Build, group: int) -> Dict[str, Any]:
+    """Delete a socket group; the main group and the Calcs tab's group keep pointing at the
+    same skills, as in PoB's own list."""
+    element = _group_at(build, group)
+    if _granted(element):
+        raise EditError(f"skill group {group} comes from an item, a passive or the weapon's default attack, so PoB "
+                        "would put it back; switch it off instead (set_group with enabled false)")
+    left = len(_groups(build)) - 1
+    result = {"field": "skill_group", "removed": int(group), "label": element.get("label") or "",
+              "gems": [gem.get("nameSpec") for gem in _gems(element)]}
+
+    def shifted(index: int) -> int:
+        return max(1, min(index - 1 if index > int(group) else index, left))
+
+    build_element = build.document.ensure_section("Build")
+    main = _int_or_none(build_element.get("mainSocketGroup")) or 1
+    set_attribute(build_element, "mainSocketGroup", str(shifted(main)))
+    calcs = build.document.section("Calcs")
+    for entry in calcs if calcs is not None else ():
+        if entry.tag == "Input" and entry.get("name") == "skill_number":
+            entry.set("number", str(shifted(_int_or_none(entry.get("number")) or 1)))
+    element.getparent().remove(element)
+    if left and main == int(group):
+        result["main_group"] = shifted(main)
+        result["note"] = f"this was the main skill group; group {shifted(main)} is the main one now"
+    _touch(build)
+    return result
+
+
+def set_group(build: Build, group: int, *, label: Optional[str] = None,
+              enabled: Optional[bool] = None) -> Dict[str, Any]:
+    """Rename a socket group or switch it on or off."""
+    if label is None and enabled is None:
+        raise EditError("set_group needs at least one of label, enabled")
+    element = _group_at(build, group)
+
+    def state() -> Dict[str, Any]:
+        return {"label": element.get("label") or "", "enabled": (element.get("enabled") or "true") == "true"}
+
+    before = state()
+    if label is not None:
+        element.set("label", str(label))
+    if enabled is not None:
+        element.set("enabled", "true" if enabled else "false")
+    result = {"field": f"skill_group[{group}]", "before": before, "after": state()}
+    main = _int_or_none(build.document.ensure_section("Build").get("mainSocketGroup")) or 1
+    if enabled is False and main == int(group):
+        result["note"] = "this is the main skill group, which PoB calculates even when it is off; pick another main_group"
+    _touch(build)
+    return result
 
 
 def add_gem(
@@ -336,7 +400,11 @@ def set_gem(
 ) -> Dict[str, Any]:
     if level is None and quality is None and enabled is None:
         raise EditError("set_gem needs at least one of level, quality, enabled")
-    element = _gem_at(_group_at(build, group), index)
+    group_element = _group_at(build, group)
+    element = _gem_at(group_element, index)
+    if _granted(group_element) and int(index) == 1:
+        raise EditError(f"PoB sets the level, quality and state of the skill in group {group} itself, because an item, "
+                        "a passive or a default attack grants it; switch the group off instead (set_group)")
     before = {
         "level": _int_or_none(element.get("level")),
         "quality": _int_or_none(element.get("quality")),

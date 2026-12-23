@@ -43,11 +43,24 @@ of pob2-mcp's hidden copies instead of a build of yours.
 {"type": "add_gem", "group": 1, "name": "Martial Tempo", "level": 20, "quality": 0}
 {"type": "replace_gem", "group": 1, "index": 2, "name": "Lightning Arrow", "level": 20}
 {"type": "remove_gem", "group": 1, "index": 3}
+{"type": "set_gem", "group": 1, "index": 3, "enabled": false}
+{"type": "add_group", "label": "Boss", "gems": ["Spark", {"name": "Martial Tempo", "level": 1}]}
+{"type": "set_group", "group": 2, "label": "Clear", "enabled": false}
+{"type": "remove_group", "group": 2}
 {"type": "main_group", "group": 2}
 ```
 
 Groups and gem indexes are 1-based, as `get_build` lists them. Gem names are resolved
 by PoB's own gem data.
+`set_gem` switches a gem on or off or changes its `level` or `quality`. `add_group` puts a
+new skill group at the end of the list, empty or with `gems` (names, or objects with `name`,
+`level`, `quality` and `enabled`); `"main": true` makes it the main group, `"enabled": false`
+adds it switched off, and `added` in the answer is its number. `set_group` renames a group and
+switches it on or off; PoB still calculates the main group when it is off, and the answer says
+so. `remove_group` deletes a group: the groups after it move up by one, also for the changes
+that follow in the same list, and the main group stays the same skill. A group that comes from
+an item, a passive or the weapon's default attack (`source` in `get_build`) can only be switched
+off, and PoB itself sets the level and quality of its skill.
 `quest_rewards` takes every quest reward passive that gives a single reward (they are free
 and stand alone on the tree); the pick-one rewards (Clan Relics, the Tattoos, Venom
 Draught, ...) come back in `choose_next` with their options. `choose` takes a pick-one
