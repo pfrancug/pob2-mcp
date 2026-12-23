@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - The server instructions say which tool answers which question (reading, judging, trying a change, searching, reaching a target, applying and saving), with the names checked against the registered tools.
+- `leveling_plan` takes `item_sets` (leveling gear from the build's item sets) and `trials` (the levels of the ascendancy trials, two points each). Needs bridge 1.36.
 - `compare_power` runs PoB's Power Report against a saved build; `explain_stat` takes the Calcs tab's `buff_mode`; `find_boss_skills` and `find_crafting` look up boss hits, essences, liquid emotions and runeforging.
 - `remember_builds` stores PoB's numbers for your saved builds, and `compare_pob_versions` lists what a PoB update changed and which of those builds it affects.
 - `edit_build` adds, removes, renames and switches skill groups, switches single gems, picks the spectre or companion, skill part, stages and count, includes a group in Full DPS, and switches flasks and charms. `skill_options` lists what PoB offers for each skill.
@@ -38,7 +39,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - `optimize_tree` and `optimize_build` return only builds Path of Building allows (`already_flagged`, `not_allowed`).
-- `optimize_tree` searches a second time with longer paths (up to 8 points) when `max_path_cost` is not given, and puts the better tree first.
+- `optimize_tree` searches a second time with longer paths (up to 8 points) when `max_path_cost` is not given, and puts the better tree first. It still stops at `max_seconds`.
+- `leveling_plan` gives each checkpoint level its own passive order, measured with that level's gear and gems; every checkpoint is part of the next, so nothing is refunded, and no points are left unspent. Needs bridge 1.36.
 - Rankings always show the full number next to the fast one; the optimisers show `fast_gain`.
 - `open_build`, `new_build` and `import_build` answer once the build is open, or with PoB's reason when it did not open.
 - The default stats of `get_stats` and before/after answers follow PoB's sidebar, with `AverageDamage`.
@@ -50,6 +52,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `import_planner` keeps the attribute the file names on Attribute passives; PoB's own import turns them all into Strength.
 - `find_gems` and `gem_info` call the gem's attribute shares `attribute_percent`, not `requires`: they are not requirement points.
 - `find_mods` returns the text of runes, soul cores and idols, not only their names, and searches it.
+- Removing a passive in a trial now also takes, and names, the weapon-set passives that hang on it. Needs bridge 1.36.
 - Searching or ranking by `FullDPS` never found a gain; it is measured now.
 - A change with infinite damage is no longer ranked first.
 - PoB's gem warnings on the open build could use a hidden copy's gem counts.
