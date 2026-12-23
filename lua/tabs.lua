@@ -221,8 +221,13 @@ local function emotionRows(wanted, rows)
 end
 
 local function runeforgeRows(wanted, rows)
+  -- the crafts are keyed by base name, PoB's bases by id
+  local byName = {}
+  for _, info in pairs(data.itemBases) do
+    if info.name and not info.hidden then byName[info.name] = info end
+  end
   for base, variants in pairs(data.runeforgingCrafts or {}) do
-    local info = data.itemBases[base]
+    local info = byName[base]
     if wanted == "" or (info and typeFits(info.type, wanted)) then
       local names, seen = {}, {}
       for _, variant in ipairs(variants) do
