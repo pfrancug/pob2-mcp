@@ -9,7 +9,7 @@ Ask in plain words. Get answers in Path of Building's own numbers.
 [![Build](https://img.shields.io/github/actions/workflow/status/pfrancug/pob2-mcp/release.yml?style=flat-square&label=build)](https://github.com/pfrancug/pob2-mcp/actions/workflows/release.yml)
 [![Path of Exile 2](https://img.shields.io/badge/Path_of_Exile_2-1.0-a8282a?style=flat-square)](https://pathofexile2.com)
 [![Path of Building 2](https://img.shields.io/badge/Path_of_Building_2-0.27-c97a28?style=flat-square)](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2)
-[![MCP](https://img.shields.io/badge/MCP-73_tools-8a5cf6?style=flat-square)](docs/tools.md)
+[![MCP](https://img.shields.io/badge/MCP-80_tools-8a5cf6?style=flat-square)](docs/tools.md)
 [![Platform: Windows](https://img.shields.io/badge/platform-Windows-0078d4?style=flat-square&logo=windows&logoColor=white)](#quick-start)
 [![Licence: GPL-3.0](https://img.shields.io/badge/licence-GPL--3.0-blue?style=flat-square)](LICENSE)
 
