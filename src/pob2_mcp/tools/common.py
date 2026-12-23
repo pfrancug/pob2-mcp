@@ -18,6 +18,8 @@ from ..pob_whatif import WhatIf  # noqa: F401 - the tool modules use common.What
 INSTRUCTIONS = """Drive Path of Building (PoE2), the build planner for Path of Exile 2.
 All numbers come from Path of Building itself; never estimate one. If a tool says
 PoB is not reachable, call pob_status, then pob_inject / pob_start as it advises.
+Edits go to the build open in PoB at that moment. When you know which build that must
+be, pass its name or path as expected_build: the tool refuses if another one is open.
 Edits change the build open in PoB but are not written to disk until save_build
 or save_build_as. Deleting builds or folders needs confirm=true: ask the user first.
 A good order for changing a build: inspect (get_build, get_stats, build_warnings,
@@ -88,9 +90,15 @@ def _calc(xml: str, fields: Optional[List[str]] = None, skills: bool = False) ->
     return answer
 
 
-def _open_xml() -> str:
+def _open_xml(expected_build: str = "") -> str:
+    """The open build's XML; with `expected_build`, refused unless that build is open."""
     with Bridge() as bridge:
-        return bridge.read()
+        return bridge.read(expect=expected_build) if expected_build else bridge.read()
+
+
+def _expect(expected_build: str) -> Dict[str, str]:
+    """The bridge parameter that makes PoB refuse a command unless `expected_build` is open."""
+    return {"expect": expected_build} if expected_build else {}
 
 
 def _library_file(path: str) -> str:

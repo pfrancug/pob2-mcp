@@ -332,7 +332,7 @@ def test_lying_pob_raises_verify_error(baseline_xml, tmp_path, monkeypatch):
             edited = Build.loads(session.read_xml())
             live_edit.set_level(edited, 77)
             with pytest.raises(LiveVerifyError):
-                session.push(edited, save=True)
+                session.push(edited, save=True, settle=1)
         finally:
             bridge.close()
     assert build_file.read_bytes() == before  # nothing was saved

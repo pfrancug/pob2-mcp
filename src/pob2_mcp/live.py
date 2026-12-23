@@ -307,6 +307,11 @@ class Bridge:
         self._buf = b""
         self._next_id = 0
         self._handshaked = False
+        #: which build the last ``read`` came from: PoB's number for that opening of it
+        #: (``write`` is refused when another build was opened since), its name and file
+        self.open_id: Optional[int] = None
+        self.open_name: Optional[str] = None
+        self.open_file: Optional[str] = None
         #: wakes a minimised PoB while a reply is awaited (see framepump.py)
         self.pump: Optional[FramePump] = FramePump(port) if frame_pump and host in ("127.0.0.1", "localhost") else None
 
@@ -576,8 +581,10 @@ class Bridge:
     def info(self, *, timeout: Optional[float] = None) -> Dict[str, Any]:
         return self.request("info", timeout=timeout)
 
-    def read(self, *, timeout: Optional[float] = None) -> str:
-        reply = self.request("read", timeout=timeout)
+    def read(self, *, timeout: Optional[float] = None, expect: Optional[str] = None) -> str:
+        """The open build's XML. With *expect* (a build name or path) PoB refuses unless
+        that build is the open one."""
+        reply = self.request("read", timeout=timeout, **({"expect": expect} if expect else {}))
         xml = reply.get("xml")
         if not isinstance(xml, str) or not xml.strip():
             raise BridgeProtocolError(
@@ -585,13 +592,27 @@ class Bridge:
                 endpoint=self.endpoint,
                 detail=json.dumps({k: v for k, v in reply.items() if k != "xml"})[:300],
             )
+        self.open_id = reply.get("open_id")
+        self.open_name, self.open_file = reply.get("name") or None, reply.get("file") or None
+        if expect and self.open_id is None:
+            raise LiveError("PoB runs an older bridge that cannot check which build is open.",
+                            endpoint=self.endpoint, hint="Call pob_restart to load the installed bridge.")
         return xml
 
-    def write(self, xml: str, *, timeout: Optional[float] = None) -> Dict[str, Any]:
-        return self.request("write", timeout=timeout, xml=xml)
+    def write(self, xml: str, *, timeout: Optional[float] = None, expect: Optional[str] = None) -> Dict[str, Any]:
+        """Replace the open build with *xml*; answers once PoB has loaded it. Refused when
+        another build was opened since the last :meth:`read`."""
+        params: Dict[str, Any] = {"xml": xml}
+        if expect:
+            params["expect"] = expect
+        if self.open_id is not None:
+            params["open_id"] = self.open_id
+        reply = self.request("write", timeout=timeout, **params)
+        self.open_id = reply.get("open_id")
+        return reply
 
-    def save(self, *, timeout: Optional[float] = None) -> Dict[str, Any]:
-        return self.request("save", timeout=timeout)
+    def save(self, *, timeout: Optional[float] = None, expect: Optional[str] = None) -> Dict[str, Any]:
+        return self.request("save", timeout=timeout, **({"expect": expect} if expect else {}))
 
     def eval(self, code: str, *, timeout: Optional[float] = None) -> Any:
         reply = self.request("eval", timeout=timeout, code=code)
@@ -787,8 +808,10 @@ def _read_open_build_from_disk(path: Path) -> Dict[str, Optional[str]]:
 class LiveSession:
     """Read, edit, write and save the build PoB has open right now."""
 
-    def __init__(self, bridge: Optional[Bridge] = None) -> None:
+    def __init__(self, bridge: Optional[Bridge] = None, *, expect: Optional[str] = None) -> None:
         self.bridge = bridge or Bridge()
+        #: the build (name or path) that must be the open one for a read, write or save
+        self.expect = expect or None
         self._backed_up: set = set()
 
     # -- lifecycle ---------------------------------------------------------
@@ -820,7 +843,7 @@ class LiveSession:
         return info
 
     def read_xml(self) -> str:
-        return self.bridge.read()
+        return self.bridge.read(expect=self.expect)
 
     def build(self, *, validate: bool = False):
         """Parse the live build with the pob2_mcp library (``pob2_mcp.Build``)."""
@@ -877,7 +900,7 @@ class LiveSession:
             backup_path = self._backup_if_needed(info_before.file)
 
         started = time.monotonic()
-        self.bridge.write(xml, timeout=timeout)
+        self.bridge.write(xml, timeout=timeout, expect=self.expect)
         info_after = self._wait_for_apply(
             expectations, expect_fields, deadline=started + settle, timeout=timeout
         )
@@ -1004,7 +1027,7 @@ class LiveSession:
         existing = target.stat() if target.exists() else None
         backup_path = self._backup_if_needed(target) if backup else None
 
-        reply = self.bridge.save(timeout=timeout)
+        reply = self.bridge.save(timeout=timeout, expect=self.expect)
         saved = reply.get("saved") or str(target)
         path = Path(saved)
         if not path.exists():

@@ -20,6 +20,10 @@
 -- file is inert until something loads it). On load the bridge writes
 -- <repo>/.state/bridge-status.txt so an external tool can confirm it is running.
 --
+-- Any command may carry `expect` (a build name or path): it is refused unless that build
+-- is the open one. `write` may carry the `open_id` that `read` / `info` gave: it is refused
+-- when another build was opened since. Commands that open a build answer once it is open.
+--
 -- Switched off (`disable`), the bridge stays loaded but answers only ping, info,
 -- enable and disable; everything else is refused until `enable`.
 ------------------------------------------------------------------------------
@@ -217,10 +221,90 @@ local function fileInfo(path)
   return { exists = true, size = size, mtime = tostring((os.time())) }
 end
 
+-- Recalculate the build on screen from its own data: a hidden build shared PoB's global
+-- calculation cache and window title.
+local function restoreVisible(visible)
+  if wipeGlobalCache then pcall(wipeGlobalCache) end
+  if visible then
+    visible.buildFlag = true
+    if visible.spec and visible.spec.SetWindowTitleWithBuildClass then
+      pcall(function() visible.spec:SetWindowTitleWithBuildClass() end)
+    end
+  end
+end
+
+-- The error PoB is showing (launch:ShowErrMsg), without colour codes and key hints.
+local function promptText()
+  local text = tostring(launch.promptMsg or ""):gsub("%^x%x%x%x%x%x%x", ""):gsub("%^%d", "")
+  text = text:gsub("^%s*Error:%s*", ""):gsub("%s*\n[^\n]*\n?Press Enter.*$", "")
+  return text
+end
+
+-- Load a hidden build object from XML. When PoB cannot load a build it closes "the build"
+-- (main:SetMode("LIST")), shows an error or asks to convert it; for a hidden build that
+-- would close the build on screen, so all three are taken back and returned as an error.
+local function hiddenBuild(name, xml)
+  local bm = LoadModule("Modules/Build")
+  if type(bm) ~= "table" or not bm.Init then error("could not create a build object", 0) end
+  local newMode, newModeArgs, prompt, popups = main.newMode, main.newModeArgs, launch.promptMsg, #main.popups
+  local ok, err = pcall(bm.Init, bm, false, name, xml)
+  main.newMode, main.newModeArgs = newMode, newModeArgs
+  while #main.popups > popups do table.remove(main.popups, 1) end
+  if launch.promptMsg ~= prompt then
+    ok, err = false, promptText()
+    launch.promptMsg = prompt
+  end
+  if ok and not (bm.calcsTab and bm.calcsTab.mainOutput) then
+    ok, err = false, "it produced no output (the file may be damaged or need converting)"
+  end
+  if not ok then
+    restoreVisible(buildMode())
+    error("PoB could not load this build: " .. tostring(err), 0)
+  end
+  return bm
+end
+
+-- PoB should never show one of our hidden copies, but it did once: an edit or save would
+-- then go to a copy that is no build of the user's.
+local HIDDEN_NAMES = {}
+for _, prefix in ipairs({ "pob2-mcp-", "poblink-" }) do
+  for _, kind in ipairs({ "calc", "whatif", "check", "level", "party" }) do HIDDEN_NAMES[prefix .. kind] = true end
+end
+
+local function hiddenCopyOpen()
+  local bm = buildMode()
+  if not bm then return false end
+  for _, sess in pairs(M.sessions or {}) do
+    if sess.bm == bm then return true end
+  end
+  return not bm.dbFileName and HIDDEN_NAMES[bm.buildName or ""] or false
+end
+
+local HIDDEN_WARNING = "PoB is showing one of pob2-mcp's hidden copies, not a build of yours; "
+  .. "open your build again (open_build)"
+
+-- A number that changes whenever PoB opens a build, also the same one again:
+-- buildMode:Init makes a new xmlSectionList each time.
+local function openId()
+  local bm = buildMode()
+  local list = bm and bm.xmlSectionList
+  if list ~= M.openList then
+    M.openList = list
+    M.openSerial = (M.openSerial or 0) + 1
+  end
+  return M.openSerial or 0
+end
+
 local function describe()
   local bm = buildMode()
   if not bm then
     return { open = false, reason = "no BUILD mode" }
+  end
+  if main.mode ~= "BUILD" then
+    return { open = false, reason = "PoB shows its build list" }
+  end
+  if not bm.targetVersion then
+    return { open = false, reason = "PoB asks to convert " .. tostring(bm.buildName) .. " first; answer it in PoB" }
   end
   local level = tonumber(bm.characterLevel)
   local className = bm.spec and bm.spec.curClassName or nil
@@ -239,21 +323,45 @@ local function describe()
   end
   return {
     open = true,
-    file = bm.dbFileName,
+    file = bm.dbFileName or nil,
     name = bm.buildName,
     level = level,
     class = className,
     ascendancy = ascend,
-    dirty = bm.modFlag and true or false,
+    dirty = (bm.unsaved or bm.modFlag) and true or false,
     sections = sections,
     fileInfo = fileInfo(bm.dbFileName),
+    open_id = openId(),
+    hidden_copy = hiddenCopyOpen() or nil,
+    warning = hiddenCopyOpen() and HIDDEN_WARNING or nil,
   }
+end
+
+local function requireOpen()
+  local info = describe()
+  if not info.open then error("no build is open in PoB: " .. tostring(info.reason), 0) end
+  return info
+end
+
+-- `expect`: the open build's name, its path in PoB's build folder, or its full path; case
+-- and ".xml" do not matter.
+local function checkExpected(want)
+  local function norm(text)
+    text = tostring(text or ""):gsub("\\", "/"):gsub("%.[xX][mM][lL]$", ""):gsub("^/+", "")
+    return text:lower()
+  end
+  local info = requireOpen()
+  local wanted, file, root = norm(want), norm(info.file), norm(main.buildPath)
+  if wanted == norm(info.name) or (info.file and wanted == file) then return end
+  if info.file and root ~= "" and file:sub(1, #root) == root and wanted == norm(file:sub(#root + 1)) then return end
+  error(string.format('the open build is "%s", not "%s"; open that one first (open_build). Nothing was changed',
+    tostring(info.name), tostring(want)), 0)
 end
 
 -- Read: compose exactly the XML PoB itself would write, from live state.
 local function readXml()
+  requireOpen()
   local bm = buildMode()
-  if not bm then error("no build is open in PoB") end
   local text = bm:SaveDB(bm.dbFileName)
   if type(text) ~= "string" or #text < 32 then
     error("PoB returned no XML for the current build")
@@ -261,11 +369,49 @@ local function readXml()
   return text
 end
 
--- Write: swap the open build for this XML through PoB's own loader, so items,
--- tree, skills and config are all re-parsed and recalculated.
-local function writeXml(xmlText)
+-- Open a build and wait until PoB has done it. PoB switches builds at its next frame
+-- (main:SetMode only queues it), so this runs in a job, which waits between frames.
+-- Returns true, or false and PoB's reason when the build did not open.
+local function switchBuild(file, name, xml)
+  for id, sess in pairs(M.sessions) do
+    if sess.bm == buildMode() then M.sessions[id] = nil end
+  end
+  local before, prompt = openId(), launch.promptMsg
+  main:SetMode("BUILD", file, name, xml)
+  while main.newMode do coroutine.yield() end
   local bm = buildMode()
-  if not bm then error("no build is open in PoB") end
+  if main.mode == "BUILD" and not bm.targetVersion then return false, describe().reason end
+  if launch.promptMsg ~= prompt then
+    -- PoB stopped half-way: never leave a mix of two builds open
+    local why = promptText()
+    if main.mode == "BUILD" then
+      main:SetMode("LIST")
+      while main.newMode do coroutine.yield() end
+    end
+    return false, why
+  end
+  if main.mode ~= "BUILD" then return false, "PoB went back to its build list" end
+  if openId() == before or (bm.dbFileName or false) ~= (file or false) then
+    return false, "another build was opened meanwhile"
+  end
+  return true
+end
+
+local function openBuild(file, name, xml)
+  local ok, why = switchBuild(file, name, xml)
+  if not ok then error('PoB did not open "' .. tostring(name) .. '": ' .. tostring(why), 0) end
+  local info = describe()
+  return { opened = true, name = info.name, file = info.file, level = info.level, class = info.class,
+           ascendancy = info.ascendancy, open_id = info.open_id }
+end
+
+-- Write: swap the open build for this XML through PoB's own loader, so items,
+-- tree, skills and config are all re-parsed and recalculated. If PoB cannot load it,
+-- the build is put back as it was.
+function M.jobHandlers.write(req)
+  local xmlText = req.xml
+  requireOpen()
+  local bm = buildMode()
   if type(xmlText) ~= "string" or #xmlText < 32 then error("xml parameter missing") end
   if not xmlText:find("PathOfBuilding2", 1, true) then
     error("not a Path of Building 2 build document")
@@ -275,13 +421,19 @@ local function writeXml(xmlText)
   if not fileName then
     error("build has no file name in PoB; open or save it once first")
   end
-  main:SetMode("BUILD", fileName, buildName, xmlText)
-  return { queued = true, file = fileName }
+  local previous = readXml()
+  local ok, why = switchBuild(fileName, buildName, xmlText)
+  if not ok then
+    local restored = switchBuild(fileName, buildName, previous)
+    error("PoB could not load the changed build: " .. tostring(why)
+      .. (restored and "; the build was put back as it was" or "; PoB could not put the build back either"), 0)
+  end
+  return { applied = true, file = fileName, name = buildName, open_id = openId() }
 end
 
 local function saveToDisk()
+  requireOpen()
   local bm = buildMode()
-  if not bm then error("no build is open in PoB") end
   if not bm.dbFileName then error("build has never been saved; use Save As in PoB") end
   bm:SaveDBFile()
   local info = fileInfo(bm.dbFileName)
@@ -347,12 +499,8 @@ end
 
 function handlers.read()
   local xml = readXml()
-  return { xml = xml, bytes = #xml, file = (buildMode() or {}).dbFileName }
-end
-
-function handlers.write(req)
-  local result = writeXml(req.xml)
-  return result
+  local bm = buildMode()
+  return { xml = xml, bytes = #xml, file = bm.dbFileName or nil, name = bm.buildName, open_id = openId() }
 end
 
 function handlers.save()
@@ -486,13 +634,7 @@ function handlers.calc(req)
   if type(req.xml) ~= "string" or #req.xml < 20 then error("xml parameter missing") end
   local visible = buildMode()
   local started = os.clock()
-  local bm = LoadModule("Modules/Build")
-  if type(bm) ~= "table" or not bm.Init then error("could not create a build object") end
-  local okInit, initErr = pcall(bm.Init, bm, false, req.name or "pob2-mcp-calc", req.xml)
-  if not okInit then error("PoB could not load this build: " .. tostring(initErr)) end
-  if not (bm.calcsTab and bm.calcsTab.mainOutput) then
-    error("PoB loaded the build but produced no output (the file may need converting)")
-  end
+  local bm = hiddenBuild("pob2-mcp-calc", req.xml)
   local result = {
     output = numericTable(bm.calcsTab.mainOutput),
     main_group = bm.mainSocketGroup,
@@ -523,13 +665,7 @@ function handlers.calc(req)
   result.seconds = os.clock() - started
   -- The hidden build shared PoB's global calculation cache; clear it so the
   -- build on screen recalculates from its own data, and put its title back.
-  if wipeGlobalCache then pcall(wipeGlobalCache) end
-  if visible then
-    visible.buildFlag = true
-    if visible.spec and visible.spec.SetWindowTitleWithBuildClass then
-      pcall(function() visible.spec:SetWindowTitleWithBuildClass() end)
-    end
-  end
+  restoreVisible(visible)
   return result
 end
 
@@ -551,16 +687,6 @@ local WI_FIELDS = {
   "LifePerSecondCost", "LifeRegenRecovery", "LifeLeechGainRate",
   "PierceCount", "ChainMax", "ForkCountMax", "SplitCount", "FreezeBuildupAvg", "ShockChance",
 }
-
-local function restoreVisible(visible)
-  if wipeGlobalCache then pcall(wipeGlobalCache) end
-  if visible then
-    visible.buildFlag = true
-    if visible.spec and visible.spec.SetWindowTitleWithBuildClass then
-      pcall(function() visible.spec:SetWindowTitleWithBuildClass() end)
-    end
-  end
-end
 
 local function pickFields(out, fields)
   local res = {}
@@ -951,10 +1077,8 @@ end
 function handlers.wi_open(req)
   if type(req.xml) ~= "string" or #req.xml < 20 then error("xml parameter missing") end
   local visible = buildMode()
-  local bm = LoadModule("Modules/Build")
-  local okInit, initErr = pcall(bm.Init, bm, false, req.name or "pob2-mcp-whatif", req.xml)
+  local bm = hiddenBuild("pob2-mcp-whatif", req.xml)
   restoreVisible(visible)
-  if not okInit then error("PoB could not load this build: " .. tostring(initErr)) end
   -- keep at most 4 sessions; drop the least recently used
   local count, oldestId, oldestT = 0, nil, math.huge
   for id, sess in pairs(M.sessions) do
@@ -1207,9 +1331,7 @@ function handlers.wi_check(req)
   local results = {}
   for i, change in ipairs(req.changes or {}) do
     local ok, out = pcall(function()
-      local bm = LoadModule("Modules/Build")
-      local okInit, initErr = pcall(bm.Init, bm, false, "pob2-mcp-check", xml)
-      if not okInit then error("PoB could not load the build: " .. tostring(initErr), 0) end
+      local bm = hiddenBuild("pob2-mcp-check", xml)
       if sess.origConfig and bm.configTab then
         for k in pairs(sess.origConfig) do bm.configTab.input[k] = sess.bm.configTab.input[k] end
         bm.configTab:BuildModList()
@@ -1366,16 +1488,17 @@ function handlers.wi_close(req)
   return { closed = true }
 end
 
-function handlers.reload()
+function M.jobHandlers.reload()
+  requireOpen()
   local bm = buildMode()
-  if not bm then error("no build is open in PoB") end
   if not bm.dbFileName then error("build has no file name; use Save As once in PoB") end
   local fileName, buildName = bm.dbFileName, bm.buildName
   -- Re-initialise the mode instead of calling LoadDBFile on the live instance:
   -- LoadDBFile appends to xmlSectionList and leaves stale entries in
   -- itemsTab.items, which PoB then writes back on the next save.
-  main:SetMode("BUILD", fileName, buildName)
-  return { reloaded = true, file = fileName }
+  local result = openBuild(fileName, buildName)
+  result.reloaded = true
+  return result
 end
 
 -- Build library: list, open, create, save as, move and delete builds and folders
@@ -1409,7 +1532,7 @@ local function openDirty()
 end
 
 local function guardUnsaved(req)
-  if openDirty() and not req.discard then
+  if openDirty() and not req.discard and not hiddenCopyOpen() then
     error("the open build has unsaved changes; save it first, or pass discard=true to drop them")
   end
 end
@@ -1442,24 +1565,21 @@ function handlers.lib_list(req)
     open = bm and main.mode == "BUILD" and bm.dbFileName or nil }
 end
 
-function handlers.lib_open(req)
+function M.jobHandlers.lib_open(req)
   local full, clean = buildFile(req.path)
   if not exists(full) then error("no such build: " .. clean) end
   guardUnsaved(req)
-  main:SetMode("BUILD", full, (clean:match("([^/]+)%.xml$")))
-  return { queued = true, file = full }
+  return openBuild(full, clean:match("([^/]+)%.[xX][mM][lL]$"))
 end
 
-function handlers.lib_new(req)
+function M.jobHandlers.lib_new(req)
   guardUnsaved(req)
   local name = tostring(req.name or "Unnamed build")
-  if type(req.xml) == "string" and req.xml ~= "" then
-    if not req.xml:find("PathOfBuilding2", 1, true) then error("not a Path of Building 2 build document") end
-    main:SetMode("BUILD", false, name, req.xml)
-  else
-    main:SetMode("BUILD", false, name)
-  end
-  return { queued = true, name = name, saved = false }
+  local xml = type(req.xml) == "string" and req.xml ~= "" and req.xml or nil
+  if xml and not xml:find("PathOfBuilding2", 1, true) then error("not a Path of Building 2 build document") end
+  local result = openBuild(false, name, xml)
+  result.saved = false
+  return result
 end
 
 function handlers.lib_save_as(req)
@@ -1541,7 +1661,7 @@ end
 -- lua/plan.lua (wi_links, wi_steps, lvl_check, party_export: leveling plans and
 -- party play), which uses the what-if helpers below.
 M.shared = { session = wiSession, pick = pickFields, restore = restoreVisible, buildMode = buildMode,
-             calculator = wiCalculator, gemLevel = wiGemLevel, fullCalc = wiFullCalc }
+             hidden = hiddenBuild, calculator = wiCalculator, gemLevel = wiGemLevel, fullCalc = wiFullCalc }
 do
   local errors = {}
   for _, name in ipairs({ "lookup.lua", "character.lua", "plan.lua" }) do
@@ -1564,6 +1684,31 @@ function handlers.quit()
   return { stopped = true }
 end
 
+-- commands that change the open build, or save it: refused while PoB shows a hidden copy
+local CHANGES_BUILD = { write = true, save = true, reload = true, lib_save_as = true, set_switch = true,
+                        char_import = true }
+-- commands that open a build: later requests wait until PoB has switched
+local SWITCHES = { write = true, reload = true, lib_open = true, lib_new = true }
+
+local function checkTarget(req)
+  if CHANGES_BUILD[req.cmd] then
+    requireOpen()
+    if hiddenCopyOpen() then error(HIDDEN_WARNING .. ". Nothing was changed", 0) end
+  end
+  if type(req.expect) == "string" and req.expect ~= "" then checkExpected(req.expect) end
+  if req.open_id and req.open_id ~= openId() then
+    error("another build was opened in PoB since this one was read; nothing was changed", 0)
+  end
+end
+
+local function switching()
+  if main.newMode then return true end
+  for _, job in ipairs(M.jobs) do
+    if job.switch then return true end
+  end
+  return false
+end
+
 local function handleLine(client, line)
   M.lastActivity = os.clock()
   local okDecode, req = pcall(json.decode, line)
@@ -1571,7 +1716,7 @@ local function handleLine(client, line)
     return replyErr(client, nil, "invalid JSON: " .. tostring(okDecode and "not an object" or req))
   end
   local id = req.id
-  local handler = handlers[req.cmd or ""]
+  local handler = handlers[req.cmd or ""] or M.jobHandlers[req.cmd or ""]
   if not handler then
     return replyErr(client, id, "unknown cmd: " .. tostring(req.cmd))
   end
@@ -1581,9 +1726,14 @@ local function handleLine(client, line)
   M.lastCmd = tostring(req.cmd)
   M.lastCmdAt = os.time()
   trace("cmd=" .. tostring(req.cmd))
+  local okTarget, targetErr = pcall(checkTarget, req)
+  if not okTarget then
+    trace("refused=" .. tostring(targetErr))
+    return replyErr(client, id, targetErr)
+  end
   if M.jobHandlers[req.cmd] then
     -- a long command: runs as a job a few ms per frame; M:runJobs replies when it ends
-    local job = { client = client, id = id, cmd = req.cmd, started = os.clock(),
+    local job = { client = client, id = id, cmd = req.cmd, started = os.clock(), switch = SWITCHES[req.cmd],
                   cache = { MAIN = {}, CALCS = {}, CALCULATOR = {} } }
     local fn = M.jobHandlers[req.cmd]
     job.co = coroutine.create(function() return fn(req, job) end)
@@ -1627,7 +1777,8 @@ function M:runJobs()
     for _, client in ipairs(self.clients) do
       if client == job.client then connected = true break end
     end
-    if not connected or job.cancelled then
+    -- a build switch is finished even when its client is gone, so none stays half done
+    if (not connected and not job.switch) or job.cancelled then
       job.cancelled = true
       finished[#finished + 1] = job
     else
@@ -1689,21 +1840,21 @@ function M:poll()
         error("receive raised: " .. tostring(data), 0)
       end
       local chunk = data or partial
-      if chunk and #chunk > 0 then
-        client.buf = client.buf .. chunk
-        while true do
-          local newline = client.buf:find("\n", 1, true)
-          if not newline then break end
-          local line = client.buf:sub(1, newline - 1)
-          client.buf = client.buf:sub(newline + 1)
-          if #line > 1 then
-            local okHandle, handleErr = pcall(handleLine, client, line)
-            if not okHandle then
-              error("handler crashed: " .. tostring(handleErr), 0)
-            end
-            if not flushClient(client) then error("send failed", 0) end
-            if client.closed then error("peer closed", 0) end
+      if chunk and #chunk > 0 then client.buf = client.buf .. chunk end
+      -- While PoB is about to open another build, requests wait: they must not land on
+      -- the build that is about to go.
+      while not switching() do
+        local newline = client.buf:find("\n", 1, true)
+        if not newline then break end
+        local line = client.buf:sub(1, newline - 1)
+        client.buf = client.buf:sub(newline + 1)
+        if #line > 1 then
+          local okHandle, handleErr = pcall(handleLine, client, line)
+          if not okHandle then
+            error("handler crashed: " .. tostring(handleErr), 0)
           end
+          if not flushClient(client) then error("send failed", 0) end
+          if client.closed then error("peer closed", 0) end
         end
       end
       if err == "closed" then error("peer closed", 0) end

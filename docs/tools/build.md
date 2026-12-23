@@ -4,6 +4,16 @@
 
 Read and edit the build open in PoB, its sets and config, build codes and character import.
 
+## The right build
+
+Edits go to the build that is open in PoB at that moment. `expected_build` (the build's
+name, or its path in PoB's build folder) makes a tool refuse, and change nothing, when
+another build is open. These tools take it: `get_stats`, `edit_build`, `undo_edit`,
+`save_build`, `save_build_as`, `switch_set`, `set_config`, `import_character`,
+`party_export`, `party_apply`, `optimize_tree` and `optimize_build`. An edit is also
+refused when another build was opened while it was being prepared, and when PoB shows one
+of pob2-mcp's hidden copies instead of a build of yours.
+
 ## The open build
 
 | Tool | Does |
@@ -11,10 +21,10 @@ Read and edit the build open in PoB, its sets and config, build codes and charac
 | `get_build` | File, name, class, ascendancy, level, unsaved flag, skill groups with gems, item per slot, passive count, and the passives in each weapon set (`weapon_set_passives`). |
 | `get_build_xml` | The XML PoB would save. |
 | `get_item(slot)` | Full item text in a slot, ready to edit and pass back. |
-| `get_stats(fields=None, xml="", skills=true)` | PoB's output for the open build or for the XML given. Default is a headline set (damage, life, energy shield, effective health, resistances, attributes, ...); `["*"]` returns every key. `skills` adds `skills`: one entry per skill group with its main skill, whether it is enabled and the main one, and PoB's own numbers for that skill (damage, combined damage, hit, speed, crit, hit chance, costs; `fields` picks other keys). |
-| `edit_build(changes, save=false)` | Applies changes to the open build in PoB, returns what changed and PoB's numbers before and after. Not written to disk unless `save=true`. |
-| `undo_edit` | Puts the open build back as it was before the last `edit_build` / `set_config` (20 steps, shared by every agent). Refuses if another build is open. An edit PoB does not take is rolled back automatically. |
-| `save_build` | PoB saves the open build to its file; a copy of the old file goes to `~/.pob2-mcp/backups`. |
+| `get_stats(fields=None, xml="", skills=true, expected_build="")` | PoB's output for the open build or for the XML given. Default is a headline set (damage, life, energy shield, effective health, resistances, attributes, ...); `["*"]` returns every key. `skills` adds `skills`: one entry per skill group with its main skill, whether it is enabled and the main one, and PoB's own numbers for that skill (damage, combined damage, hit, speed, crit, hit chance, costs; `fields` picks other keys). |
+| `edit_build(changes, save=false, expected_build="")` | Applies changes to the open build in PoB, returns the build's name (`build`), what changed and PoB's numbers before and after. Not written to disk unless `save=true`. |
+| `undo_edit(expected_build="")` | Puts the open build back as it was before the last `edit_build` / `set_config` (20 steps, shared by every agent). Refuses if another build is open. An edit PoB does not take is rolled back automatically. |
+| `save_build(expected_build="")` | PoB saves the open build to its file; a copy of the old file goes to `~/.pob2-mcp/backups`. |
 
 ### Change shapes (for `edit_build` and `compare_changes`)
 
@@ -60,14 +70,14 @@ Intelligence); an allocated Attribute passive without a choice gives nothing in 
 | Tool | Does |
 |---|---|
 | `list_sets()` | The build's passive trees, item sets, skill sets and config sets with the active one marked, and PoB's loadouts. A tree shows its class, ascendancy, tree version and points used. |
-| `switch_set(tree="", items="", skills="", config="", loadout="")` | Makes another set the active one, as PoB's own dropdowns do. Give a name (exact, or a part that matches only one set) or the id from `list_sets`; several kinds can be given at once, or one `loadout` name. Returns the lists and PoB's headline numbers for the build as it is now. Changes the open build only (`save_build` writes it); switch back the same way. |
+| `switch_set(tree="", items="", skills="", config="", loadout="", expected_build="")` | Makes another set the active one, as PoB's own dropdowns do. Give a name (exact, or a part that matches only one set) or the id from `list_sets`; several kinds can be given at once, or one `loadout` name. Returns the lists and PoB's headline numbers for the build as it is now. Changes the open build only (`save_build` writes it); switch back the same way. |
 
 ## Config (the open build's Configuration tab)
 
 | Tool | Does |
 |---|---|
 | `list_config(query="", relevant_only=true, changed_only=false, limit=60)` | PoB's own option list with each option's var, label, section, current value, default, choices and short info. `changed_only` keeps the options that differ from the default. Quest rewards are passives on the tree (see `build_warnings`). |
-| `set_config(settings, save=false)` | `{"var": value, ...}`; values are checked against PoB's options (lists take value or label, tick boxes true/false). Applied like `edit_build`, with PoB's numbers before and after. |
+| `set_config(settings, save=false, expected_build="")` | `{"var": value, ...}`; values are checked against PoB's options (lists take value or label, tick boxes true/false). Applied like `edit_build`, with PoB's numbers before and after. |
 
 ## Build codes and links
 
@@ -85,4 +95,4 @@ Works like PoB's own Import tab, through PoB's login to the Path of Exile API.
 |---|---|
 | `character_login` | Only needed when PoB is not logged in yet (PoB keeps the login): opens pathofexile.com in the browser, where **the user** logs in and allows Path of Building. |
 | `list_characters` | Name, class, level and league of every character on the account. |
-| `import_character(name, tree=true, items=true, new_build=true, save_as="", delete_jewels=true, delete_skills=true, delete_equipment=true, ignore_weapon_swap=false, discard_unsaved=false)` | Imports "Passive Tree and Jewels" and "Items and Skills" with the Import tab's tick boxes; the quest reward passives come in with the tree. By default into a new build named after the character, so no saved build changes; `new_build=false` imports into the open build (undoable). `save_as` saves it. When the game's API says to slow down, it waits as PoB says and retries. |
+| `import_character(name, tree=true, items=true, new_build=true, save_as="", delete_jewels=true, delete_skills=true, delete_equipment=true, ignore_weapon_swap=false, discard_unsaved=false, expected_build="")` | Imports "Passive Tree and Jewels" and "Items and Skills" with the Import tab's tick boxes; the quest reward passives come in with the tree. By default into a new build named after the character, so no saved build changes; `new_build=false` imports into the open build (undoable). `save_as` saves it. When the game's API says to slow down, it waits as PoB says and retries. |

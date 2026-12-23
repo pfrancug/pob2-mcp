@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Optional
 
 from .. import live_gems, undo
 from ..api import Build
-from ..live import LiveSession
+from ..live import BuildInfo, LiveSession
 from . import changes as changes_tools, common
 from .common import mcp
 
@@ -52,20 +52,22 @@ def get_item(slot: str) -> Dict[str, Any]:
 
 
 @mcp.tool()
-def get_stats(fields: Optional[List[str]] = None, xml: str = "", skills: bool = True) -> Dict[str, Any]:
+def get_stats(fields: Optional[List[str]] = None, xml: str = "", skills: bool = True,
+              expected_build: str = "") -> Dict[str, Any]:
     """PoB's numbers for the open build (or for build XML you pass).
 
     fields: keys of PoB's output (e.g. ["TotalDPS", "Life"]); default is a headline
     set; ["*"] returns everything.
     skills: also return each skill group's own numbers (damage, speed, hit chance, cost)
     under "skills", so a build with several attacks shows what each one does.
+    expected_build: name or path of the build that must be open; refuses if another one is.
     """
     return common._safe(lambda: {"source": "Path of Building",
-                                 **common._calc(xml or common._open_xml(), fields, skills)})
+                                 **common._calc(xml or common._open_xml(expected_build), fields, skills)})
 
 
 @mcp.tool()
-def edit_build(changes: List[Dict[str, Any]], save: bool = False) -> Dict[str, Any]:
+def edit_build(changes: List[Dict[str, Any]], save: bool = False, expected_build: str = "") -> Dict[str, Any]:
     """Apply changes to the open build in PoB, then return PoB's new numbers.
 
     Each change is one of:
@@ -94,14 +96,16 @@ def edit_build(changes: List[Dict[str, Any]], save: bool = False) -> Dict[str, A
       {"type": "remove_gem", "group": 1, "index": 3}
       {"type": "main_group", "group": 2}
     Groups and indexes are 1-based (see get_build). save=true also writes the file.
+    expected_build: name or path of the build that must be open; refuses if another one is.
+    The answer's `build` names the build that was changed.
     """
-    return common._safe(lambda: _edit_live(changes, save))
+    return common._safe(lambda: _edit_live(changes, save, expected_build))
 
 
-def _edit_live(changes: List[Dict[str, Any]], save: bool = False) -> Dict[str, Any]:
+def _edit_live(changes: List[Dict[str, Any]], save: bool = False, expected_build: str = "") -> Dict[str, Any]:
     """Apply a change list to the open build in PoB, with an undo step and PoB's before/after."""
     common._guard()
-    with LiveSession() as session:
+    with LiveSession(expect=expected_build) as session:
         original = session.read_xml()
         before = common._calc(original)["stats"]
         build = Build.loads(original)
@@ -110,26 +114,29 @@ def _edit_live(changes: List[Dict[str, Any]], save: bool = False) -> Dict[str, A
         try:
             pushed = session.push(build, save=save)
         except Exception:
-            _rollback(session, original)
+            _rollback(session, original, info)
             raise
         snapshot = undo.push(original, file=info.file, name=info.name, changes=applied)
         after = common._calc(session.read_xml())["stats"]
-    return {"applied": applied, "saved": bool(pushed.saved), "notes": pushed.notes,
+    return {"build": info.name, "applied": applied, "saved": bool(pushed.saved), "notes": pushed.notes,
             "undo": f"undo_edit restores the build as it was (step {snapshot})",
             "stats": common._delta(before, after)}
 
 
-def _rollback(session: LiveSession, original: str) -> None:
-    """Put the build back after a failed push, so a half-applied edit never stays."""
+def _rollback(session: LiveSession, original: str, info: BuildInfo) -> None:
+    """Put the build back after a failed push, so a half-applied edit never stays. Only
+    while the edited build is still the open one (its opening number may have changed)."""
     try:
+        session.bridge.open_id, session.expect = None, info.file or info.name
         session.push(Build.loads(original), save=False, verify=False)
     except Exception:  # noqa: BLE001 - the original error is the one to report
         pass
 
 
-def _apply_winner(answer: Dict[str, Any], apply: int) -> None:
+def _apply_winner(answer: Dict[str, Any], apply: int, measured_build: str = "") -> None:
     """optimize_*'s `apply`: put result number `apply` into the open build (not saved) and
-    add PoB's before/after and the undo step to the answer."""
+    add PoB's before/after and the undo step to the answer. `measured_build` is the build the
+    search ran on: a search takes minutes, and another build may be open by now."""
     if not apply:
         return
     results = answer.get("results") or []
@@ -139,26 +146,27 @@ def _apply_winner(answer: Dict[str, Any], apply: int) -> None:
     if not 1 <= apply <= len(results):
         answer["applied"] = {"error": f"nothing was applied: apply is a rank from 1 to {len(results)}"}
         return
-    result = _edit_live(results[apply - 1]["changes"], save=False)
+    result = _edit_live(results[apply - 1]["changes"], save=False, expected_build=measured_build)
     result["rank"] = apply
     answer["applied"] = result
 
 
 @mcp.tool()
-def undo_edit() -> Dict[str, Any]:
+def undo_edit(expected_build: str = "") -> Dict[str, Any]:
     """Undo the last edit_build / set_config on the open build (several steps are kept).
 
     Restores the build as it was before that edit, in PoB; not written to disk.
-    Refuses if a different build is open now.
+    Refuses if a different build is open now, or not `expected_build` (a name or path).
     """
     def run() -> Dict[str, Any]:
         step = undo.peek()
         if step is None:
             return {"error": "nothing to undo"}
         common._guard()
-        with LiveSession() as session:
+        with LiveSession(expect=expected_build) as session:
             info = session.info()
-            if (info.file or None) != (step.get("file") or None):
+            same = info.file == step["file"] if step.get("file") else not info.file and info.name == step.get("name")
+            if not same:
                 return {"error": f"the last edit was made to {step.get('name') or 'another build'}, "
                                  f"but {info.name or 'a different build'} is open now; open that build first"}
             current = session.read_xml()
@@ -171,11 +179,12 @@ def undo_edit() -> Dict[str, Any]:
 
 
 @mcp.tool()
-def save_build() -> Dict[str, Any]:
-    """Write the open build to its file (PoB's own save; a backup copy is kept)."""
+def save_build(expected_build: str = "") -> Dict[str, Any]:
+    """Write the open build to its file (PoB's own save; a backup copy is kept).
+    expected_build: name or path of the build that must be open; refuses if another one is."""
     def run() -> Dict[str, Any]:
         common._guard()
-        with LiveSession() as session:
+        with LiveSession(expect=expected_build) as session:
             return session.save()
     return common._safe(run)
 
@@ -230,10 +239,10 @@ def import_build(code_or_link: str, name: str = "Imported build", save_as: str =
     def run() -> Dict[str, Any]:
         code = _code_from(code_or_link)
         xml = common._request("code_decode", code=code)["xml"]
-        opened = common._request("lib_new", name=name, xml=xml, discard=discard_unsaved)
+        opened = common._request("lib_new", timeout=60, name=name, xml=xml, discard=discard_unsaved)
         result: Dict[str, Any] = {"opened": opened}
         if save_as:
-            result["saved"] = common._request("lib_save_as", path=save_as)
+            result["saved"] = common._request("lib_save_as", path=save_as, **common._expect(name))
         with common.Bridge() as bridge:
             result["build"] = {k: v for k, v in bridge.info().items() if k in ("name", "class", "ascendancy", "level")}
         return result
@@ -321,12 +330,13 @@ def list_characters() -> Dict[str, Any]:
 def import_character(name: str, tree: bool = True, items: bool = True, new_build: bool = True,
                      save_as: str = "", delete_jewels: bool = True, delete_skills: bool = True,
                      delete_equipment: bool = True, ignore_weapon_swap: bool = False,
-                     discard_unsaved: bool = False) -> Dict[str, Any]:
+                     discard_unsaved: bool = False, expected_build: str = "") -> Dict[str, Any]:
     """Import a character from the game, as PoB's Import tab does ("Passive Tree and Jewels",
     "Items and Skills", the same tick boxes). The quest reward passives come in with the tree.
 
     new_build=true (default) opens a fresh build named after the character first, so no
-    saved build is touched; false imports into the open build (undo_edit can revert it).
+    saved build is touched; false imports into the open build (undo_edit can revert it),
+    which must be `expected_build` (a name or path) when that is given.
     save_as saves the result into PoB's build folder (e.g. "imports/MyChar"). Needs
     character_login once.
     """
@@ -334,10 +344,11 @@ def import_character(name: str, tree: bool = True, items: bool = True, new_build
         common._guard()
         original = None
         if new_build:
-            common._request("lib_new", name=name, discard=discard_unsaved)
+            target = common._request("lib_new", timeout=60, name=name, discard=discard_unsaved).get("name") or name
         else:
-            with LiveSession() as session:
+            with LiveSession(expect=expected_build) as session:
                 original, info = session.read_xml(), session.info()
+            target = info.file or info.name or ""
         status = _character_list()
         names = {c["name"].lower(): c for c in status.get("characters", [])}
         if name.lower() not in names:
@@ -350,7 +361,7 @@ def import_character(name: str, tree: bool = True, items: bool = True, new_build
             for _attempt in range(3):
                 started = common._request("char_import", name=name, part=part, delete_jewels=delete_jewels,
                                    delete_skills=delete_skills, delete_equipment=delete_equipment,
-                                   ignore_weapon_swap=ignore_weapon_swap)
+                                   ignore_weapon_swap=ignore_weapon_swap, **common._expect(target))
                 finished = _wait_import_tab(lambda st: not st["busy"])
                 if (finished.get("last_import") or {}).get("done") or not _wait_out_rate_limit(finished):
                     break
@@ -364,7 +375,7 @@ def import_character(name: str, tree: bool = True, items: bool = True, new_build
             undo.push(original, file=info.file, name=info.name, changes=[{"import_character": name}])
             result["undo"] = "undo_edit restores the build as it was before the import"
         if save_as:
-            result["saved"] = common._request("lib_save_as", path=save_as)
+            result["saved"] = common._request("lib_save_as", path=save_as, **common._expect(target))
         result["stats"] = common._calc(common._open_xml())["stats"]
         return result
     return common._safe(run)
@@ -381,19 +392,20 @@ def list_sets() -> Dict[str, Any]:
 
 @mcp.tool()
 def switch_set(tree: str = "", items: str = "", skills: str = "", config: str = "",
-               loadout: str = "") -> Dict[str, Any]:
+               loadout: str = "", expected_build: str = "") -> Dict[str, Any]:
     """Make another passive tree, item set, skill set or config set of the open build the
     active one, as PoB's own dropdowns do, or switch a whole loadout. Give a name (exact,
     or a part that matches one set) or the id from list_sets. Several can be given at once.
 
     Returns the lists again and PoB's headline numbers for the build as it is now. The
     switch changes the open build only; save_build writes it. Switch back the same way.
+    expected_build: name or path of the build that must be open; refuses if another one is.
     """
     def run() -> Dict[str, Any]:
         common._guard()
         wanted = {key: value for key, value in (("tree", tree), ("items", items), ("skills", skills),
                                                 ("config", config), ("loadout", loadout)) if value != ""}
-        answer = common._request("set_switch", **wanted)
+        answer = common._request("set_switch", **wanted, **common._expect(expected_build))
         answer["stats"] = common._calc(common._open_xml())["stats"]
         return answer
     return common._safe(run)
@@ -434,12 +446,13 @@ def _config_value(option: Dict[str, Any], value: Any) -> Any:
 
 
 @mcp.tool()
-def set_config(settings: Dict[str, Any], save: bool = False) -> Dict[str, Any]:
+def set_config(settings: Dict[str, Any], save: bool = False, expected_build: str = "") -> Dict[str, Any]:
     """Change Configuration options of the open build, e.g.
     {"enemyIsBoss": "Uber", "conditionMoving": true, "conditionFullLife": true}.
 
     Keys are vars from list_config; list options take their value or label. Returns
     PoB's numbers before and after. Not written to disk unless save=true.
+    expected_build: name or path of the build that must be open; refuses if another one is.
     """
     def changes() -> List[Dict[str, Any]]:
         known = common._request("look_config", vars=list(settings), limit=200)
@@ -452,4 +465,4 @@ def set_config(settings: Dict[str, Any], save: bool = False) -> Dict[str, Any]:
     prepared = common._safe(lambda: {"changes": changes()})
     if "error" in prepared:
         return prepared
-    return edit_build(prepared["changes"], save=save)
+    return edit_build(prepared["changes"], save=save, expected_build=expected_build)

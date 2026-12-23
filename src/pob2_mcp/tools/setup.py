@@ -29,6 +29,9 @@ def pob_status() -> Dict[str, Any]:
                 if on_disk and ping.get("bridge") != on_disk:
                     result["reason"] = (f"PoB runs bridge {ping.get('bridge')} but {on_disk} is installed; "
                                         "restart PoB (pob_restart) to load it")
+                info = common._request("info", timeout=5)
+                result["open_build"] = {k: info[k] for k in ("open", "reason", "name", "file", "dirty", "hidden_copy",
+                                                             "warning") if info.get(k) is not None}
             except LiveError as exc:
                 result["bridge"] = {"error": str(exc)}
         return result
@@ -104,24 +107,28 @@ def list_builds(folder: str = "", recursive: bool = True) -> Dict[str, Any]:
 
 @mcp.tool()
 def open_build(path: str, discard_unsaved: bool = False) -> Dict[str, Any]:
-    """Open a saved build in PoB, e.g. path="guides/Ice Shot". Refuses if the open build has unsaved changes."""
-    return common._safe(common._request, "lib_open", path=path, discard=discard_unsaved)
+    """Open a saved build in PoB, e.g. path="guides/Ice Shot", and wait until it is open.
+    Returns its name, file, level and class; an error means it did not open, so do not go on
+    editing. Refuses if the open build has unsaved changes."""
+    return common._safe(common._request, "lib_open", timeout=60, path=path, discard=discard_unsaved)
 
 
 @mcp.tool()
 def new_build(name: str = "Unnamed build", xml: str = "", discard_unsaved: bool = False) -> Dict[str, Any]:
-    """Open a new build in PoB: empty, or from build XML. Not saved until save_build_as."""
-    return common._safe(common._request, "lib_new", name=name, xml=xml or None, discard=discard_unsaved)
+    """Open a new build in PoB: empty, or from build XML, and wait until it is open. Not saved until save_build_as."""
+    return common._safe(common._request, "lib_new", timeout=60, name=name, xml=xml or None, discard=discard_unsaved)
 
 
 @mcp.tool()
-def save_build_as(path: str, overwrite: bool = False) -> Dict[str, Any]:
+def save_build_as(path: str, overwrite: bool = False, expected_build: str = "") -> Dict[str, Any]:
     """Save the open build under a new path in PoB's build folder, e.g. "my builds/Ice Shot v2".
-    With overwrite=true an existing file is copied to the backups first."""
+    With overwrite=true an existing file is copied to the backups first.
+    expected_build: name or path of the build that must be open; refuses if another one is."""
     def run() -> Dict[str, Any]:
         common._guard()
         backup = _backup_library_file(path) if overwrite else None
-        result = common._request("lib_save_as", path=path, overwrite=overwrite)
+        result = common._request("lib_save_as", path=path, overwrite=overwrite,
+                                 **common._expect(expected_build))
         return {**result, "backup": backup} if backup else result
     return common._safe(run)
 
