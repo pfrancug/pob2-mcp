@@ -1,0 +1,202 @@
+-- pob2-mcp in-game build planner files ------------------------------------------
+-- PoB reads and writes the .build files of Path of Exile 2's in-game build planner
+-- itself (Modules/BuildExportPoE2.lua and its Import/Export tab). This only calls
+-- those functions on the open build; the file format is wholly PoB's.
+--
+-- Loaded by character.lua:  dofile(".../lua/planner.lua")(handlers, shared)
+-- Commands: planner_list | planner_export | planner_import
+------------------------------------------------------------------------------
+
+return function(handlers, shared)
+
+local function exporter()
+  local ok, mod = pcall(require, "Modules.BuildExportPoE2")
+  if not ok or type(mod) ~= "table" then error("this Path of Building version has no build planner export", 0) end
+  return mod
+end
+
+local function openBuild()
+  local bm = shared.buildMode()
+  if not bm or main.mode ~= "BUILD" or not bm.targetVersion or not (bm.treeTab and bm.skillsTab
+      and bm.itemsTab and bm.importTab) then
+    error("no build is open in PoB; open or create one first", 0)
+  end
+  if not bm.dbFileName and tostring(bm.buildName):match("^pob2%-mcp%-") then
+    error("PoB is showing one of pob2-mcp's hidden copies, not a build of yours; open your build again", 0)
+  end
+  return bm
+end
+
+local function given(value)
+  if value == nil or value == "" then return nil end
+  return value
+end
+
+local function folder(req, Export)
+  local dir = given(req.folder) or Export.DefaultDir()
+  if not dir:match("[/\\]$") then dir = dir .. "\\" end
+  return dir
+end
+
+local function exists(path)
+  local fh = io.open(path, "rb")
+  if fh then fh:close() end
+  return fh ~= nil
+end
+
+local function plain(text)
+  return (tostring(text or ""):gsub("%^x%x%x%x%x%x%x", ""):gsub("%^%d", ""))
+end
+
+-- One set by id or name: exact, then ignoring case, then the only one containing the text.
+local function pickSet(entries, which, kind)
+  local id = tonumber(which)
+  local text = tostring(which):lower()
+  local matches = { {}, {}, {} }
+  for _, entry in ipairs(entries) do
+    if id and entry.id == id then return entry.id end
+    local name = entry.name:lower()
+    if entry.name == which then table.insert(matches[1], entry) end
+    if name == text then table.insert(matches[2], entry) end
+    if name:find(text, 1, true) then table.insert(matches[3], entry) end
+  end
+  for _, found in ipairs(matches) do
+    if #found == 1 then return found[1].id end
+    if #found > 1 then error("more than one " .. kind .. " matches '" .. tostring(which) .. "'; use its id", 0) end
+  end
+  local names = {}
+  for _, entry in ipairs(entries) do names[#names + 1] = entry.id .. " " .. entry.name end
+  error("no " .. kind .. " matches '" .. tostring(which) .. "'; the build has: " .. table.concat(names, ", "), 0)
+end
+
+local function treeSets(bm)
+  local out = {}
+  for id, spec in ipairs(bm.treeTab.specList) do out[#out + 1] = { id = id, name = spec.title or "Default" } end
+  return out
+end
+
+local function orderedSets(order, sets)
+  local out = {}
+  for _, id in ipairs(order) do out[#out + 1] = { id = id, name = sets[id].title or "Default" } end
+  return out
+end
+
+-- The sets to export: the named ones, else the active ones.
+local function selection(bm, req)
+  local skills, items = bm.skillsTab, bm.itemsTab
+  return {
+    specIndex = given(req.tree) and pickSet(treeSets(bm), req.tree, "passive tree") or bm.treeTab.activeSpec,
+    skillSetId = given(req.skills) and pickSet(orderedSets(skills.skillSetOrderList, skills.skillSets),
+                                               req.skills, "skill set") or skills.activeSkillSetId,
+    itemSetId = given(req.items) and pickSet(orderedSets(items.itemSetOrderList, items.itemSets),
+                                             req.items, "item set") or items.activeItemSetId,
+  }
+end
+
+-- What a written file holds, read back with PoB's own reader.
+local function summary(Export, path)
+  local t = Export.ReadFile(path)
+  if not t then return { path = path } end
+  return { path = path, name = t.name, ascendancy = t.ascendancy, passives = #(t.passives or {}),
+           skills = #(t.skills or {}), items = #(t.inventory_slots or {}) }
+end
+
+function handlers.planner_list(req)
+  local Export = exporter()
+  local dir = folder(req, Export)
+  local files = {}
+  for _, f in ipairs(Export.ListBuildFiles(dir)) do files[#files + 1] = { name = f.label, path = f.path } end
+  return { folder = dir, files = files }
+end
+
+function handlers.planner_export(req)
+  local Export = exporter()
+  local bm = openBuild()
+  local dir = folder(req, Export)
+  local meta = { name = given(req.name) or bm.buildName, author = given(req.author),
+                 description = given(req.description), useGeneratedItemText = req.item_text ~= false }
+  local chosen, loadouts, paths = nil, nil, {}
+  if req.all_loadouts then
+    if given(req.tree) or given(req.skills) or given(req.items) then
+      error("all_loadouts exports every loadout; do not name sets with it", 0)
+    end
+    loadouts = Export.GetLoadouts(bm)
+    if #loadouts == 0 then error("this build has no loadouts to export", 0) end
+    local base = Export.BuildPath(meta.name, nil, dir)
+    for _, loadout in ipairs(loadouts) do
+      local spec = Export.ResolveSelection(bm, loadout)
+      paths[#paths + 1] = Export.LoadoutPath(base, loadout.fileName or loadout.name, spec and spec.treeVersion)
+    end
+  else
+    chosen = selection(bm, req)
+    local spec = Export.ResolveSelection(bm, chosen)
+    paths[1] = Export.BuildPath(meta.name, spec and spec.treeVersion, dir)
+  end
+  if not req.overwrite then
+    local there = {}
+    for _, path in ipairs(paths) do
+      if exists(path) then there[#there + 1] = path end
+    end
+    if #there > 0 then
+      error("already there, nothing was written (overwrite=true replaces): " .. table.concat(there, ", "), 0)
+    end
+  end
+  local written, errors = {}, {}
+  if loadouts then
+    written, errors = Export.WriteAllLoadouts(bm, Export.BuildPath(meta.name, nil, dir), meta, loadouts)
+  else
+    local path, err = Export.WriteFile(bm, paths[1], meta, chosen)
+    if path then written[1] = path else errors[1] = err end
+  end
+  if #written == 0 then error("PoB could not write the file: " .. table.concat(errors, "; "), 0) end
+  local files = {}
+  for _, path in ipairs(written) do files[#files + 1] = summary(Export, path) end
+  return { files = files, errors = #errors > 0 and errors or nil }
+end
+
+function handlers.planner_import(req)
+  local Export = exporter()
+  local bm = openBuild()
+  local file = given(req.file)
+  if not file then error("name the .build file to import", 0) end
+  if not file:lower():match("%.build$") then file = file .. ".build" end
+  local path = (file:match("^%a:") or file:find("[/\\]")) and file or folder(req, Export) .. file
+  if not exists(path) then error("no such file: " .. path, 0) end
+  -- everything that can be refused is refused before the build is touched
+  local content, err = Export.ReadFile(path)
+  if not content then error(err, 0) end
+  if not (req.tree or req.skills) then error("nothing to import: ask for the tree, the skills or both", 0) end
+  if req.tree and not (type(content.passives) == "table" and #content.passives > 0) then
+    error("the file has no passive tree", 0)
+  end
+  if req.skills and not (type(content.skills) == "table" and #content.skills > 0) then
+    error("the file has no skills", 0)
+  end
+
+  -- PoB reports what it skipped in popups: collect their text instead of leaving them open
+  local notes = {}
+  local popup = rawget(main, "OpenMessagePopup")
+  main.OpenMessagePopup = function(_, title, text) notes[#notes + 1] = plain(title) .. ": " .. plain(text) end
+  local ok, failure = pcall(function()
+    if req.tree then bm.importTab:ImportBuildPlannerTree(path) end
+    if req.skills then bm.importTab:ImportBuildPlannerSkills(path) end
+  end)
+  main.OpenMessagePopup = popup
+  if not ok then error("PoB could not import the file: " .. tostring(failure), 0) end
+  bm.modFlag, bm.buildFlag = true, true
+
+  local out = { path = path, name = content.name, warnings = #notes > 0 and notes or nil }
+  if req.tree then
+    local spec = bm.treeTab.specList[bm.treeTab.activeSpec]
+    out.tree = { id = bm.treeTab.activeSpec, name = spec.title or "Default", class = spec.curClassName,
+                 ascendancy = spec.curAscendClassName, points_used = (spec:CountAllocNodes()) }
+  end
+  if req.skills then
+    local id = bm.skillsTab.activeSkillSetId
+    local set = bm.skillsTab.skillSets[id]
+    out.skills = { id = id, name = set.title or "Default", groups = #set.socketGroupList }
+  end
+  return out
+end
+
+end

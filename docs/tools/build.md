@@ -10,7 +10,8 @@ Edits go to the build that is open in PoB at that moment. `expected_build` (the 
 name, or its path in PoB's build folder) makes a tool refuse, and change nothing, when
 another build is open. These tools take it: `get_stats`, `edit_build`, `undo_edit`,
 `save_build`, `save_build_as`, `switch_set`, `set_config`, `import_character`,
-`party_export`, `party_apply`, `optimize_tree` and `optimize_build`. An edit is also
+`party_export`, `party_apply`, `optimize_tree`, `optimize_build`, `export_planner` and
+`import_planner`. An edit is also
 refused when another build was opened while it was being prepared, and when PoB shows one
 of pob2-mcp's hidden copies instead of a build of yours.
 
@@ -102,6 +103,18 @@ it with Ctrl+Alt+C instead.
 | `export_build_code(path="")` | The build code PoB's Import/Export tab would make, for the open build or a saved one. |
 | `import_build(code_or_link, name="Imported build", save_as="", discard_unsaved=false)` | Opens a build from a code or from a link to a site PoB knows (pobb.in, poe.ninja, Maxroll, pob.codes, poe2db, pastebin, rentry; PoB's own list decides). `save_as` also saves it. |
 | `share_build(site="pobb.in", confirm=false)` | Uploads the open build to a site from PoB's list and returns the public link. Ask the user first. |
+
+## In-game build planner files (.build)
+
+PoB reads and writes the files of the game's build planner itself
+(`Documents\My Games\Path of Exile 2\BuildPlanner`); these tools call its own export and
+import.
+
+| Tool | Does |
+|---|---|
+| `list_planner_files(folder="")` | The `.build` files there, with their full paths. |
+| `export_planner(name="", tree="", skills="", items="", all_loadouts=false, author="", description="", item_text=true, overwrite=false, folder="", expected_build="")` | Writes the open build as a `.build` file: the active passive tree, skill set and item set, or the ones named (see `list_sets`); `all_loadouts` writes one file per loadout. An existing file is only replaced with `overwrite`. The answer counts the passives, skills and items in each file. The build is not changed. |
+| `import_planner(file, tree=true, skills=false, folder="", expected_build="")` | Adds the file's passive tree as a new tree, and with `skills` its skills as a new skill set, and makes them active. PoB takes no items from these files, and they carry no Full DPS marks, so `FullDPS` reads 0 after importing skills until you mark them in PoB. `warnings` lists what PoB skipped, and the answer has the numbers before and after. Not written to disk; `undo_edit` takes it back. |
 
 ## Character import (PoB's Import tab)
 

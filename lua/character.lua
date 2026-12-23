@@ -5,11 +5,12 @@
 -- PoB's OAuth token). Every step is asynchronous in PoB, so each command starts a
 -- step and returns; `char_status` reports where the Import tab is.
 --
--- Loaded by bridge.lua:  dofile(".../lua/character.lua")(handlers)
+-- Loaded by bridge.lua:  dofile(".../lua/character.lua")(handlers, shared). It also loads
+-- planner.lua (PoB's in-game build planner files) from the same folder.
 -- Commands: char_status | char_login | char_list | char_import
 ------------------------------------------------------------------------------
 
-return function(handlers)
+return function(handlers, shared)
 
 local function importTab()
   local bm = main and main.modes and main.modes["BUILD"]
@@ -113,5 +114,8 @@ function handlers.char_import(req)
   end)
   return { started = true, character = record.name, part = part }
 end
+
+local here = debug.getinfo(1, "S").source:match("^@(.*[/\\])") or ""
+dofile(here .. "planner.lua")(handlers, shared)
 
 end

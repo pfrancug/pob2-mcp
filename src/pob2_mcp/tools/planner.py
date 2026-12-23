@@ -1,0 +1,79 @@
+"""In-game build planner files (.build): PoB writes and reads them itself (lua/planner.lua)."""
+
+from __future__ import annotations
+
+from typing import Any, Dict
+
+from .. import undo
+from ..live import BridgeCommandError, LiveSession
+from . import build as build_tools, common
+from .common import mcp
+
+
+@mcp.tool()
+def list_planner_files(folder: str = "") -> Dict[str, Any]:
+    """The .build files of Path of Exile 2's in-game build planner (name and full path).
+    folder: another folder than the game's BuildPlanner folder."""
+    return common._safe(lambda: common._request("planner_list", folder=folder))
+
+
+@mcp.tool()
+def export_planner(name: str = "", tree: str = "", skills: str = "", items: str = "",
+                   all_loadouts: bool = False, author: str = "", description: str = "",
+                   item_text: bool = True, overwrite: bool = False, folder: str = "",
+                   expected_build: str = "") -> Dict[str, Any]:
+    """Save the open build as a .build file the in-game build planner loads. PoB writes it.
+
+    One file holds one passive tree, skill set and item set: the active ones, or the ones
+    you name (name or id, see list_sets). all_loadouts=true writes one file per loadout.
+    name: the build name in game and the file name (default: the build's name).
+    item_text: items without a note get one listing their mods.
+    overwrite: replace a file that is already there; ask the user first.
+    The files go to the game's BuildPlanner folder, or to `folder`. The build is not changed.
+    """
+    def run() -> Dict[str, Any]:
+        common._guard()
+        return common._request("planner_export", name=name, tree=tree, skills=skills, items=items,
+                               all_loadouts=all_loadouts, author=author, description=description,
+                               item_text=item_text, overwrite=overwrite, folder=folder,
+                               **common._expect(expected_build))
+    return common._safe(run)
+
+
+@mcp.tool()
+def import_planner(file: str, tree: bool = True, skills: bool = False, folder: str = "",
+                   expected_build: str = "") -> Dict[str, Any]:
+    """Bring a .build file of the in-game build planner into the open build, with PoB's import.
+
+    file: a name from list_planner_files, or a full path. tree=true adds its passive tree as
+    a new tree and makes it active; skills=true adds its skills as a new skill set and makes
+    it active. PoB takes nothing else from these files (no items). `warnings` is what PoB
+    skipped. Nothing is written to disk until save_build; undo_edit takes the import back.
+    expected_build: name or path of the build that must be open; refuses if another one is.
+    """
+    def run() -> Dict[str, Any]:
+        common._guard()
+        with LiveSession(expect=expected_build) as session:
+            original = session.read_xml()
+            info = session.info()
+            before = common._calc(original)["stats"]
+            params = dict(file=file, tree=tree, skills=skills, folder=folder,
+                          **common._expect(expected_build))
+            if session.bridge.open_id is not None:
+                params["open_id"] = session.bridge.open_id
+            try:
+                answer = session.bridge.request("planner_import", **params)
+            except BridgeCommandError:
+                if session.read_xml() != original:  # PoB failed half-way
+                    build_tools._rollback(session, original, info)
+                raise
+            step = undo.push(original, file=info.file, name=info.name,
+                             changes=[{"type": "planner_import", "file": answer["path"],
+                                       "tree": tree, "skills": skills}])
+            after = common._calc(session.read_xml())["stats"]
+        out = {k: v for k, v in answer.items() if k not in ("id", "ok")}
+        out.update(build=info.name, saved=False,
+                   undo=f"undo_edit restores the build as it was (step {step})",
+                   stats=common._delta(before, after))
+        return out
+    return common._safe(run)
