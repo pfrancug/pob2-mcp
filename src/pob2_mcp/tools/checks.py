@@ -6,6 +6,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
+from .. import legality
 from . import build as build_tools, common, rankings as rankings_tools, solve as solve_tools
 from .common import mcp
 
@@ -23,8 +24,8 @@ def build_warnings() -> Dict[str, Any]:
     tree; PoB 0.27 moved quest rewards there from the Configuration tab) with whether each
     is taken and, for pick-one rewards, the options and the one chosen.
 
-    `attention` lists the resistances below their cap, the pools with nothing unreserved
-    and quest reward passives not taken, so the problems are easy to spot. The open build
+    `attention` lists the resistances below their cap, the pools with nothing unreserved,
+    two supports of the same family on one skill (PoB silently counts only one) and quest reward passives not taken, so the problems are easy to spot. The open build
     is not changed.
     """
     def run() -> Dict[str, Any]:
@@ -38,6 +39,7 @@ def build_warnings() -> Dict[str, Any]:
                 attention.append(f"{pool['pool']} is over-reserved (unreserved {pool['unreserved']})")
             elif pool["total"] and pool["unreserved"] == 0:
                 attention.append(f"{pool['pool']} is fully reserved")
+        attention += [legality.family_line(f) for f in answer.pop("same_family", None) or []]
         rewards = answer.get("quest_rewards") or []
         missing = [r["name"] for r in rewards if not r.get("allocated")]
         unchosen = [r["name"] for r in rewards if r.get("allocated") and r.get("options") and not r.get("chosen")]

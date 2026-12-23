@@ -29,6 +29,7 @@ from __future__ import annotations
 import time
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
+from .legality import Checker
 from .objective import Objective
 
 #: paths re-measured each step besides new or changed ones (the best by their last gain per point)
@@ -56,7 +57,8 @@ class Settings:
     def __init__(self, objective: Objective, budget: int, respec: int, max_path_cost: int,
                  types: Sequence[str], require: Sequence[Any] = (), avoid: Sequence[Any] = (),
                  keep: Sequence[Any] = (), default_attribute: str = "Strength",
-                 deadline: Optional[float] = None, max_steps: int = MAX_STEPS) -> None:
+                 deadline: Optional[float] = None, max_steps: int = MAX_STEPS,
+                 checker: Optional[Checker] = None) -> None:
         self.objective = objective
         self.budget = budget
         self.respec = respec
@@ -68,6 +70,8 @@ class Settings:
         self.default_attribute = default_attribute
         self.deadline = deadline
         self.max_steps = max_steps
+        #: refuses steps after which PoB flags a new problem (None: not checked)
+        self.checker = checker
         self.avoid: Set[int] = set()
         self.keep: Set[int] = set()
 
@@ -127,6 +131,8 @@ class Run:
         self.force: Optional[int] = None
         self.stopped_early = False
         self.trials = 0
+        #: steps taken back because PoB flagged a problem after them
+        self.refused: List[Dict[str, Any]] = []
 
     # -- numbers -----------------------------------------------------------------------
 
@@ -301,9 +307,12 @@ class Run:
         stats = self.wi.apply(change)
         after = int((self.wi.points or {}).get("normal_used") or 0)
         cost = move.get("cost", len(move["add"]))
-        if after - before != cost:
+        problems = self.s.checker.problems(getattr(self.wi, "flags", None)) if self.s.checker else []
+        if problems:
+            self.refused.append({"change": f"passive {move.get('name')}", "why": problems})
+        if after - before != cost or problems:
             # PoB allocated something else than measured (the path no longer connects as
-            # it did): put the session back and never try this move again
+            # it did), or flags a problem: put the session back and never try this move again
             self.wi = self.reopen(snapshot)
             self.tabu.add(move.get("tabu") or ("add", tuple(move["add"])))
             return False
@@ -349,6 +358,8 @@ class Run:
             move = {**best, "add": [int(n) for n in best["path"]], "attributes": self._attrs(best),
                     "cost": len(best["path"]), "kind": "require"}
             if not self._apply(move, "require"):
+                if self.refused:
+                    raise SearchError(f"with {best.get('name')} PoB flags: {'; '.join(self.refused[-1]['why'])}")
                 raise SearchError(f"PoB could not allocate the path to {best.get('name')}")
             self.required.add(int(best["id"]))
 
@@ -416,10 +427,11 @@ def net_change(original: Iterable[int], steps: Sequence[Mapping[str, Any]]) -> D
 
 
 def verify_runs(runs: Sequence[Run], original: Iterable[int], objective: Objective, full_base: Mapping[str, Any],
-                full_calc: Callable[[List[Dict[str, Any]]], Dict[str, Any]]) -> List[Dict[str, Any]]:
+                full_calc: Callable[[List[Dict[str, Any]]], Tuple[Dict[str, Any], List[str]]]) -> List[Dict[str, Any]]:
     """Check each run's tree with PoB's full calculation (`full_calc(changes)` returns the
-    stats of the build with that edit_build change list). A tree the full calculation finds
-    worse than the build loses its last steps one at a time (at most TRIM_CHECKS checks).
+    stats of the build with that edit_build change list, and the problems PoB flags in it).
+    A tree the full calculation finds worse than the build, or not allowed, loses its last
+    steps one at a time (at most TRIM_CHECKS checks).
     Distinct trees only; best first."""
     original = list(original)
     seen: Set[Tuple[Any, ...]] = set()
@@ -443,15 +455,15 @@ def verify_runs(runs: Sequence[Run], original: Iterable[int], objective: Objecti
             seen.add(key)
             if not change["changes"]:
                 break
-            stats = full_calc(change["changes"])
+            stats, problems = full_calc(change["changes"])
             score, broken = judge(stats)
-            if (score > EPS and not broken) or dropped >= TRIM_CHECKS:
+            if (score > EPS and not broken and not problems) or dropped >= TRIM_CHECKS:
                 out.append({"change": change, "steps": steps, "stats": stats, "score": score,
-                            "breaks": broken, "dropped_steps": dropped, "run": run})
+                            "breaks": broken, "problems": problems, "dropped_steps": dropped, "run": run})
                 break
             steps = steps[:-1]
             dropped += 1
-    out.sort(key=lambda c: (not c["breaks"] and c["score"] > EPS, c["score"]), reverse=True)
+    out.sort(key=lambda c: (not c["breaks"] and not c["problems"] and c["score"] > EPS, c["score"]), reverse=True)
     return out
 
 

@@ -40,9 +40,9 @@ result (`same_as` gives the first trial's index).
 `verify=N` re-checks the first N trials (the best N when `sort_by` is given; at most 25)
 with PoB's full calculation, the one behind its sidebar: each change is made for real in
 a fresh hidden copy of the build, which takes about half a second per trial. Each
-re-checked trial gets `verified`: `matches: true` when the full numbers agree with the
-fast ones, otherwise `matches: false`, the stats that differ (`differences`, fast and
-full) and the full numbers' `change`. The answer's `verification` says how many were
+re-checked trial gets `verified` with the full numbers' `change`, always, so both are side
+by side: `matches: true` when they agree with the fast ones, otherwise `matches: false` and
+the stats that differ (`differences`, fast and full). The answer's `verification` says how many were
 checked and how many differ, whether the build's own numbers agree (`base_matches`), and
 a plain-language `note`. When they disagree, trust the full numbers.
 
@@ -71,7 +71,7 @@ too.
 
 | Tool | Does |
 |---|---|
-| `build_warnings()` | What PoB itself flags: the lines of its red "Warnings" badge (unmet Strength, Dexterity or Intelligence requirements, too many points, negative unreserved Life, Mana or Spirit, damage over the game limit, jewel and socket limits), PoB's own numbers for each resistance (value, how much is missing to the cap, how much is over it) and each reservation pool (total, unreserved, reserved), `quest_rewards` (PoB's quest reward passives, whether each is taken and, for pick-one rewards, the options and the one chosen), and `attention`: the resistances below their cap, the over-reserved pools and the quest reward passives not taken, in plain words. |
+| `build_warnings()` | What PoB itself flags: the lines of its red "Warnings" badge (unmet Strength, Dexterity or Intelligence requirements, too many points, negative unreserved Life, Mana or Spirit, damage over the game limit, jewel and socket limits), PoB's own numbers for each resistance (value, how much is missing to the cap, how much is over it) and each reservation pool (total, unreserved, reserved), `quest_rewards` (PoB's quest reward passives, whether each is taken and, for pick-one rewards, the options and the one chosen), and `attention`: the resistances below their cap, the over-reserved pools, two supports of the same family on one skill (PoB silently counts only one) and the quest reward passives not taken, in plain words. |
 | `explain_stat(stat="", skill="", group=0, minion=false, limit=6, max_rows=40)` | How PoB arrived at a number: the rows of its Calcs tab that show the stat (`stat` is a stat name as `get_stats` returns it, e.g. `Life`, `FireResist`, `CritChance`, `TotalDPS`; other words such as "cooldown" match row labels), each with the value PoB displays and the breakdown PoB shows when you hover it: formula lines, per-source tables and the modifiers with their value, notes and source (item, passive, gem, base). `skill` picks the skill by name or part of one, `group` by its skill group number; without either it is the sidebar's main skill, whatever the Calcs tab has selected. Another skill is calculated on a hidden copy, so the build does not change. Each row's `match` says why it is listed, best first: `shows` (the row shows the stat, or one hand's share of it), `breakdown`, `modifiers`, `enemy modifiers` or `label`; `exact` is false when no row shows the stat itself. With no match, `available` lists the rows and their stat names. `minion` explains the minion. |
 | `evaluate_scenarios(scenarios=None, fields=None)` | The build measured against different enemies, side by side. Default: PoB's enemy presets `mapping` (not a boss), `boss`, `pinnacle` and `uber`. A scenario can be any `{"var": value}` set of Configuration options (checked like `set_config`). Returns the stats per scenario and how each differs from the first (`vs_first`). The build and its configuration are not changed. |
 | `audit_config(limit=80)` | What the Configuration tab assumes: every option that differs from PoB's default (value and default, grouped by section) and the enemy options with the value PoB applies, so a number is not read without knowing what it was measured against. |

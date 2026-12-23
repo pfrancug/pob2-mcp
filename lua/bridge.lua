@@ -223,9 +223,17 @@ end
 
 -- Recalculate the build on screen from its own data: a hidden build shared PoB's global
 -- calculation cache and window title.
+-- PoB counts gems and gem groups in one global table, which its warnings read; a hidden
+-- build overwrites it, so it is counted again for whichever build is calculated next.
+local function countGems(bm)
+  local tab = bm and bm.skillsTab
+  if tab and tab.UpdateGlobalGemCountAssignments then pcall(tab.UpdateGlobalGemCountAssignments, tab) end
+end
+
 local function restoreVisible(visible)
   if wipeGlobalCache then pcall(wipeGlobalCache) end
   if visible then
+    countGems(visible)
     visible.buildFlag = true
     if visible.spec and visible.spec.SetWindowTitleWithBuildClass then
       pcall(function() visible.spec:SetWindowTitleWithBuildClass() end)
@@ -671,6 +679,13 @@ function handlers.calc(req)
     tree_version = bm.spec and bm.spec.treeVersion or nil,
     groups = {},
   }
+  -- req.flags: also what PoB flags about the build (lua/checks.lua), from a calculation
+  -- made with this build's own gem counts
+  if req.flags and M.shared.flags then
+    countGems(bm)
+    bm.calcsTab:BuildOutput()
+    result.flags = M.shared.flags(bm)
+  end
   if bm.spec and bm.spec.CountAllocNodes then
     local used, ascUsed = bm.spec:CountAllocNodes()
     result.points_used = used
@@ -731,6 +746,7 @@ local function wiGroups(bm)
     for k, g in ipairs(group.gemList or {}) do
       gems[k] = { id = g.gemId or "", name = g.nameSpec or (g.gemData and g.gemData.name) or "",
                   support = g.gemData and g.gemData.grantedEffect and g.gemData.grantedEffect.support or false,
+                  families = g.gemData and g.gemData.grantedEffect and g.gemData.grantedEffect.gemFamily or nil,
                   enabled = g.enabled ~= false }
     end
     out[i] = { index = i, label = group.label or "", enabled = group.enabled ~= false, gems = gems }
@@ -776,6 +792,7 @@ local function wiFullCalc(bm)
     local slot = items and items.slots["Charm " .. i]
     if slot then before[slot.slotName] = slot.selItemId end
   end
+  countGems(bm)
   bm.calcsTab:BuildOutput()
   for name, id in pairs(before) do
     local now = items.slots[name].selItemId
@@ -1127,11 +1144,12 @@ function handlers.wi_open(req)
   end
   wiCalculator(sess)
   wiSettle(sess)
+  local flags = M.shared.flags and M.shared.flags(bm) or nil
   M.sessions[id] = sess
   restoreVisible(visible)
   local used, ascUsed = bm.spec:CountAllocNodes()
   return { session = id, base = pickFields(sess.base, req.fields), baseline_gap = sess.baselineGap, points_used = used, points = wiPoints(bm),
-           ascendancy_points_used = ascUsed, groups = wiGroups(bm), main_group = bm.mainSocketGroup }
+           flags = flags, ascendancy_points_used = ascUsed, groups = wiGroups(bm), main_group = bm.mainSocketGroup }
 end
 
 -- trials: list of { add = {ids}, remove = {ids}, attributes = {[id] = name},
@@ -1336,11 +1354,12 @@ function handlers.wi_apply(req)
   local bm = sess.bm
   local ok, err = pcall(wiApplyChange, bm, req.change or {})
   if not ok then restoreVisible(visible) error(err, 0) end
+  local flags = M.shared.flags and M.shared.flags(bm) or nil
   wiCalculator(sess)
   restoreVisible(visible)
   local used, ascUsed = bm.spec:CountAllocNodes()
   return { base = pickFields(sess.base, req.fields), points_used = used, ascendancy_points_used = ascUsed,
-           points = wiPoints(bm),
+           points = wiPoints(bm), flags = flags,
            groups = wiGroups(bm), main_group = bm.mainSocketGroup }
 end
 
@@ -1684,12 +1703,13 @@ end
 -- More commands live next to this file: lua/lookup.lua (look_*, code_*: game
 -- data and build codes), lua/character.lua (char_*: PoB's character import) and
 -- lua/plan.lua (wi_links, wi_steps, lvl_check, party_export: leveling plans and
--- party play), which uses the what-if helpers below.
+-- party play), which uses the what-if helpers below; lua/checks.lua says what PoB flags
+-- about a hidden build (shared.flags).
 M.shared = { session = wiSession, pick = pickFields, restore = restoreVisible, buildMode = buildMode,
              hidden = hiddenBuild, calculator = wiCalculator, gemLevel = wiGemLevel, fullCalc = wiFullCalc }
 do
   local errors = {}
-  for _, name in ipairs({ "lookup.lua", "character.lua", "plan.lua" }) do
+  for _, name in ipairs({ "checks.lua", "lookup.lua", "character.lua", "plan.lua" }) do
     local loaded, add = pcall(dofile, M.luaDir .. name)
     if loaded and type(add) == "function" then
       add(handlers, M.shared)

@@ -9,7 +9,8 @@ PoB's numbers through an ``Objective``; it never computes a stat.
 Moves, one swap at a time:
 
 * gem: replace one support gem of a socket group with another support (the group keeps
-  its size; a support the build already uses anywhere is not offered again);
+  its size; a support the build already uses anywhere is not offered again, nor one of
+  the same family as another support in the group, which PoB counts only once);
 * unique: put a unique item in an item slot;
 * anoint: anoint the amulet with a notable;
 * spare: wear an item the build stores but does not wear (PoB's own slot rules say where
@@ -32,7 +33,8 @@ gem or item move with the largest gain that keeps the limits, one at a time
 session to the tree search with the points that are left. Each run after the first does
 without the biggest swap of every earlier run (``banned_after``), so the answer offers
 real alternatives ("without this support or unique"). A build the full calculation finds worse than the
-original loses its last steps one at a time until it is not.
+original, or in which PoB flags a new problem, loses its last steps one at a time until it
+is not. A step after which PoB flags a new problem (``legality``) is taken back at once.
 """
 
 from __future__ import annotations
@@ -43,6 +45,7 @@ from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Seque
 
 from . import tree_opt
 from .api import Build
+from .legality import Checker, share_family
 from .live_gems import read_skill_groups
 from .objective import Objective
 
@@ -72,13 +75,15 @@ class Settings:
 
     def __init__(self, objective: Objective, tree: tree_opt.Settings, passives: bool = True,
                  gem_groups: Optional[Sequence[int]] = None, gems: bool = True,
-                 deadline: Optional[float] = None) -> None:
+                 deadline: Optional[float] = None, checker: Optional[Checker] = None) -> None:
         self.objective = objective
         self.tree = tree
         self.passives = passives
         self.gems = gems
         self.gem_groups = set(gem_groups) if gem_groups else None
         self.deadline = deadline
+        #: refuses steps after which PoB flags a new problem (None: not checked)
+        self.checker = checker
 
     def out_of_time(self) -> bool:
         return self.deadline is not None and time.monotonic() > self.deadline
@@ -87,7 +92,7 @@ class Settings:
 class Catalog:
     """Candidates found before the search, measured once on the build as it is.
 
-    supports: [{"name", "gem_id"}] every support PoB knows.
+    supports: [{"name", "gem_id", "families"}] every support PoB knows.
     uniques: {slot: [{"name", "text"}]} uniques that fit each slot.
     anoints: [{"id", "name"}] notables the amulet can be anointed with (slot `anoint_slot`).
     spares: [{"id", "name", "slots", "text"}] stored items not worn, with the slots they fit.
@@ -203,6 +208,9 @@ def gem_moves(groups: Sequence[Mapping[str, Any]], catalog: Catalog, settings: S
             for s in catalog.shortlist.get(index, []):
                 if s["name"].lower() in used:
                     continue
+                if any(share_family(s, other) for i, other in enumerate(group.get("gems") or [], 1)
+                       if i != slot and other.get("support") and other.get("enabled", True)):
+                    continue
                 moves.append({"kind": "gem", "key": ("gem", index, slot, s["name"]), "group": index,
                               "slot": slot, "old": gem.get("name"), "new": s["name"],
                               "trial": {"gems": [[index, slot, s["gem_id"]]]}})
@@ -228,6 +236,8 @@ class Run:
         self.tabu: Set[Tuple[Any, ...]] = set()
         self.last_gain: Dict[Tuple[Any, ...], float] = {}
         self.stopped_early = False
+        #: steps taken back because PoB flagged a problem after them
+        self.refused: List[Dict[str, Any]] = []
         self.required_done = False
         #: supports, uniques and anoints this run must do without (see banned_after)
         self.banned: Set[Tuple[Any, ...]] = set()
@@ -313,6 +323,11 @@ class Run:
         except Exception:  # noqa: BLE001 - PoB refused the change: never try it again
             self._restore(snapshot, move["key"])
             return False
+        problems = self.s.checker.problems(getattr(self.wi, "flags", None)) if self.s.checker else []
+        if problems:
+            self.refused.append({"change": describe(move), "why": problems})
+            self._restore(snapshot, move["key"])
+            return False
         score = self._score(stats)
         if score - prev <= EPS or not self._keeps_limits(stats):
             self._restore(snapshot, move["key"])
@@ -372,7 +387,7 @@ class Run:
             return 0
         settings = tree_opt.Settings(self.s.objective, max(0, budget), max(0, respec), t.max_path_cost, t.types,
                                      require=require, default_attribute=t.default_attribute,
-                                     deadline=self.s.deadline, max_steps=t.max_steps)
+                                     deadline=self.s.deadline, max_steps=t.max_steps, checker=self.s.checker)
         settings.avoid, settings.keep = set(t.avoid), set(t.keep)
         run = tree_opt.Run(self.wi, settings, self.base, self.reopen, current=self.cur_stats)
         try:
@@ -380,6 +395,7 @@ class Run:
         finally:
             self.wi = run.wi
             self.trials += run.trials
+            self.refused += run.refused
         self.required_done = True
         if run.stopped_early:
             self.stopped_early = True
@@ -457,10 +473,10 @@ def change_list(original: Iterable[int], steps: Sequence[Mapping[str, Any]]) -> 
 
 
 def verify_runs(runs: Sequence[Run], original: Iterable[int], objective: Objective, full_base: Mapping[str, Any],
-                full_calc: Callable[[List[Dict[str, Any]]], Dict[str, Any]]) -> List[Dict[str, Any]]:
+                full_calc: Callable[[List[Dict[str, Any]]], Tuple[Dict[str, Any], List[str]]]) -> List[Dict[str, Any]]:
     """Check each run's build with PoB's full calculation (`full_calc(changes)` returns the
-    stats of the build with that edit_build change list). A build the full calculation finds
-    worse loses its last steps one at a time (at most TRIM_CHECKS checks). Distinct change
+    stats of the build with that edit_build change list, and the problems PoB flags in it).
+    A build the full calculation finds worse, or not allowed, loses its last steps one at a time (at most TRIM_CHECKS checks). Distinct change
     lists only; best first."""
     original = list(original)
     seen: Set[str] = set()
@@ -475,20 +491,31 @@ def verify_runs(runs: Sequence[Run], original: Iterable[int], objective: Objecti
             if key in seen or not change["changes"]:
                 break
             seen.add(key)
-            stats = full_calc(change["changes"])
+            stats, problems = full_calc(change["changes"])
             score = objective.score(stats, full_base)
             broken = objective.breaks(stats, full_base) if objective.limits else []
-            if (score > EPS and not broken) or dropped >= TRIM_CHECKS:
+            if (score > EPS and not broken and not problems) or dropped >= TRIM_CHECKS:
                 same = signature(change)
                 if same not in shapes:
                     shapes.add(same)
                     out.append({"change": change, "steps": steps, "stats": stats, "score": score,
-                                "breaks": broken, "dropped_steps": dropped, "run": run})
+                                "breaks": broken, "problems": problems, "dropped_steps": dropped, "run": run})
                 break
             steps = steps[:-1]
             dropped += 1
-    out.sort(key=lambda c: (not c["breaks"] and c["score"] > EPS, c["score"]), reverse=True)
+    out.sort(key=lambda c: (not c["breaks"] and not c["problems"] and c["score"] > EPS, c["score"]), reverse=True)
     return out
+
+
+def describe(move: Mapping[str, Any]) -> str:
+    """A gem or item move in a few words."""
+    if move["kind"] == "gem":
+        return f"support {move.get('new')} instead of {move.get('old')} in group {move.get('group')}"
+    if move["kind"] == "anoint":
+        return f"anoint {move.get('notable')}"
+    if move["kind"] == "craft":
+        return f"crafted mod {move.get('mod')} on {move['slot']}"
+    return f"{move.get('item')} in {move['slot']}"
 
 
 def what(move: Mapping[str, Any]) -> Tuple[Any, ...]:

@@ -66,7 +66,10 @@ Targets Path of Building for Path of Exile 2 ("Path of Building 2", 0.27+) and P
     build-site list), `lua/character.lua` (`char_*`: drives PoB's Import tab) and
     `lua/plan.lua` (`wi_links`, `wi_steps`: a session's allocated tree and PoB's Required
     Level per step via `EstimatePlayerProgress`; `lvl_check`: full calc at an earlier level;
-    `party_export`: PoB's Export Support text).
+    `party_export`: PoB's Export Support text) and `lua/checks.lua` (`shared.flags`: the lines
+    of PoB's "Warnings" badge for a hidden build, and supports of one family in a group;
+    returned by `wi_open`, `wi_apply` and `calc` with `flags`). PoB counts gems in a global
+    table (`GlobalGemAssignments`), so `countGems` runs before each such calculation.
 * **PoB 0.27 specifics.** Quest rewards are tree nodes (`isQuestReward`, `isFreeAllocate`:
   free, standing alone); they are left out of `wi_tree` and stay fixed in `wi_links`. Seven
   are pick-one (`isMultipleChoiceVariant`), saved as `<Overrides><VariantOverride>` and
@@ -104,7 +107,8 @@ Targets Path of Building for Path of Exile 2 ("Path of Building 2", 0.27+) and P
     new instance waits, deletes `.old` and re-injects).
   * Measuring and searching: `pob_calc.py`, `pob_whatif.py`; `objective.py` (goals and
     limits for `evaluate_many` and `rank_*`: weighted percent score, limit checks);
-    `tree_opt.py` (`optimize_tree`: greedy steps and respec swaps in a what-if session, then
+    `legality.py` (compares those flags with the build's own: a search step that adds or
+    worsens a problem is refused); `tree_opt.py` (`optimize_tree`: greedy steps and respec swaps in a what-if session, then
     the change list checked with PoB's full calculation); `build_opt.py` (`optimize_build`:
     supports, uniques, anoints, spares and crafts measured once and shortlisted, then gem
     and item swaps alternating with `tree_opt` passive phases, full-calc check and trim;

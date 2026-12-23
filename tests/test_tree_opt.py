@@ -10,7 +10,7 @@ import pytest
 from pob2_mcp.api import Build
 from pob2_mcp.objective import Objective
 from pob2_mcp.tools.changes import _apply_changes
-from pob2_mcp import tree_opt
+from pob2_mcp import legality, tree_opt
 
 #        start(1) - 2 - 3 - 4(notable, 50)
 #                  \
@@ -211,10 +211,44 @@ def test_net_change_and_verify_trim():
         calls.append(changes)
         # the whole tree is worse in the "full calculation"; without the swap it is better
         dealloc = any(c["type"] == "deallocate" for c in changes)
-        return {"CombinedDPS": 5.0 if dealloc else 60.0}
+        return {"CombinedDPS": 5.0 if dealloc else 60.0}, []
     out = tree_opt.verify_runs([r], [1, 2, 7, 8], objective, base, full_calc)
     assert len(out) == 1 and out[0]["dropped_steps"] == 1
     assert out[0]["change"]["allocate"] == [3, 4] and len(calls) == 2
+
+
+def test_a_step_pob_flags_is_taken_back_and_reported():
+    wi = FakeWhatIf()
+    objective = Objective.parse("CombinedDPS")
+    objective.check(wi.base)
+    settings = tree_opt.Settings(objective, 3, 0, 4, ["Normal", "Notable", "Keystone"])
+    settings.checker = legality.Checker({"warnings": []})
+    apply = wi.apply
+
+    def flagged(change):  # PoB flags a problem once passive 4 is in
+        stats = apply(change)
+        wi.flags = {"warnings": ["You have too many passive points allocated"] if 4 in wi.alloc else []}
+        return stats
+
+    def reopen(xml):
+        wi.alloc, wi.flags = {1, 2, 7, 8}, {"warnings": []}
+        return wi
+    wi.apply = flagged
+    r = tree_opt.Run(wi, settings, wi.base, reopen).run()
+    assert 4 not in r.added and {5, 6} <= r.added
+    assert r.refused[0] == {"change": "passive n4", "why": ["You have too many passive points allocated"]}
+
+
+def test_verify_drops_steps_that_leave_a_build_pob_flags():
+    r = tree_opt.Run(FakeWhatIf(), tree_opt.Settings(Objective.parse("CombinedDPS"), 9, 0, 4, ["Notable"]),
+                     {"CombinedDPS": 3.0}, lambda xml: None)
+    r.steps = [{"allocate": [3, 4], "fast_gain": 51.0}, {"allocate": [5], "fast_gain": 10.0}]
+
+    def full_calc(changes):
+        nodes = changes[0]["nodes"]
+        return {"CombinedDPS": 3.0 + 10 * len(nodes)}, ["Your unreserved Spirit is negative"] if 5 in nodes else []
+    out = tree_opt.verify_runs([r], [1, 2], r.s.objective, {"CombinedDPS": 3.0}, full_calc)
+    assert out[0]["change"]["allocate"] == [3, 4] and out[0]["dropped_steps"] == 1 and out[0]["problems"] == []
 
 
 def test_attributes_change_writes_pob_override(minimal_xml):

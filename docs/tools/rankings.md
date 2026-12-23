@@ -21,8 +21,9 @@ is, by PoB's fast calculator. Nothing is changed or saved.
 `metric` is any PoB stat name (`CombinedDPS`, `TotalEHP`, `Life`, `EnergyShield`, ...).
 `fields` and `config` work as in `evaluate_many`. Before answering, the best `verify`
 rows (default 5, never more than `limit`; 0 turns it off) are re-checked with PoB's full
-calculation, as `evaluate_many`'s `verify` does: each has `verified`, and a row whose full
-numbers differ also gets the full `gain` there. `verification` sums it up.
+calculation, as `evaluate_many`'s `verify` does: each has `verified` with the full `gain`
+(or `worth`), so the fast and the full number are always side by side, also when they agree.
+`verification` sums it up.
 
 ### Goals and limits
 
@@ -59,5 +60,5 @@ that keep the limits are re-checked with the full calculation. In `rank_items` a
 `rank_item_mods`, an item or mod whose removal would break a limit is
 `needed_for_limits` (with `removing_breaks`) and comes first. In `rank_allocated` such
 a passive comes last, so the passives at the top are the ones you can take out without
-breaking anything. A re-checked row whose full numbers differ gets its full `score` and
+breaking anything. A re-checked row has its full `score` and
 limit check (or `worth` and `needed_for_limits`) under `verified`.

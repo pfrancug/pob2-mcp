@@ -57,6 +57,8 @@ class WhatIf:
         self.points: dict = reply.get("points") or {}
         self.groups: list[dict[str, Any]] = reply.get("groups") or []
         self.main_group: int = int(reply.get("main_group") or 1)
+        #: what PoB flags about the session's build now (`legality`); None from an older bridge
+        self.flags: dict | None = reply.get("flags")
         self.trials = 0
 
     # -- plumbing -----------------------------------------------------------
@@ -100,6 +102,7 @@ class WhatIf:
         self.base = numbers(reply.get("base"))
         self.points_used = reply.get("points_used")
         self.points = reply.get("points") or self.points
+        self.flags = reply.get("flags")
         self.groups = reply.get("groups") or self.groups
         self.main_group = int(reply.get("main_group") or self.main_group)
         return self.base

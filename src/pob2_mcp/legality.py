@@ -1,0 +1,112 @@
+"""Is a build the search made allowed? Reads what Path of Building flags about it.
+
+The bridge returns PoB's own warning lines for a build (its red "Warnings" badge) and the
+supports of one family that share a socket group (``lua/checks.lua``). A search compares
+them with the lines the build already had: a change may not add a problem or make one
+worse. Nothing is calculated here; the lines and the numbers in them are PoB's.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any, Dict, List, Mapping, Optional, Tuple
+
+#: lines that say something worth knowing but do not make a build impossible
+_INFO = (re.compile(r"passives available$"), re.compile(r"exceeds? in game limit$", re.I))
+#: lines `requirements=False` lets through (optimize_*'s keep_requirements)
+_REQUIREMENT = re.compile(r"^(You do not meet the (Strength|Dexterity|Intelligence) requirement|"
+                          r"Your unreserved Spirit is negative)")
+#: PoB's lines with an amount: how far over the limit the build is
+_GROUPS = re.compile(r"^(You have too many gem groups allocated)\. Max allowed is (\d+)\. You have (\d+)")
+_CHARMS = re.compile(r"^(Enabled charms exceed available charm slots) \((\d+) enabled, (\d+) available\)")
+_WEAPON_SET = re.compile(r"^You have allocated (\d+) (too many weapon set \d+ passives)")
+_LINEAGE = re.compile(r"^(You have too many .+ lineage support gems allocated)")
+_COST = re.compile(r"^(You do not have enough .+ to use): (.*)$")
+
+
+def _read(line: str) -> Tuple[str, int]:
+    """What a warning line is about, and how far over the limit it says the build is."""
+    found = _GROUPS.match(line)
+    if found:
+        return found[1], int(found[3]) - int(found[2])
+    found = _CHARMS.match(line)
+    if found:
+        return found[1], int(found[2]) - int(found[3])
+    found = _WEAPON_SET.match(line)
+    if found:
+        return found[2], int(found[1])
+    found = _REQUIREMENT.match(line) or _LINEAGE.match(line)
+    if found:
+        return found[1], 0
+    found = _COST.match(line)
+    if found:
+        return found[1], len(found[2].split(", "))
+    return line, 0
+
+
+def family_line(entry: Mapping[str, Any]) -> str:
+    where = f"group {entry.get('group')}" + (f" ({entry['label']})" if entry.get("label") else "")
+    return (f"{' and '.join(entry.get('supports') or [])} are the same kind of support in {where}: "
+            "only one of them works")
+
+
+def lines(flags: Optional[Mapping[str, Any]]) -> List[str]:
+    """Everything flagged about a build, as readable lines."""
+    if not flags:
+        return []
+    return [str(w) for w in flags.get("warnings") or []] + [family_line(f) for f in flags.get("same_family") or []]
+
+
+def share_family(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
+    """Do two supports exclude each other on one skill (the same one, or a family in common)?"""
+    if str(a.get("name") or "").lower() == str(b.get("name") or "").lower():
+        return True
+    return bool(set(a.get("families") or []) & set(b.get("families") or []))
+
+
+class Checker:
+    """Compares a changed build's flags with those of the build as it was."""
+
+    def __init__(self, base: Optional[Mapping[str, Any]], requirements: bool = True) -> None:
+        self.base = base
+        self.requirements = requirements
+        self._had: Dict[str, int] = {}
+        for line in (base or {}).get("warnings") or []:
+            key, amount = _read(str(line))
+            self._had[key] = max(amount, self._had.get(key, amount))
+        self._families = {(f.get("group"), f.get("family")): len(f.get("supports") or [])
+                          for f in (base or {}).get("same_family") or []}
+
+    @property
+    def available(self) -> bool:
+        """False when the bridge does not say what PoB flags (older than this feature)."""
+        return self.base is not None and "error" not in self.base
+
+    def _new(self, flags: Optional[Mapping[str, Any]]) -> List[str]:
+        out = []
+        for line in (flags or {}).get("warnings") or []:
+            key, amount = _read(str(line))
+            if key not in self._had or amount > self._had[key]:
+                out.append(str(line))
+        return out
+
+    def _allowed(self, line: str) -> bool:
+        return any(p.search(line) for p in _INFO) or (not self.requirements and bool(_REQUIREMENT.match(line)))
+
+    def problems(self, flags: Optional[Mapping[str, Any]]) -> List[str]:
+        """What the change broke: new or worse lines that make the build not allowed."""
+        if not self.available:
+            return []
+        if flags and flags.get("error"):
+            return [f"PoB could not check the build: {flags['error']}"]
+        out = [line for line in self._new(flags) if not self._allowed(line)]
+        out += [family_line(f) for f in (flags or {}).get("same_family") or []
+                if len(f.get("supports") or []) > self._families.get((f.get("group"), f.get("family")), 0)]
+        return out
+
+    def remarks(self, flags: Optional[Mapping[str, Any]]) -> List[str]:
+        """New lines that do not make the build impossible (e.g. a damage cap reached)."""
+        return [line for line in self._new(flags) if self._allowed(line)] if self.available else []
+
+
+__all__ = ["Checker", "family_line", "lines", "share_family"]

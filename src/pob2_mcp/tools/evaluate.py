@@ -242,10 +242,11 @@ def _evaluate(trials: List[Dict[str, Any]], fields: Optional[List[str]], config:
             if diff:
                 mismatched += 1
                 entry["differences"] = diff
-                entry["change"] = {k: {"after": v, "change": v - full_base[k]} for k, v in full.items()
-                                   if k in full_base and v != full_base[k]}
-                if objective is not None and all(k in full_base for k in objective.keys([])):
-                    _judge(entry, full, full_base, objective)
+            # the full numbers are shown even when they agree, next to the fast ones
+            entry["change"] = {k: {"after": v, "change": v - full_base[k]} for k, v in full.items()
+                               if k in full_base and v != full_base[k]}
+            if objective is not None and all(k in full_base for k in objective.keys([])):
+                _judge(entry, full, full_base, objective)
             row["verified"] = entry
         answer["verification"] = {"checked": len(verification["checks"]), "mismatched": mismatched,
                                   "base_matches": not base_diff, "seconds": verification["seconds"],

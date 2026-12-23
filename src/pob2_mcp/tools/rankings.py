@@ -15,7 +15,7 @@ from .common import mcp
 
 def _rank_rows(results: Dict[str, Any], metric: str, objective: Optional[Objective] = None) -> Dict[str, Any]:
     """Check the metric is one PoB reports for this build, and give each re-checked row
-    whose full numbers differ its full `gain` (with goals, _evaluate gave it a `score`)."""
+    its full `gain` next to the fast one (with goals, _evaluate gave it a `score`)."""
     if objective is not None and objective.weighted:
         return results
     if metric not in results["base"]:
@@ -413,7 +413,7 @@ def _worth_score(objective: Objective):
 
 
 def _fix_verified_worth(rows: List[Dict[str, Any]], metric: str, objective: Optional[Objective] = None) -> None:
-    """A re-checked row whose full numbers differ gets its worth from the full calculation."""
+    """A re-checked row also gets its worth from the full calculation, next to the fast one."""
     weighted = objective is not None and objective.weighted
     for row in rows:
         verified = row.get("verified")

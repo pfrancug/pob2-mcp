@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Tuple
+import json
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from .. import undo
+from .. import legality, undo
 from ..api import Build
 from ..exceptions import PoB2Error
 from ..itemtext import pob_item_title
@@ -19,6 +20,50 @@ from .common import mcp
 #: most seconds optimize_tree searches by default (the full-calculation checks come after)
 OPTIMIZE_SECONDS = 120
 
+#: most changes an answer lists as left out because PoB flags them
+MAX_NOT_ALLOWED = 10
+
+
+def _full_check(xml: str, keys: List[str], bridge: common.Bridge, checker: legality.Checker,
+                remarks: Dict[str, List[str]]) -> Callable[[List[Dict[str, Any]]], Tuple[Dict[str, Any], List[str]]]:
+    """What the searches' `verify_runs` calls: PoB's full calculation of the build with a
+    change list applied, and the problems PoB flags in it that the build did not have.
+    Lines that are only worth knowing go to `remarks` (by change list)."""
+    def check(changes: List[Dict[str, Any]]) -> Tuple[Dict[str, Any], List[str]]:
+        build = Build.loads(xml)
+        changes_tools._apply_changes(build, changes, bridge)
+        result = calculate(build.serialize(), groups=False, bridge=bridge, flags=True)
+        remarks[json.dumps(changes, sort_keys=True)] = checker.remarks(result.flags)
+        return common._pick(result.output, keys), checker.problems(result.flags)
+    return check
+
+
+def _add_flags(answer: Dict[str, Any], checker: legality.Checker, runs: List[Any],
+               checked: List[Dict[str, Any]]) -> None:
+    """What PoB flags about the build as it is, and what the search left out because of it."""
+    if not checker.available:
+        answer["not_checked"] = ("PoB's warnings (gem groups, lineage supports, requirements) could not be checked "
+                                 "on the results: restart PoB so it loads the current bridge")
+        return
+    now = legality.lines(checker.base)
+    if now:
+        answer["already_flagged"] = now
+    left_out: Dict[str, Dict[str, Any]] = {}
+    for run in runs:
+        for entry in run.refused:
+            left_out.setdefault(entry["change"], entry)
+    for entry in checked:
+        if entry["problems"]:
+            left_out.setdefault(json.dumps(entry["change"]["changes"]),
+                                {"changes": entry["change"]["changes"], "why": entry["problems"]})
+    if left_out:
+        answer["not_allowed"] = list(left_out.values())[:MAX_NOT_ALLOWED]
+
+
+def _fast_total(entry: Dict[str, Any]) -> float:
+    """What the fast calculator said the kept steps gain together."""
+    return round(sum(step.get("fast_gain") or 0 for step in entry["steps"]), 4)
+
 
 def _node_names(ids: List[int], names: Dict[int, str]) -> List[Dict[str, Any]]:
     return [{"id": n, "name": names.get(n)} for n in ids]
@@ -30,7 +75,7 @@ def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
                   respec: int = 0, require: Optional[List[str]] = None, avoid: Optional[List[str]] = None,
                   keep: Optional[List[str]] = None, max_path_cost: int = 4, types: Optional[List[str]] = None,
                   candidates: int = 3, fields: Optional[List[str]] = None,
-                  apply: int = 0, max_seconds: int = OPTIMIZE_SECONDS,
+                  apply: int = 0, max_seconds: int = OPTIMIZE_SECONDS, keep_requirements: bool = True,
                   expected_build: str = "") -> Dict[str, Any]:
     """Find a better passive tree for the open build: spend points (and, with `respec`,
     move points) where PoB says they help most. Works on hidden copies; the open build is
@@ -47,6 +92,10 @@ def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
     of the build with the change list applied; a tree that comes out worse loses its last
     steps until it is not. The configuration is never changed.
 
+    Only trees PoB allows are returned: a step after which PoB's warnings show a new problem
+    (too many points, a requirement no longer met, ...) is not taken and is listed under
+    `not_allowed` with PoB's reason. `already_flagged` is what PoB flags about the build now.
+
     metric / goals / limits: what "better" means, as evaluate_many (goals replace metric;
       limits are kept by every step, e.g. [{"capped": "elemental"}]).
     points: how many more points the tree may use than now (default: the unspent points
@@ -60,11 +109,14 @@ def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
       aim for and a respec may take back (default Normal, Notable, Keystone).
     candidates: how many different trees to return (1 to 5). fields: stats to report
       (default the get_stats headline list). max_seconds: time for the search (10 to 600).
+    keep_requirements: keep Strength, Dexterity and Intelligence at what the gems and items
+      need, and Spirit not over-reserved (default true).
 
     Each candidate has `changes` (pass to edit_build as is: deallocate, allocate, and the
     attribute chosen for each Attribute passive), the points it uses, the steps in order,
-    PoB's full numbers after the change (`stats`) and their `change` against `base`, and
-    `score`/`gain`. Apply one with edit_build, then get_stats to confirm.
+    PoB's full numbers after the change (`stats`) and their `change` against `base`,
+    `score`/`gain` from the full calculation and `fast_score`/`fast_gain` from the fast one
+    (trust the full one). Apply one with edit_build, then get_stats to confirm.
 
     apply: a result rank (1 = the best) to put into the open build right away, as
     edit_build would: not saved, one undo_edit step, and PoB's before/after under
@@ -96,6 +148,8 @@ def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
         if bad:
             raise ValueError(f"unknown passive type {', '.join(bad)}; use Notable, Keystone or Normal")
         keys = objective.keys(fields or common.HEADLINE)
+        if keep_requirements:
+            keys = list(dict.fromkeys(keys + _REQUIREMENT_STATS))
         started = time.monotonic()
         with common.Bridge(timeout=180.0) as bridge:
             xml = bridge.read(expect=expected_build) if expected_build else bridge.read()
@@ -116,7 +170,9 @@ def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
             wi = open_session(xml)
             try:
                 base = dict(wi.base)
+                objective.limits += _auto_limits(base, keep_requirements, False)
                 objective.check(base)
+                checker = settings.checker = legality.Checker(getattr(wi, "flags", None), keep_requirements)
                 tree = tree_opt.resolve(wi, settings)
                 pts = tree.get("points") or wi.points or {}
                 unspent = tree_opt.unspent_points(pts)
@@ -145,12 +201,9 @@ def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
             searched = round(time.monotonic() - started, 1)
 
             full_base = common._pick(calculate(xml, groups=False, bridge=bridge).output, keys)
-
-            def full_calc(changes: List[Dict[str, Any]]) -> Dict[str, Any]:
-                build = Build.loads(xml)
-                changes_tools._apply_changes(build, changes)
-                return common._pick(calculate(build.serialize(), groups=False, bridge=bridge).output, keys)
-            checked = tree_opt.verify_runs(runs, original, objective, full_base, full_calc)
+            remarks: Dict[str, List[str]] = {}
+            checked = tree_opt.verify_runs(runs, original, objective, full_base,
+                                           _full_check(xml, keys, bridge, checker, remarks))
         for found in runs:
             for step in found.steps:
                 names.setdefault(step["node"], step.get("name"))
@@ -158,22 +211,27 @@ def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
                     names.setdefault(n, name)
         results = []
         for entry in checked:
-            if entry["breaks"] or entry["score"] <= tree_opt.EPS:
+            if entry["breaks"] or entry["problems"] or entry["score"] <= tree_opt.EPS:
                 continue
             stats, change = entry["stats"], entry["change"]
             row: Dict[str, Any] = {"rank": len(results) + 1, "points": change["points"],
                                    "changes": change["changes"]}
             if objective.weighted:
                 row["score"] = round(entry["score"], 4)
+                row["fast_score"] = _fast_total(entry)
             else:
                 gain = stats.get(metric, 0) - full_base.get(metric, 0)
                 row["gain"] = gain
+                row["fast_gain"] = _fast_total(entry)
                 row["gain_percent"] = rankings_tools._percent(gain, full_base.get(metric, 0))
             if objective.limits:
                 row["meets_limits"] = True
             row["change"] = {k: {"before": full_base[k], "after": v, "change": v - full_base[k]}
                              for k, v in stats.items() if k in full_base and not evaluate_tools._same(v, full_base[k])}
             row["stats"] = stats
+            notices = remarks.get(json.dumps(change["changes"], sort_keys=True))
+            if notices:
+                row["pob_notices"] = notices
             row["steps"] = [{"take": s["name"], "type": s["type"], "points": s["points"],
                              **({"required": True} if s["kind"] == "require" else {}),
                              **({"give_up": [n for n in s["deallocate_names"] if n]} if s["deallocate"] else {})}
@@ -182,7 +240,7 @@ def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
                 row["taken_back"] = _node_names(change["deallocate"], names)
             if entry["dropped_steps"]:
                 row["dropped_steps"] = entry["dropped_steps"]
-                row["note"] = (f"PoB's full calculation found the whole tree worse, so its last "
+                row["note"] = (f"PoB's full calculation found the whole tree worse or not allowed, so its last "
                                f"{entry['dropped_steps']} step(s) were dropped")
             results.append(row)
             if len(results) >= candidates:
@@ -201,7 +259,8 @@ def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
         if not results:
             answer["note"] = ("PoB found no passive change that helps within these points and limits"
                               if not checked else
-                              "PoB's full calculation found none of the trees better than the build as it is")
+                              "PoB's full calculation found none of the trees better than the build as it is and allowed")
+        _add_flags(answer, checker, runs, checked)
         build_tools._apply_winner(answer, apply, measured)
         return answer
     return common._safe(run)
@@ -219,21 +278,21 @@ BUILD_PARTS = ("passives", "gems", "uniques", "anoints", "spares", "crafts")
 #: most seconds optimize_build searches by default (the full-calculation checks come after)
 OPTIMIZE_BUILD_SECONDS = 180
 
-#: attribute and Spirit limits optimize_build keeps unless keep_requirements is false
+#: attribute and Spirit limits the optimisers keep unless keep_requirements is false
 _REQUIREMENT_LIMITS = (("Str", "ReqStr", "Strength meets gem and item requirements"),
                        ("Dex", "ReqDex", "Dexterity meets gem and item requirements"),
                        ("Int", "ReqInt", "Intelligence meets gem and item requirements"))
 
 #: stats the automatic limits read
-_AUTO_LIMIT_STATS = ["Str", "Dex", "Int", "ReqStr", "ReqDex", "ReqInt", "SpiritUnreserved",
-                     "MissingFireResist", "MissingColdResist", "MissingLightningResist", "TotalEHP"]
+_REQUIREMENT_STATS = ["Str", "Dex", "Int", "ReqStr", "ReqDex", "ReqInt", "SpiritUnreserved"]
+_AUTO_LIMIT_STATS = [*_REQUIREMENT_STATS, "MissingFireResist", "MissingColdResist", "MissingLightningResist", "TotalEHP"]
 
 #: most TotalEHP may drop with protect_defences
 PROTECT_EHP_DROP_PERCENT = 10
 
 
 def _auto_limits(base: Dict[str, Any], requirements: bool, defences: bool) -> List[Any]:
-    """optimize_build's own limits, for the stats PoB reports for this build."""
+    """The optimisers' own limits, for the stats PoB reports for this build."""
     from ..objective import Limit
 
     def has(*stats: str) -> bool:
@@ -309,7 +368,8 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
     Moves it tries (`parts`, default all six):
       passives  spend unspent points (and, with `respec`, move points), as optimize_tree
       gems      replace one support gem in a socket group with another support; groups
-                keep their size, and a support the build already uses is not offered again
+                keep their size, and a support the build already uses is not offered again,
+                nor one of the same family as another support in the group
       uniques   put a unique item PoB knows in an item slot (helmet, body armour, gloves,
                 boots, belt, amulet, rings; uniques above the character's level are skipped)
       anoints   anoint the amulet with a notable PoB's Anoint button offers
@@ -331,6 +391,11 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
     biggest swap of every earlier one (listed in `without`), so it is a real alternative. Every finished build is checked with PoB's full calculation of the build with
     its change list applied; one that comes out worse loses its last steps until it is not.
     The configuration is never changed.
+
+    Only builds PoB allows are returned: a swap or passive after which PoB's warnings show a
+    new problem (too many gem groups, two of one lineage support, a requirement not met,
+    Spirit below zero, ...) is not taken and is listed under `not_allowed` with PoB's reason.
+    `already_flagged` is what PoB flags about the build now.
 
     metric / goals / limits: what "better" means, as evaluate_many.
     keep_requirements: also keep Strength, Dexterity and Intelligence at what the gems and
@@ -355,7 +420,8 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
 
     Each candidate has `changes` (pass to edit_build as is: deallocate, allocate,
     attributes, replace_gem, item and equip changes), `points`, `gain`/`gain_percent` (or
-    `score`), `change` against `base` (PoB's full numbers), `stats`, and `steps` in the
+    `score`) from the full calculation, `fast_gain` (or `fast_score`) from the fast one,
+    `change` against `base` (PoB's full numbers), `stats`, and `steps` in the
     order taken. Apply one with edit_build, then get_stats to confirm; undo_edit puts it back.
 
     apply: a result rank (1 = the best) to put into the open build right away, as
@@ -423,7 +489,8 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
                     if str(gem["name"]).lower() in excluded:
                         continue
                     try:
-                        supports.append({"name": gem["name"], "gem_id": resolve_gem(bridge, gem["name"])["gem_id"]})
+                        supports.append({"name": gem["name"], "gem_id": resolve_gem(bridge, gem["name"])["gem_id"],
+                                         "families": gem.get("families") or []})
                     except (PoB2Error, KeyError, ValueError):
                         continue
                 supports = list({s["gem_id"]: s for s in supports}.values())
@@ -489,6 +556,7 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
                 base = dict(wi.base)
                 objective.limits += _auto_limits(base, keep_requirements, protect_defences)
                 objective.check(base)
+                checker = legality.Checker(getattr(wi, "flags", None), keep_requirements)
                 tree = tree_opt.resolve(wi, tree_settings)
                 pts = tree.get("points") or wi.points or {}
                 unspent = tree_opt.unspent_points(pts)
@@ -500,7 +568,7 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
                     notes.append("passives left alone: the build has no unspent points (give points or respec)")
                 settings = build_opt.Settings(objective, tree_settings, passives=use_passives,
                                               gem_groups=groups, gems="gems" in wanted_parts,
-                                              deadline=started + max_seconds)
+                                              deadline=started + max_seconds, checker=checker)
                 if not (use_passives or supports or catalog.uniques or anoints or spares or crafts):
                     raise ValueError("nothing to try: " + "; ".join(notes or ["no parts chosen"]))
                 catalog.prepare(wi, objective, base, settings)
@@ -527,12 +595,9 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
             searched = round(time.monotonic() - started, 1)
 
             full_base = common._pick(calculate(xml, groups=False, bridge=bridge).output, keys)
-
-            def full_calc(changes: List[Dict[str, Any]]) -> Dict[str, Any]:
-                build = Build.loads(xml)
-                changes_tools._apply_changes(build, changes, bridge)
-                return common._pick(calculate(build.serialize(), groups=False, bridge=bridge).output, keys)
-            checked = build_opt.verify_runs(runs, original, objective, full_base, full_calc)
+            remarks: Dict[str, List[str]] = {}
+            checked = build_opt.verify_runs(runs, original, objective, full_base,
+                                            _full_check(xml, keys, bridge, checker, remarks))
         for found in runs:
             for step in found.steps:
                 if step.get("part") == "passive":
@@ -541,22 +606,27 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
                         names.setdefault(n, name)
         results = []
         for entry in checked:
-            if entry["breaks"] or entry["score"] <= build_opt.EPS:
+            if entry["breaks"] or entry["problems"] or entry["score"] <= build_opt.EPS:
                 continue
             stats, change = entry["stats"], entry["change"]
             row: Dict[str, Any] = {"rank": len(results) + 1, "points": change["points"],
                                    "changes": change["changes"]}
             if objective.weighted:
                 row["score"] = round(entry["score"], 4)
+                row["fast_score"] = _fast_total(entry)
             else:
                 gain = stats.get(metric, 0) - full_base.get(metric, 0)
                 row["gain"] = gain
+                row["fast_gain"] = _fast_total(entry)
                 row["gain_percent"] = rankings_tools._percent(gain, full_base.get(metric, 0))
             if objective.limits:
                 row["meets_limits"] = True
             row["change"] = {k: {"before": full_base[k], "after": v, "change": v - full_base[k]}
                              for k, v in stats.items() if k in full_base and not evaluate_tools._same(v, full_base[k])}
             row["stats"] = stats
+            notices = remarks.get(json.dumps(change["changes"], sort_keys=True))
+            if notices:
+                row["pob_notices"] = notices
             row["steps"] = [_build_step(s) for s in entry["steps"]]
             for step in row["steps"]:
                 if step["part"] == "craft" and not craft_info.get(step["slot"], {}).get("affixes_known", True):
@@ -569,7 +639,7 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
                 row["taken_back"] = _node_names(change["deallocate"], names)
             if entry["dropped_steps"]:
                 row["dropped_steps"] = entry["dropped_steps"]
-                row["note"] = (f"PoB's full calculation found the whole build worse, so its last "
+                row["note"] = (f"PoB's full calculation found the whole build worse or not allowed, so its last "
                                f"{entry['dropped_steps']} step(s) were dropped")
             results.append(row)
             if len(results) >= candidates:
@@ -592,7 +662,8 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
                                        "max_seconds for a fuller search")
         if not results:
             answer["note"] = ("PoB found no change that helps within these parts and limits" if not checked else
-                              "PoB's full calculation found none of the builds better than the build as it is")
+                              "PoB's full calculation found none of the builds better than the build as it is and allowed")
+        _add_flags(answer, checker, runs, checked)
         build_tools._apply_winner(answer, apply, measured)
         return answer
     return common._safe(run)
