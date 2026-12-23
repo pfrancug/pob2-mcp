@@ -13,6 +13,7 @@ from . import solve
 from . import checks
 from . import game_data
 from . import ingame
+from . import party
 
 __all__ = ["common", "setup", "changes", "build", "evaluate", "compare", "rankings", "optimise", "solve",
-           "checks", "game_data", "ingame"]
+           "checks", "game_data", "ingame", "party"]

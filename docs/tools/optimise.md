@@ -117,3 +117,29 @@ stay depend on, taken before step 1) and `notes`. A level 66 build takes about 3
 |---|---|
 | `party_export(build="open", expected_build="")` | What a build gives its party, as PoB exports a support character ("Export Support" in the Import/Export tab): `buffs` (each aura, curse, mark, warcry and link skill with PoB's effect as a percent), `curse_limit`, and `sections`, the text PoB writes for each part (party member stats, auras, curses, warcries, link skills, enemy conditions and enemy modifiers). `build` is "open", a path in PoB's build folder, or a build code or link. Nothing is changed. `not_modelled` lists what the build uses that PoB does not (fully) pass to the party. |
 | `party_apply(support="", apply=false, clear=false, fields=None, expected_build="")` | Puts a support build into the open build's Party tab and shows PoB's numbers before and after (its full calculation, Party tab effects included). `support` is a path in PoB's build folder, or a build code or link; what it gives replaces whatever the Party tab imported before, like PoB's Party tab import with "All" and Append off. `clear=true` empties the Party tab instead. `apply=false` (default) only measures on a hidden copy; `apply=true` puts it into the open build (not saved) with one `undo_edit` step. Returns `buffs`, `party_before` and `party_after` (the Party tab's sections) and `stats`. `support_notes` says the same for the support build. |
+| `rank_party(support, options=None, carry="open", leave_out=false, curse_limit=None, metric="CombinedDPS", goals=None, limits=None, fields=None, max_seconds=120, expected_build="")` | Ranks changes to a support build by what they do for the carry it plays with. `support` and `carry` are each "open", a path in PoB's build folder, or a build code or link. `options` is `{"option name": [changes]}` with changes to the support in the shapes of `edit_build` (at most 100). `leave_out=true` also shows what each single effect the support gives is worth to the carry. No build is changed. |
+
+An option of `rank_party` can also be an object with any of `changes`, `leave_out` (names of
+effects the support then does not give, such as `["Enfeeble"]`, or `"Curse: Enfeeble"` when
+two kinds share a name), `support` (another support build to try instead) and `curse_limit`
+(for this option only). `metric`, `goals` and `limits` are the carry's and work as in the
+ranking tools. The support replaces whatever the carry's Party tab holds, as `party_apply`
+does. Every number is PoB's full calculation.
+
+The answer has `base` (the carry with the support as it is), `without_support` (how the
+carry's numbers change with no support at all) and `options`, best first. Each has `gain`
+and `gain_percent` (or `score` with goals), `change` (every carry stat that moved),
+`party_change` (what the support gives differently; empty when the change does not reach the
+carry), `support_change` (the support's own Life, EnergyShield, TotalEHP and Spirit) and
+`support_problems` (what PoB flags about the changed support, such as Spirit below zero;
+these options come last). With `leave_out`, `effects` lists each aura, buff, curse, warcry,
+link, enemy condition and enemy modifier with its `worth`: what the carry loses without it.
+Below 0 means the carry is better off without it. Effects that change nothing are only named,
+in `effects_without_change`. `leave_out` only removes the effect: the Spirit or gem slot it
+would free on the support is not used for anything else.
+
+**Curse limit.** PoB allows as many curses on the enemy as the carry's own curse limit, also
+when the support brings them. The carry's own curses go first, and PoB picks among the
+support's in no fixed order, so two calls can differ. `curses` shows which ones landed and
+`curses_not_used` which did not, with a `curse_note`. `curse_limit` sets the limit for the
+measurement: a number, or "support" for the higher of the two builds' limits.

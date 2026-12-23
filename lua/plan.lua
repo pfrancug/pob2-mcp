@@ -4,7 +4,7 @@
 -- nothing of PoB's code is changed; every number is PoB's own.
 --
 -- Loaded by bridge.lua:  dofile(".../lua/plan.lua")(handlers, shared)
--- Commands: wi_links | wi_steps | wi_gem_groups | lvl_check | party_export
+-- Commands: wi_links | wi_steps | wi_gem_groups | lvl_check | party_export | wi_party
 ------------------------------------------------------------------------------
 
 return function(handlers, shared)
@@ -227,7 +227,8 @@ end
 -- What a build gives its party, as PoB exports a support character ("Export Support" in
 -- the Import/Export tab): a hidden copy is calculated with exporting switched on and each
 -- section is read with PartyTab:exportBuffs, the text PoB writes into the build file and
--- another build's Party tab imports.
+-- another build's Party tab imports. `fields` adds the build's own numbers (`stats`),
+-- `flags` what PoB warns about for it (lua/checks.lua).
 local SECTIONS = {
   { "PlayerMods", "PartyMemberStats" }, { "Aura", "Aura" }, { "Curse", "Curse" },
   { "Warcry", "Warcry Skills" }, { "Link", "Link Skills" },
@@ -238,10 +239,11 @@ function handlers.party_export(req)
   if type(req.xml) ~= "string" or #req.xml < 20 then error("xml parameter missing") end
   local visible = buildMode()
   local bm = hidden("pob2-mcp-party", req.xml)
-  local sections, buffs, curseLimit = {}, {}, nil
+  local sections, buffs, curseLimit, flags = {}, {}, nil, nil
   local ok, err = pcall(function()
     bm.partyTab.enableExportBuffs = true
-    bm.calcsTab:BuildOutput()
+    fullCalc(bm)
+    if req.flags and shared.flags then flags = shared.flags(bm) end
     local exports = bm.partyTab.buffExports or {}
     curseLimit = tonumber(exports.CurseLimit)
     for _, kind in ipairs({ "Aura", "Curse", "Warcry", "Link" }) do
@@ -260,7 +262,66 @@ function handlers.party_export(req)
   end)
   restore(visible)
   if not ok then error(err, 0) end
-  return { sections = sections, buffs = buffs, curse_limit = curseLimit }
+  return { sections = sections, buffs = buffs, curse_limit = curseLimit, flags = flags,
+           stats = req.fields and pick(bm.calcsTab.mainOutput, req.fields) or nil }
+end
+
+-- Fill a hidden build's Party tab with `sections`, replacing what it imported: PoB's own
+-- "Rebuild All" (new empty lists) and then its loader for the build file's <Party> part.
+local function setParty(bm, sections)
+  local tab = bm.partyTab
+  tab.actor = { Aura = {}, Curse = {}, Warcry = {}, Link = {}, modDB = new("ModDB"):ModDB(), output = {} }
+  tab.actor.modDB.actor = tab.actor
+  tab.enemyModList = new("ModList"):ModList()
+  local text = {}
+  for _, s in ipairs(sections or {}) do text[s.name] = s.text end
+  local xml = { elem = "Party", attrib = {} }
+  for _, s in ipairs(SECTIONS) do
+    xml[#xml + 1] = { elem = "ImportedBuffs", attrib = { name = s[2] }, text[s[2]] or "" }
+  end
+  tab:Load(xml)
+end
+
+-- PoB's full calculation of the session's build with `sections` (party_export's text) in
+-- its Party tab. `curse_limit`: how many curses the enemy can have, set as a modifier to
+-- PoB's EnemyCurseLimit for this calculation only. Returns the numbers and the curses and
+-- marks PoB put on the enemy (`party`: from the Party tab). The session keeps the party.
+function handlers.wi_party(req)
+  local sess = session(req)
+  local visible = buildMode()
+  local bm = sess.bm
+  local want = tonumber(req.curse_limit)
+  local stats, limit
+  local curses = {}
+  local ok, err = pcall(function()
+    setParty(bm, req.sections)
+    local function calculate(extra)
+      bm.configTab:BuildModList()
+      if extra ~= 0 then bm.configTab.modList:NewMod("EnemyCurseLimit", "BASE", extra, "Custom:pob2-mcp") end
+      if wipeGlobalCache then wipeGlobalCache() end  -- nothing calculated with another party
+      fullCalc(bm)
+      return tonumber(bm.calcsTab.mainOutput.EnemyCurseLimit) or 0
+    end
+    local extra = want and sess.partyCurses or 0
+    limit = calculate(extra)
+    if want and limit ~= want then
+      extra = extra + want - limit
+      limit = calculate(extra)
+      if limit ~= want then
+        error("PoB takes this build's curse limit from something else (" .. limit .. "), so it cannot be set", 0)
+      end
+      sess.partyCurses = extra
+    end
+    stats = pick(bm.calcsTab.mainOutput, req.fields)
+    for _, curse in ipairs(bm.calcsTab.mainEnv.curseSlots or {}) do
+      curses[#curses + 1] = { name = curse.name, mark = curse.isMark and true or false,
+                              party = curse.fromPlayer == nil }
+    end
+  end)
+  bm.configTab:BuildModList()
+  restore(visible)
+  if not ok then error(err, 0) end
+  return { stats = stats, curse_limit = limit, curses = curses }
 end
 
 end
