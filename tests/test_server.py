@@ -752,12 +752,13 @@ def test_analyze_build_condenses_pobs_answers_and_survives_a_failed_part(monkeyp
 
 def test_apply_winner_picks_the_ranked_result(monkeypatch):
     seen = []
-    monkeypatch.setattr(build_tools, "_edit_live", lambda changes, save=False: seen.append((changes, save)) or {"undo": "x"})
+    monkeypatch.setattr(build_tools, "_edit_live", lambda changes, save=False, expected_build="":
+                        seen.append((changes, save, expected_build)) or {"undo": "x"})
     answer = {"results": [{"changes": ["a"]}, {"changes": ["b"]}]}
     build_tools._apply_winner(answer, 0)
     assert "applied" not in answer and not seen
-    build_tools._apply_winner(answer, 2)
-    assert seen == [(["b"], False)] and answer["applied"]["rank"] == 2
+    build_tools._apply_winner(answer, 2, "B")
+    assert seen == [(["b"], False, "B")] and answer["applied"]["rank"] == 2
     bad = {"results": [{"changes": ["a"]}]}
     build_tools._apply_winner(bad, 3)
     assert "error" in bad["applied"] and len(seen) == 1

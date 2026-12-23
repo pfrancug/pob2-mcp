@@ -11,6 +11,7 @@ return function(handlers, shared)
 
 local session, pick, restore, buildMode, calculator, gemLevel =
   shared.session, shared.pick, shared.restore, shared.buildMode, shared.calculator, shared.gemLevel
+local hidden = shared.hidden
 -- PoB's full calculation, putting back charms PoB took off while a change lowered the
 -- charm limit (bridge.lua wiFullCalc); plain BuildOutput with an older bridge
 local fullCalc = shared.fullCalc or function(bm) bm.calcsTab:BuildOutput() end
@@ -134,9 +135,7 @@ function handlers.lvl_check(req)
   local L = tonumber(req.level)
   if not L or L < 1 or L > 100 then error("level must be 1 to 100", 0) end
   local visible = buildMode()
-  local bm = LoadModule("Modules/Build")
-  local okInit, initErr = pcall(bm.Init, bm, false, "pob2-mcp-level", req.xml)
-  if not okInit then restore(visible) error("PoB could not load this build: " .. tostring(initErr), 0) end
+  local bm = hidden("pob2-mcp-level", req.xml)
   local lowered, disabled, removedItems = {}, {}, {}
   local ok, err = pcall(function()
     local spec = bm.spec
@@ -208,9 +207,7 @@ local SECTIONS = {
 function handlers.party_export(req)
   if type(req.xml) ~= "string" or #req.xml < 20 then error("xml parameter missing") end
   local visible = buildMode()
-  local bm = LoadModule("Modules/Build")
-  local okInit, initErr = pcall(bm.Init, bm, false, "pob2-mcp-party", req.xml)
-  if not okInit then restore(visible) error("PoB could not load this build: " .. tostring(initErr), 0) end
+  local bm = hidden("pob2-mcp-party", req.xml)
   local sections, buffs, curseLimit = {}, {}, nil
   local ok, err = pcall(function()
     bm.partyTab.enableExportBuffs = true

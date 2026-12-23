@@ -24,7 +24,7 @@ def compare_changes(changes: List[Dict[str, Any]], fields: Optional[List[str]] =
             applied = changes_tools._apply_changes(build, changes, bridge)
         before = common._calc(xml, fields)["stats"]
         after = common._calc(build.to_xml(), fields)["stats"]
-        return {"source": "Path of Building", "applied": applied, "stats": common._delta(before, after)}
+        return {"source": "Path of Building", "applied": applied, "stats": common._delta(before, after, fields)}
     return common._safe(run)
 
 
@@ -48,7 +48,7 @@ def compare_options(options: Dict[str, List[Dict[str, Any]]], fields: Optional[L
         results = []
         for name, (applied, variant_xml) in variants.items():
             stats = common._calc(variant_xml, fields)["stats"]
-            results.append({"option": name, "applied": applied, "stats": common._delta(current, stats)})
+            results.append({"option": name, "applied": applied, "stats": common._delta(current, stats, fields, keep=sort_by)})
         if sort_by:
             def key(row: Dict[str, Any]) -> float:
                 value = row["stats"].get(sort_by, {}).get("after")
@@ -190,7 +190,7 @@ def compare_builds(a: str, b: str = "open", fields: Optional[List[str]] = None,
     def run() -> Dict[str, Any]:
         xml_a, xml_b = _build_xml(a), _build_xml(b)
         first, second = common._calc(xml_a, fields), common._calc(xml_b, fields)
-        out = {"source": "Path of Building", "a": a, "b": b, "stats": common._delta(first["stats"], second["stats"])}
+        out = {"source": "Path of Building", "a": a, "b": b, "stats": common._delta(first["stats"], second["stats"], fields)}
         if differences:
             out["differences"] = _differences(xml_a, xml_b)
         return out

@@ -3,6 +3,7 @@ and the optimisers."""
 
 from __future__ import annotations
 
+import math
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
@@ -102,6 +103,8 @@ VERIFY_TOLERANCE = 0.001
 
 def _same(fast: Any, full: Any) -> bool:
     if not isinstance(fast, (int, float)) or not isinstance(full, (int, float)):
+        return fast == full
+    if math.isinf(fast) or math.isinf(full):
         return fast == full
     return abs(fast - full) <= max(0.01, VERIFY_TOLERANCE * abs(full))
 

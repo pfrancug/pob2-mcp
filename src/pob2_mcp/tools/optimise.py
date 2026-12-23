@@ -30,7 +30,8 @@ def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
                   respec: int = 0, require: Optional[List[str]] = None, avoid: Optional[List[str]] = None,
                   keep: Optional[List[str]] = None, max_path_cost: int = 4, types: Optional[List[str]] = None,
                   candidates: int = 3, fields: Optional[List[str]] = None,
-                  apply: int = 0, max_seconds: int = OPTIMIZE_SECONDS) -> Dict[str, Any]:
+                  apply: int = 0, max_seconds: int = OPTIMIZE_SECONDS,
+                  expected_build: str = "") -> Dict[str, Any]:
     """Find a better passive tree for the open build: spend points (and, with `respec`,
     move points) where PoB says they help most. Works on hidden copies; the open build is
     not changed and nothing is saved. Returns the best few trees, each with a change list
@@ -67,7 +68,9 @@ def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
 
     apply: a result rank (1 = the best) to put into the open build right away, as
     edit_build would: not saved, one undo_edit step, and PoB's before/after under
-    `applied`. Default 0: change nothing.
+    `applied`. Default 0: change nothing. If another build was opened during the search,
+    nothing is applied.
+    expected_build: name or path of the build that must be open; refuses if another one is.
     """
     def run() -> Dict[str, Any]:
         import time
@@ -95,7 +98,8 @@ def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
         keys = objective.keys(fields or common.HEADLINE)
         started = time.monotonic()
         with common.Bridge(timeout=180.0) as bridge:
-            xml = bridge.read()
+            xml = bridge.read(expect=expected_build) if expected_build else bridge.read()
+            measured = getattr(bridge, "open_file", None) or getattr(bridge, "open_name", None) or expected_build
             original_build = Build.loads(xml)
             chosen = list(original_build.tree.attribute_choices().values())
             default_attribute = (max(("Strength", "Dexterity", "Intelligence"), key=chosen.count)
@@ -198,7 +202,7 @@ def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
             answer["note"] = ("PoB found no passive change that helps within these points and limits"
                               if not checked else
                               "PoB's full calculation found none of the trees better than the build as it is")
-        build_tools._apply_winner(answer, apply)
+        build_tools._apply_winner(answer, apply, measured)
         return answer
     return common._safe(run)
 
@@ -296,7 +300,7 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
                    slots: Optional[List[str]] = None, keep_requirements: bool = True,
                    protect_defences: bool = True, exclude: Optional[List[str]] = None, candidates: int = 3,
                    fields: Optional[List[str]] = None, apply: int = 0, craft_roll: Optional[float] = None,
-                   max_seconds: int = OPTIMIZE_BUILD_SECONDS) -> Dict[str, Any]:
+                   max_seconds: int = OPTIMIZE_BUILD_SECONDS, expected_build: str = "") -> Dict[str, Any]:
     """Improve the open build's passives, support gems and items together, one swap at a
     time, where PoB says it helps most. Works on hidden copies; the open build is not
     changed and nothing is saved. Returns the best few builds, each with one change list
@@ -356,7 +360,9 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
 
     apply: a result rank (1 = the best) to put into the open build right away, as
     edit_build would: not saved, one undo_edit step, and PoB's before/after under
-    `applied`. Default 0: change nothing.
+    `applied`. Default 0: change nothing. If another build was opened during the search,
+    nothing is applied.
+    expected_build: name or path of the build that must be open; refuses if another one is.
     """
     def run() -> Dict[str, Any]:
         import time
@@ -402,7 +408,8 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
         started = time.monotonic()
         notes: List[str] = []
         with common.Bridge(timeout=180.0) as bridge:
-            xml = bridge.read()
+            xml = bridge.read(expect=expected_build) if expected_build else bridge.read()
+            measured = getattr(bridge, "open_file", None) or getattr(bridge, "open_name", None) or expected_build
             original_build = Build.loads(xml)
             level = original_build.meta.level
             chosen = list(original_build.tree.attribute_choices().values())
@@ -586,7 +593,7 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
         if not results:
             answer["note"] = ("PoB found no change that helps within these parts and limits" if not checked else
                               "PoB's full calculation found none of the builds better than the build as it is")
-        build_tools._apply_winner(answer, apply)
+        build_tools._apply_winner(answer, apply, measured)
         return answer
     return common._safe(run)
 
@@ -710,32 +717,35 @@ def leveling_plan(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
     return common._safe(run)
 
 
-def _any_build_xml(ref: str) -> str:
-    """XML of "open", a build in PoB's build folder, or a build code or link."""
+def _any_build_xml(ref: str, expected_build: str = "") -> str:
+    """XML of "open" (which must be `expected_build` when given), a build in PoB's build
+    folder, or a build code or link."""
     text = (ref or "").strip()
     if not text:
         raise ValueError("give a build: \"open\", a path in PoB's build folder, or a build code or link")
     if text == "open":
-        return common._open_xml()
+        return common._open_xml(expected_build)
     if text.lower().startswith(("http://", "https://")) or (len(text) > 200 and " " not in text):
         return common._request("code_decode", code=build_tools._code_from(text))["xml"]
     return common._library_file(text)
 
 
 @mcp.tool()
-def party_export(build: str = "open") -> Dict[str, Any]:
+def party_export(build: str = "open", expected_build: str = "") -> Dict[str, Any]:
     """What a build gives its party, as PoB exports a support character ("Export Support"
     in the Import/Export tab): its auras with their effect, curses and marks, warcries,
     link skills, conditions and modifiers it puts on the enemy, and the stats party
     members see. Nothing is changed.
 
     build: "open" (default), a path in PoB's build folder, or a build code or link.
+    expected_build: with "open", the name or path of the build that must be open; refuses
+    if another one is.
     Returns `buffs` (kind, name, effect_percent: PoB's effect multiplier as a percent),
     `curse_limit` and `sections`, the text PoB writes for each part, which party_apply
     puts into another build's Party tab.
     """
     def run() -> Dict[str, Any]:
-        reply = common._request("party_export", timeout=60, xml=_any_build_xml(build))
+        reply = common._request("party_export", timeout=60, xml=_any_build_xml(build, expected_build))
         return {"source": "Path of Building", "build": build, "buffs": reply.get("buffs") or [],
                 "curse_limit": reply.get("curse_limit"), "sections": reply.get("sections") or []}
     return common._safe(run)
@@ -743,7 +753,7 @@ def party_export(build: str = "open") -> Dict[str, Any]:
 
 @mcp.tool()
 def party_apply(support: str = "", apply: bool = False, clear: bool = False,
-                fields: Optional[List[str]] = None) -> Dict[str, Any]:
+                fields: Optional[List[str]] = None, expected_build: str = "") -> Dict[str, Any]:
     """Put a support build into the open build's Party tab and show what it changes, with
     PoB's numbers before and after (its full calculation, Party tab effects included).
 
@@ -754,6 +764,8 @@ def party_apply(support: str = "", apply: bool = False, clear: bool = False,
     apply: false (default) only measures, on a hidden copy. true puts it into the open
     build in PoB (not saved), with one undo_edit step.
     fields: stats to show (default the get_stats headline list).
+    expected_build: name or path of the build that must be open; refuses if another one is.
+    The answer's `build` names the build that was measured.
     """
     def run() -> Dict[str, Any]:
         from .. import party
@@ -766,16 +778,18 @@ def party_apply(support: str = "", apply: bool = False, clear: bool = False,
             reply = common._request("party_export", timeout=60, xml=_any_build_xml(support))
             sections = [s for s in (reply.get("sections") or []) if s.get("name") in party.SECTIONS]
             buffs = reply.get("buffs") or []
-        original = common._open_xml()
+        with common.Bridge() as bridge:
+            original = bridge.read(expect=expected_build) if expected_build else bridge.read()
+            measured, name = bridge.open_file or bridge.open_name, bridge.open_name
         build = Build.loads(original)
         change = party.set_imported(build, sections)
         before = common._calc(original, fields)["stats"]
         after = common._calc(build.to_xml(), fields)["stats"]
-        out: Dict[str, Any] = {"source": "Path of Building", "support": None if clear else support,
-                               "buffs": buffs, **change, "stats": common._delta(before, after)}
+        out: Dict[str, Any] = {"source": "Path of Building", "build": name, "support": None if clear else support,
+                               "buffs": buffs, **change, "stats": common._delta(before, after, fields)}
         if apply:
             common._guard()
-            with LiveSession() as session:
+            with LiveSession(expect=measured) as session:
                 current = session.read_xml()
                 live = Build.loads(current)
                 party.set_imported(live, sections)
@@ -783,7 +797,7 @@ def party_apply(support: str = "", apply: bool = False, clear: bool = False,
                 try:
                     session.push(live, save=False)
                 except Exception:
-                    build_tools._rollback(session, current)
+                    build_tools._rollback(session, current, info)
                     raise
                 step = undo.push(current, file=info.file, name=info.name,
                                  changes=[{"party": change["party_after"], "support": out["support"]}])
