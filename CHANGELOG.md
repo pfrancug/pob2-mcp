@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `manage_set` creates, copies, renames and deletes passive trees, item sets, skill sets and config sets; `change_class` changes class and ascendancy; `get_notes` and `set_notes` read and write the build's notes.
+- `compare_sets` measures other combinations of the build's sets side by side without switching the open build.
 - Edit, save, set, party and optimise tools take `expected_build`, a build name or path, and refuse when another build is open in PoB.
 - `optimize_tree` and `optimize_build` take `quest_points`, the passive points from quests the character really has, and say in `points.assumed` what they counted. `quest_points` needs the newer bridge.
 - `fix_gaps` names the gem groups to switch off when Spirit is over-reserved or there are more gem groups than PoB allows, takes the game's free Spirit as `spirit_free`, and warns that PoB charges too little Spirit for banners in Enduring Legacy. The gem group limit needs the newer bridge.

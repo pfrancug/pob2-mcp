@@ -324,4 +324,8 @@ function handlers.wi_party(req)
   return { stats = stats, curse_limit = limit, curses = curses }
 end
 
+-- lua/sets.lua (set_manage, set_class, set_loadout), from this file's folder
+local source = debug.getinfo(1, "S").source
+dofile((source:match("^@(.*[/\\])") or "") .. "sets.lua")(handlers, shared)
+
 end
