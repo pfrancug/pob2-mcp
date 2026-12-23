@@ -103,7 +103,7 @@ def _node_names(ids: List[int], names: Dict[int, str]) -> List[Dict[str, Any]]:
 def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]] = None,
                   limits: Optional[List[Dict[str, Any]]] = None, points: Optional[int] = None,
                   respec: int = 0, require: Optional[List[str]] = None, avoid: Optional[List[str]] = None,
-                  keep: Optional[List[str]] = None, max_path_cost: int = 4, types: Optional[List[str]] = None,
+                  keep: Optional[List[str]] = None, max_path_cost: Optional[int] = None, types: Optional[List[str]] = None,
                   candidates: int = 3, fields: Optional[List[str]] = None,
                   apply: int = 0, max_seconds: int = OPTIMIZE_SECONDS,
                   expected_build: str = "", quest_points: Optional[int] = None,
@@ -118,8 +118,9 @@ def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
     that keeps the limits is allocated in the hidden copy, and the search repeats until
     the points run out or nothing gains. With `respec`, it also tries swaps: take back an
     allocated passive (and any passive that would lose its connection) and spend the
-    points elsewhere, while that gains. Each further candidate starts from a different
-    first notable or keystone. Every finished tree is checked with PoB's full calculation
+    points elsewhere, while that gains. A second search from the same start looks at longer
+    paths, which finds some trees the first cannot see, and the better tree comes first.
+    Each further candidate starts from a different first notable or keystone. Every finished tree is checked with PoB's full calculation
     of the build with the change list applied; a tree that comes out worse loses its last
     steps until it is not. The configuration is never changed.
 
@@ -144,7 +145,8 @@ def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
     require: passives (names or ids) the tree must have; their paths are allocated first
       and count against points. avoid: passives never to allocate (every passive of that
       name). keep: allocated passives a respec must not take back.
-    max_path_cost: longest path measured in one step. types: passive types a step may
+    max_path_cost: longest path measured in one step, 1 to 10 (default: a search with 4,
+      then one with 8 while time is left; a number searches with that one only). types: passive types a step may
       aim for and a respec may take back (default Normal, Notable, Keystone).
     candidates: how many different trees to return (1 to 5). fields: stats to report
       (default the get_stats headline list). max_seconds: time for the search (10 to 600).
@@ -171,7 +173,7 @@ def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
         objective = Objective.parse(metric, goals, limits)
         if not 1 <= candidates <= 5:
             raise ValueError("candidates is 1 to 5")
-        if max_path_cost < 1 or max_path_cost > 10:
+        if max_path_cost is not None and not 1 <= max_path_cost <= 10:
             raise ValueError("max_path_cost is 1 to 10")
         if respec < 0:
             raise ValueError("respec is 0 or more points")
@@ -197,7 +199,8 @@ def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
             chosen = list(original_build.tree.attribute_choices().values())
             default_attribute = (max(("Strength", "Dexterity", "Intelligence"), key=chosen.count)
                                  if chosen else "Strength")
-            settings = tree_opt.Settings(objective, 0, respec, max_path_cost, [known[t] for t in wanted],
+            settings = tree_opt.Settings(objective, 0, respec, max_path_cost or tree_opt.PATH_COST,
+                                         [known[t] for t in wanted],
                                          require=list(require or []), avoid=list(avoid or []), keep=list(keep or []),
                                          default_attribute=default_attribute,
                                          deadline=started + max_seconds)
@@ -231,7 +234,18 @@ def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
                 runs.append(first)
             finally:
                 wi.close()
-            while len(runs) < candidates and not settings.out_of_time():
+            distinct = 1
+            if max_path_cost is None and not settings.out_of_time():
+                wi = open_session(xml)
+                try:
+                    longer = tree_opt.Run(wi, settings.with_path_cost(tree_opt.LONG_PATH_COST), base,
+                                          open_session).run()
+                    wi = longer.wi
+                finally:
+                    wi.close()
+                runs.append(longer)
+                distinct += (longer.added, longer.removed) != (first.added, first.removed)
+            while distinct < candidates and not settings.out_of_time():
                 seed = tree_opt.next_seed(first, runs)
                 if seed is None:
                     break
@@ -242,6 +256,7 @@ def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
                 finally:
                     wi.close()
                 runs.append(current)
+                distinct += 1
             searched = round(time.monotonic() - started, 1)
 
             full_base = common._pick(calculate(xml, groups=False, bridge=bridge).output, keys)

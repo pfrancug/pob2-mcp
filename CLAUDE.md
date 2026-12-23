@@ -129,7 +129,8 @@ Targets Path of Building for Path of Exile 2 ("Path of Building 2", 0.27+) and P
   * Measuring and searching: `pob_calc.py`, `pob_whatif.py`; `objective.py` (goals and
     limits for `evaluate_many` and `rank_*`: weighted percent score, limit checks);
     `legality.py` (compares those flags with the build's own: a search step that adds or
-    worsens a problem is refused); `tree_opt.py` (`optimize_tree`: greedy steps and respec swaps in a what-if session, then
+    worsens a problem is refused); `tree_opt.py` (`optimize_tree`: greedy steps and respec swaps in a what-if session,
+    once with paths of up to 4 points and once with up to 8, then
     the change list checked with PoB's full calculation); `build_opt.py` (`optimize_build`:
     supports, uniques, anoints, spares and crafts measured once and shortlisted, then gem
     and item swaps alternating with `tree_opt` passive phases, full-calc check and trim;

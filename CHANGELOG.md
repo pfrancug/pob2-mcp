@@ -37,6 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - `optimize_tree` and `optimize_build` return only builds Path of Building allows (`already_flagged`, `not_allowed`).
+- `optimize_tree` searches a second time with longer paths (up to 8 points) when `max_path_cost` is not given, and puts the better tree first.
 - Rankings always show the full number next to the fast one; the optimisers show `fast_gain`.
 - `open_build`, `new_build` and `import_build` answer once the build is open, or with PoB's reason when it did not open.
 - The default stats of `get_stats` and before/after answers follow PoB's sidebar, with `AverageDamage`.
