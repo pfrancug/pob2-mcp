@@ -93,6 +93,37 @@ def find_mods(query: str = "", item_type: str = "", affix: str = "", kind: str =
 
 
 @mcp.tool()
+def find_crafting(query: str = "", item_type: str = "", kind: str = "", limit: int = 20,
+                  offset: int = 0) -> Dict[str, Any]:
+    """Search the crafting PoB knows beyond plain item mods: essences (which modifier each
+    gives on which item type), liquid emotions (jewel modifiers) and runeforging (the
+    runeforged bases a base can become). Every word of query must match a name, modifier
+    text or type.
+
+    kind: "essence", "liquid_emotion" or "runeforge" (default all). item_type: e.g. "ring",
+    "body armour", "ruby". offset skips matches, for the next page. PoB has no drop rates or
+    chances, so none are given.
+    """
+    return common._look("look_crafting", query=query, item_type=item_type or None, kind=kind or None,
+                        limit=limit, offset=offset or None)
+
+
+@mcp.tool()
+def find_boss_skills(query: str = "", tier: str = "", limit: int = 10, offset: int = 0) -> Dict[str, Any]:
+    """PoB's "Boss Skill Preset" list from the Configuration tab: each boss hit with its
+    damage type, damage kinds and PoB's notes.
+
+    With a build open, each also says what PoB makes the enemy hit for (`enemy`: damage per
+    type, penetration, attack time in ms, crit) at the build's enemy level. tier: "boss",
+    "pinnacle" or "uber" (default: the build's own setting). `your_config_overrides` are
+    values typed into the build's Configuration that win over the preset. To measure the
+    build against a preset, pass {"presetBossSkills": name} to evaluate_scenarios. The open
+    build is not changed.
+    """
+    return common._look("look_bosses", query=query, tier=tier or None, limit=limit, offset=offset or None)
+
+
+@mcp.tool()
 def find_passives(query: str = "", type: str = "", ascendancy: str = "", unallocated: bool = False,
                   limit: int = 25, offset: int = 0) -> Dict[str, Any]:
     """Search the passive tree by name or stat text ("life", "projectile speed").

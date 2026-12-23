@@ -184,6 +184,31 @@ def diff_builds(a: str, b: str = "open") -> Dict[str, Any]:
 
 
 @mcp.tool()
+def compare_power(other: str, stat: str = "CombinedDPS", categories: Optional[List[str]] = None,
+                  limit: int = 30, offset: int = 0) -> Dict[str, Any]:
+    """PoB's Compare tab "Power Report": what each thing another build has, and the open
+    build lacks, would be worth on the open build, one change at a time.
+
+    `other` is a path in PoB's build folder. `stat` is one PoB ranks by there (CombinedDPS,
+    FullDPS, TotalDPS, AverageDamage, Life, EnergyShield, TotalEHP, Spirit, Armour, Evasion,
+    ...). `categories`: any of "tree", "items" (jewels too), "skill_gems" (whole groups),
+    "support_gems" (of the other build's main skill, added to yours), "config" (default all).
+
+    `changes` are best first: `category`, `name`, `impact` (change of the stat) and
+    `impact_percent`; passives also `points` to reach them and `impact_per_point`. Losses
+    are negative. Like PoB, it leaves out changes worth nothing, ascendancy passives and
+    items with the same name as yours. Each change is measured alone, so they do not add up.
+    Neither build is changed.
+    """
+    def run() -> Dict[str, Any]:
+        xml = common._library_file(other)
+        answer = common._request("power_report", timeout=180.0, xml=xml, stat=stat,
+                                 categories=list(categories or []), limit=limit, offset=offset)
+        return {"source": "Path of Building", "other": other, **answer}
+    return common._safe(run)
+
+
+@mcp.tool()
 def compare_builds(a: str, b: str = "open", fields: Optional[List[str]] = None,
                    differences: bool = True) -> Dict[str, Any]:
     """PoB's numbers for two builds side by side, and what differs between them.
