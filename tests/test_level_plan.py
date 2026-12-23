@@ -3,6 +3,8 @@ node values; the real one is PoB's), and the Party tab text moved between build 
 
 from __future__ import annotations
 
+import pytest
+
 from pob2_mcp import level_plan, party
 from pob2_mcp.api import Build
 from pob2_mcp.objective import Objective
@@ -166,6 +168,61 @@ def test_leveling_sets_are_found_in_the_open_build(monkeypatch):
     assert optimise._leveling_sets({"1": "act 1", "60": 1}) == {1: known[1], 60: known[0]}
     assert optimise._leveling_sets(None) == {}
     assert "not a character level" in optimise.leveling_plan(item_sets={"early": "Act 1"})["error"]
+
+
+#   20 (ascendancy start) - 21 - 22(30)
+#                         \\ 23 - 24(10)
+ASCENDANCY = {20: [21, 23], 21: [20, 22], 22: [21], 23: [20, 24], 24: [23]}
+
+
+class AscendedPoB(LeveledPoB):
+    def session(self, p):
+        wi = FakeWhatIf()
+        wi.links = {**_links(), **ASCENDANCY}
+        wi.alloc = set(wi.links) - set(p["remove"])
+        wi._stats = lambda alloc: {"CombinedDPS": 1.0 + sum({**VALUES, 22: 30, 24: 10}.get(n, 0) for n in alloc)}
+        wi._orphans = lambda gone: sorted(n for n in wi.alloc - set(gone) if n > 20
+                                          and not any(m == 20 or m in wi.alloc - set(gone) for m in wi.links[n]))
+        wi.base = wi._stats(wi.alloc)
+        wi.level = lambda: {"required_level": len([n for n in wi.alloc if n < 20]),
+                            "points_used": len([n for n in wi.alloc if 1 < n < 20]),
+                            "ascendancy_points": len([n for n in wi.alloc if n > 20])}
+        wi.close = lambda: None
+        return wi
+
+
+def _ascend(levels, trials):
+    pob = AscendedPoB()
+    tree = {"nodes": [{"id": n, "links": around, "fixed": n in (1, *ASCENDANCY), "ascendancy": n > 20}
+                      for n, around in {**_links(), **ASCENDANCY}.items()]}
+    return level_plan.make("<own/>", tree, levels, Objective.parse("CombinedDPS"), pob.session, pob.check,
+                           trials_at=trials)
+
+
+def test_ascendancy_passives_come_with_their_trial():
+    plan = _ascend([3, 5, 9], [4, 7])
+    have = {row["level"]: {n for n in row["have"] if n > 20} for row in plan["checkpoints"]}
+    assert have == {3: set(), 5: {21, 22}, 9: {21, 22, 23, 24}}
+    assert [(n, unit["trial"], unit["trial_level"]) for unit in plan["ascendancy"] for n in unit["nodes"]] == [
+        (21, 1, 4), (22, 1, 4), (23, 2, 7), (24, 2, 7)]
+    assert [row["ascended"] for row in plan["checkpoints"]] == [0, 1, 2]
+    assert plan["ascendancy_left"] == []
+    assert {n for unit in plan["order"] for n in unit["nodes"]} == set(range(2, 10))
+
+
+def test_ascendancy_stays_without_trials_and_unpaid_points_have_no_level():
+    plan = _ascend([3, 9], [])
+    assert plan["ascendancy"] == [] and all(set(ASCENDANCY) <= row["have"] for row in plan["checkpoints"])
+    plan = _ascend([5, 9], [4])
+    assert [unit["trial_level"] for unit in plan["ascendancy"]] == [4, None]
+
+
+def test_trial_levels_are_checked():
+    assert level_plan.trial_levels(None, 8) == []
+    assert level_plan.trial_levels([24, 40], 8) == [24, 40]
+    for bad in ([40, 24], [0], [1, 2, 3, 4, 5]):
+        with pytest.raises(level_plan.PlanError):
+            level_plan.trial_levels(bad, 8)
 
 
 def test_goals_that_drop_to_zero_do_not_break_the_order():

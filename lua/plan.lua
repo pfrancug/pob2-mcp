@@ -64,6 +64,7 @@ function handlers.wi_links(req)
   local sess = session(req)
   local bm = sess.bm
   local nodes = {}
+  local second = bm.spec.tree and bm.spec.tree.secondaryAscendNameMap or {}
   for id, node in pairs(bm.spec.allocNodes) do
     if type(node) == "table" and node.id then
       local links = {}
@@ -72,7 +73,8 @@ function handlers.wi_links(req)
       end
       table.sort(links)
       nodes[#nodes + 1] = { id = node.id, name = node.dn or node.name, type = node.type,
-                            fixed = fixedNode(node), ascendancy = node.ascendancyName ~= nil,
+                            fixed = fixedNode(node), ascendancy = node.ascendancyName ~= nil and node.type ~= "AscendClassStart"
+                              and not second[node.ascendancyName],
                             weapon_set = (node.allocMode or 0) ~= 0, links = links }
     end
   end
@@ -123,7 +125,7 @@ local function requiredLevel(bm)
 end
 
 -- PoB's required level for the session's tree as it is, and the points used. The level is
--- put back, so the session's numbers do not change.
+-- put back, so the session's numbers do not change. Ascendancy points are PoB's count too.
 function handlers.wi_level(req)
   local sess = session(req)
   local bm = sess.bm
@@ -133,7 +135,8 @@ function handlers.wi_level(req)
   pcall(function() bm.controls.characterLevel:SetText(level) end)
   bm.configTab:BuildModList()
   if not ok then error(need, 0) end
-  return { required_level = need, points_used = (bm.spec:CountAllocNodes()) }
+  local used, ascendancy = bm.spec:CountAllocNodes()
+  return { required_level = need, points_used = used, ascendancy_points = ascendancy }
 end
 
 -- PoB's full calculation of the build at an earlier character level: a fresh hidden

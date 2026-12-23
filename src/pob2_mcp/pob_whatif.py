@@ -151,9 +151,10 @@ class WhatIf:
 
     def level(self) -> dict[str, Any]:
         """The character level PoB's top bar requires for the session's tree now
-        (`required_level`) and its `points_used`."""
+        (`required_level`), its `points_used` and its `ascendancy_points`."""
         reply = self._call("wi_level", session=self.id)
-        return {"required_level": reply.get("required_level"), "points_used": reply.get("points_used")}
+        return {"required_level": reply.get("required_level"), "points_used": reply.get("points_used"),
+                "ascendancy_points": reply.get("ascendancy_points")}
 
     def gem_groups(self) -> dict[str, Any]:
         """PoB's gem group limit: `count` (groups PoB counts), `allowed` and `counted`

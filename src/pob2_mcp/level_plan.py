@@ -27,6 +27,11 @@ gear and gems. So every checkpoint's tree is part of the next one's and nothing 
 refunded, and the passives between two checkpoints are ordered by what they are worth
 with the gear and gems of the lower one, which the character wears while taking them.
 
+Ascendancy passives stay in the build at every checkpoint, because PoB has no level for
+them, unless the caller says at which character level each trial is done. They are then
+peeled the same way, one trial's points at a time, before the other passives of a
+checkpoint.
+
 Gear that does no damage at a level (the weapon needs a higher one) cannot tell passives
 apart, so a checkpoint whose metric is 0 is ordered with the items kept, and if that is
 not enough with the build's own gems too; `ordered_with` says which.
@@ -43,6 +48,8 @@ from .objective import Objective, endless_damage
 CHECKPOINTS = (10, 20, 30, 40, 50, 60, 70, 80, 90)
 #: a branch is also measured cut short: its first this many passives from the leaf, one by one
 PREFIX_MAX = 12
+#: ascendancy points a trial gives
+TRIAL_POINTS = 2
 EPS = 1e-9
 
 
@@ -75,14 +82,16 @@ def branches(alive: Set[int], links: Mapping[int, Sequence[int]], orderable: Set
 def peel(wi: Any, objective: Objective, links: Mapping[int, Sequence[int]], orderable: Set[int],
          alive: Set[int], deadline: Optional[float] = None,
          state: Optional[Callable[[], Dict[str, Any]]] = None,
-         stop: Optional[Callable[[Dict[str, Any]], bool]] = None) -> Tuple[List[Dict[str, Any]], int, List[int]]:
+         stop: Optional[Callable[[Dict[str, Any]], bool]] = None,
+         room: Optional[Callable[[Dict[str, Any]], int]] = None) -> Tuple[List[Dict[str, Any]], int, List[int]]:
     """Take the tree apart, cheapest branch per point first. Returns the units in removal
     order ({"nodes": [leaf .. inwards], "loss": score lost, "per_point": loss / points}),
     the number of trials PoB ran, and the passives that could not be taken out without
     disconnecting a passive that stays (e.g. the path to a weapon-set passive).
 
     `state` reads the session before each removal; what it returns is kept with the unit
-    (the tree with that unit still in it), and the peel ends once `stop` says so."""
+    (the tree with that unit still in it), and the peel ends once `stop` says so.
+    `room` says how many passives may go at once (default: any number)."""
     removed: List[Dict[str, Any]] = []
     alive = set(alive)
     trials = 0
@@ -94,8 +103,10 @@ def peel(wi: Any, objective: Objective, links: Mapping[int, Sequence[int]], orde
             return removed, trials, []
         if deadline is not None and time.monotonic() > deadline:
             raise PlanError("ran out of time ordering the passives; give it more max_seconds")
+        most = room(now) if room else len(alive)
         units = [] if singles else [chain[:k] for chain in branches(alive, links, orderable)
-                                    for k in sorted({*range(1, min(len(chain), PREFIX_MAX) + 1), len(chain)})]
+                                    for k in sorted({*range(1, min(len(chain), PREFIX_MAX) + 1), len(chain)})
+                                    if k <= most]
         loops = not units
         if loops:
             units = [[n] for n in sorted(alive & orderable)]
@@ -161,6 +172,23 @@ def _ways(xml: str, gear: str, gems: bool, items: bool) -> List[Tuple[str, bool,
     return [(*way, words(*way)) for way in ways]
 
 
+def trial_levels(asked: Optional[Sequence[int]], points_max: int) -> List[int]:
+    """The character levels the ascendancy trials are done at, in order."""
+    levels = [int(x) for x in asked or []]
+    if any(not 1 <= level <= 100 for level in levels):
+        raise PlanError("trial levels are character levels from 1 to 100")
+    if levels != sorted(levels):
+        raise PlanError("give the trial levels in the order the trials are done, lowest first")
+    if len(levels) * TRIAL_POINTS > points_max:
+        raise PlanError(f"PoB allows {points_max} ascendancy points, so at most {points_max // TRIAL_POINTS} trials")
+    return levels
+
+
+def _trial_of(points: int) -> int:
+    """Which trial (from 1) the last of this many ascendancy points comes from."""
+    return (points + TRIAL_POINTS - 1) // TRIAL_POINTS
+
+
 def gear_for(item_sets: Mapping[int, Any], level: int) -> Any:
     """The item set worn at `level`: the one with the highest starting level it has reached."""
     started = [start for start in item_sets if start <= level]
@@ -170,22 +198,28 @@ def gear_for(item_sets: Mapping[int, Any], level: int) -> Any:
 def make(xml: str, tree: Mapping[str, Any], levels: Sequence[int], objective: Objective,
          open_session: Callable[[str], Any], check: Callable[..., Dict[str, Any]],
          gems: bool = True, items: bool = True, deadline: Optional[float] = None,
-         gear: Optional[Callable[[int], str]] = None) -> Dict[str, Any]:
+         gear: Optional[Callable[[int], str]] = None, trials_at: Sequence[int] = ()) -> Dict[str, Any]:
     """The plan. `tree` is WhatIf.links() of the build; `levels` come from
     `checkpoint_levels` (the last is the build's own). `open_session(xml)` gives a what-if
     session; `check(xml=, level=, remove=, gems=, items=, export=)` is PoB's lvl_check.
     `gear(level)` is the build with the item set worn at a checkpoint below its own level.
+    `trials_at`: the character level of each trial; empty keeps the ascendancy passives.
 
     Returns `order` (units first to last: nodes from the tree outwards, per_point,
     required_level, points_used, measured_at), `checkpoints` (level, steps, have, the
-    lvl_check reply and ordered_with), `anchored`, `start_level` and `trials`."""
+    lvl_check reply and ordered_with), `ascendancy` (units like `order`'s, with `trial`; what
+    the trials listed do not pay for has no `trial_level`), `ascendancy_left`, `anchored`, `start_level` and
+    `trials`."""
     links = {n["id"]: n["links"] for n in tree["nodes"]}
     orderable = {n["id"] for n in tree["nodes"] if not n["fixed"]}
+    ascendancy = {n["id"] for n in tree["nodes"] if n.get("ascendancy")} if trials_at else set()
+    ascended: List[Dict[str, Any]] = []
     have = set(links)
     removed: List[Dict[str, Any]] = []
     rows: List[Dict[str, Any]] = []
     trials = 0
     anchored: List[int] = []
+    stuck: List[int] = []  # ascendancy passives something that stays needs
     start_level = None
 
     for level in sorted(levels, reverse=True):
@@ -194,7 +228,7 @@ def make(xml: str, tree: Mapping[str, Any], levels: Sequence[int], objective: Ob
         worn = gear(level) if gear and not own else xml
 
         def snapshot() -> None:
-            rows.append({"level": level, "removed": len(removed), "have": set(have),
+            rows.append({"level": level, "removed": len(removed), "have": set(have), "ascended": len(ascended),
                          "check": check(xml=worn, level=level, remove=sorted(set(links) - have), gems=gems,
                                         items=items)})
 
@@ -215,19 +249,30 @@ def make(xml: str, tree: Mapping[str, Any], levels: Sequence[int], objective: Ob
             raise PlanError(f"{objective.metric or 'a goal stat'} is 0 for this build at level {level}, so its "
                             "passives cannot be ordered; use another metric")
         try:
-            def take(stop: Optional[Callable[[Dict[str, Any]], bool]]) -> List[int]:
+            def take(stop: Optional[Callable[[Dict[str, Any]], bool]], nodes: Set[int] = orderable,
+                     into: List[Dict[str, Any]] = removed,
+                     room: Optional[Callable[[Dict[str, Any]], int]] = None) -> List[int]:
                 nonlocal trials
-                gone, tried, left = peel(wi, objective, links, orderable, have, deadline, wi.level, stop)
+                gone, tried, left = peel(wi, objective, links, nodes, have, deadline, wi.level, stop, room)
                 trials += tried
                 for unit in gone:
                     have.difference_update(unit["nodes"])
-                    removed.append({**unit, "measured_at": level})
+                    into.append({**unit, "measured_at": level})
                 return left
 
+            def ascend(points: int) -> List[int]:
+                """Take ascendancy passives out, trial by trial, down to `points`."""
+                return take(lambda now: now["ascendancy_points"] <= points, ascendancy, ascended,
+                            lambda now: now["ascendancy_points"] - TRIAL_POINTS * (_trial_of(now["ascendancy_points"]) - 1))
+
+            if ascendancy and not own:
+                ascend(TRIAL_POINTS * sum(1 for at in trials_at if at <= level))
             if not own:
                 take(lambda now: now["required_level"] <= level)
                 snapshot()
             if lowest:
+                if ascendancy:
+                    stuck = ascend(0)
                 anchored = take(None)
                 start_level = wi.level()["required_level"]
         finally:
@@ -237,8 +282,14 @@ def make(xml: str, tree: Mapping[str, Any], levels: Sequence[int], objective: Ob
     order = [{**unit, "nodes": list(reversed(unit["nodes"]))} for unit in reversed(removed)]
     for row in rows:
         row["steps"] = len(removed) - row.pop("removed")
-    return {"order": order, "checkpoints": rows[::-1], "anchored": anchored, "start_level": start_level,
+        row["ascended"] = len(ascended) - row["ascended"]
+    path = []
+    for unit in reversed(ascended):
+        trial = _trial_of(unit["ascendancy_points"])
+        path.append({**unit, "nodes": list(reversed(unit["nodes"])), "trial": trial,
+                     "trial_level": trials_at[trial - 1] if trial <= len(trials_at) else None})
+    return {"order": order, "ascendancy": path, "ascendancy_left": stuck, "checkpoints": rows[::-1], "anchored": anchored, "start_level": start_level,
             "trials": trials}
 
 
-__all__ = ["PlanError", "branches", "peel", "checkpoint_levels", "gear_for", "make", "CHECKPOINTS"]
+__all__ = ["PlanError", "branches", "peel", "checkpoint_levels", "gear_for", "make", "trial_levels", "CHECKPOINTS"]
