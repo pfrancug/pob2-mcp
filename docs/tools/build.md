@@ -95,7 +95,8 @@ offers, and each takes a name or its number:
 
 In `set_group`, `full_dps` counts the group in `FullDPS`, `skill` picks which of the group's
 skills PoB shows, and `count` is for groups an item or passive grants. `flask` counts a worn
-flask or charm as in use or not, like the tick box next to it in PoB.
+flask or charm as in use or not, like the tick box next to it in PoB. A charm counts only while the
+belt or a passive gives a slot for it.
 
 `equip` wears an item the build already stores, by its id (`optimize_build` gives it);
 the item that was in the slot stays stored. `item` replaces the item in the slot.
