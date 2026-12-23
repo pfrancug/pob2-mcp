@@ -116,3 +116,16 @@ def test_pick_skill_names_the_skills_the_build_has():
     out = _run_lua(chunk + GROUPS + 'return show("Spark") .. "|" .. show("", 9)')
     assert "no skill 'Spark'" in out and "2: Ice Shot" in out and "Ice Bite" not in out
     assert "there is no skill group 9" in out
+
+
+def test_rune_text_and_item_types():
+    source = LOOKUP.read_text(encoding="utf-8")
+    start = source.index("local function runeText")
+    chunk = source[start:source.index("local function runeRows")]
+    out = _run_lua(
+        'local function lower(s) return tostring(s or ""):lower() end\n' + chunk +
+        'return table.concat({ runeText({ "a", "b", bonded = { "c" } }), tostring(runeFits("armour", "boots")),\n'
+        '  tostring(runeFits("weapon", "Bow")), tostring(runeFits("boots", "helmet")),\n'
+        '  tostring(runeFits("caster", "wand")) }, "|")\n'
+    )
+    assert out == "a / b / Bonded: c|true|true|false|true"

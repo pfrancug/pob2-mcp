@@ -1,4 +1,4 @@
-"""Ranking tools: passives, supports, anoints, items and what the build already has."""
+"""Ranking tools: passives, supports, anoints, runes, items and what the build already has."""
 
 from __future__ import annotations
 
@@ -357,6 +357,78 @@ def rank_anoints(metric: str = "CombinedDPS", slot: str = "Amulet", query: str =
             entry["changes"] = row["change"]
             if node.get("recipe"):
                 entry["recipe"] = node["recipe"]
+            rows.append(_with_verified(_judged(entry, row), row))
+        rows.sort(key=_better_first("score" if objective.weighted else "gain"), reverse=True)
+        out.update(base=base, candidates=len(trials), that_change_something=len(rows),
+                   results=rows[:limit] if limit > 0 else rows)
+        if failed:
+            out["could_not_calculate"] = failed[:10]
+        if "verification" in answer:
+            out["verification"] = answer["verification"]
+        return out
+    return common._safe(run)
+
+
+@mcp.tool()
+def rank_runes(slot: str, metric: str = "CombinedDPS", socket: int = 0, query: str = "",
+               fields: Optional[List[str]] = None, config: Optional[Dict[str, Any]] = None, limit: int = 15,
+               verify: int = 5, goals: Optional[Dict[str, float]] = None,
+               limits: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+    """Which rune, soul core or idol helps most in the item in `slot` (e.g. "Weapon 1",
+    "Helmet"): each one PoB's own socket list offers for the item is put into one socket and
+    measured against the open build as it is now. Nothing is changed or saved.
+
+    socket: which socket to fill, 1-based (default 0: the first empty one, else the first
+    whose rune can be taken out). `replaces` names what that socket holds now, so the gains
+    are against keeping it. Runes above the character's level, or limited ones the build
+    already wears as often as PoB allows, are listed apart.
+    metric: a PoB stat ("CombinedDPS", "TotalEHP", "Life", ...). query narrows by name or mod
+    text ("lightning", "soul core"). fields / config: as evaluate_many. Runes that change
+    nothing are left out.
+    verify: the best N are re-checked with PoB's full calculation (see evaluate_many).
+    goals / limits: as evaluate_many (goals replace metric; rows that break a limit come last).
+    """
+    def run() -> Dict[str, Any]:
+        objective = Objective.parse(metric, goals, limits)
+        level = Build.loads(common._open_xml()).meta.level
+        with common.Bridge(timeout=60.0) as bridge:
+            info = bridge.request("look_runes", slot=slot, socket=socket, level=level, query=query)
+        runes = list(info.get("runes") or [])
+        held = list(info.get("sockets") or [])
+        number = info.get("socket")
+        replaces = held[number - 1] if number and number <= len(held) else None
+        out: Dict[str, Any] = {"source": "Path of Building", "slot": slot, "item": info.get("item"),
+                               "sockets": held, "socket": number,
+                               "replaces": None if replaces == "None" else replaces}
+        for key in ("too_high", "at_limit"):
+            if info.get(key):
+                out[key] = info[key]
+        if not runes:
+            return {**out, "metric": metric, "candidates": 0, "results": []}
+        keys = objective.keys(fields or common.HEADLINE)
+        trials = [{"name": r["rune"], "item": {"slot": slot, "text": r["text"]}} for r in runes]
+        answer = _rank_rows(evaluate_tools._evaluate(trials, keys, config, verify=_verify_count(verify, limit),
+                                      score=_changed_score(objective), max_trials=evaluate_tools.MAX_RANK_TRIALS,
+                                      objective=objective), metric, objective)
+        out = {**_head(metric, objective, answer), **out}
+        base = answer["base"]
+        by_name = {r["rune"]: r for r in runes}
+        rows, failed = [], []
+        for row in answer["rows"]:
+            if not row.get("ok"):
+                failed.append({"rune": row["name"], "error": row.get("error")})
+                continue
+            if not row["change"]:
+                continue
+            rune = by_name[row["name"]]
+            entry: Dict[str, Any] = {"rune": rune["rune"], "type": rune.get("type"), "mods": rune.get("mods")}
+            if not objective.weighted:
+                gain = _gain(row, metric)
+                entry.update(gain=gain, gain_percent=_percent(gain, base[metric]))
+            entry["changes"] = row["change"]
+            for key in ("limit", "bound"):
+                if rune.get(key):
+                    entry[key] = rune[key]
             rows.append(_with_verified(_judged(entry, row), row))
         rows.sort(key=_better_first("score" if objective.weighted else "gain"), reverse=True)
         out.update(base=base, candidates=len(trials), that_change_something=len(rows),
