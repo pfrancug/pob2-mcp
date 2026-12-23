@@ -131,7 +131,10 @@ checkpoint, `stats`, `gems_lowered`, `gems_off`, `items_off`, `ordered_with`, `i
 is off), `gems` (per gem: `usable_from`, the level its level 1 needs, and
 `build_level_from`, the level its build level needs), `items` (each item's level
 requirement), `kept` (passives not ordered), `taken_first` (passives that passives which
-stay depend on, taken before step 1) and `notes`. A level 66 build takes about 30 s.
+stay depend on, taken before step 1) and `notes`. Weapon-set passives and
+the path to them stay at every checkpoint, so a low checkpoint of such a build can show more
+passives than the character has; a note says when. Expect half a minute to a minute and a
+half; more checkpoints and passives take longer.
 
 ## Party play (support builds and the Party tab)
 

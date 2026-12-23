@@ -901,6 +901,10 @@ def leveling_plan(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
         if anchored:
             notes.append("Some passives are needed by passives that stay (e.g. the path to a weapon-set passive); "
                          "they are taken first, before step 1: " + ", ".join(names.get(n, str(n)) for n in anchored))
+        early = [str(row["level"]) for row in rows if row["level"] < min(plan["start_level"] or 1, build_level)]
+        if early:
+            notes.append(f"The passives that stay already need level {plan['start_level']} (PoB's Required Level), so "
+                         f"the checkpoint(s) at level {', '.join(early)} show more passives than the character has.")
         if trials_at:
             notes.append("The trial levels are the ones given; PoB has none. The checkpoint at the build's own level "
                          "has all of the build's ascendancy passives.")
