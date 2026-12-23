@@ -28,6 +28,7 @@ from lxml import etree
 
 from .api import Build
 from .exceptions import EditError, NotFoundError
+from .item_labels import Lookup, complete
 from .itemtext import ItemText
 from .xmlio import append_child, set_attribute
 
@@ -369,10 +370,21 @@ def _validate_item_text(text: str) -> ItemText:
     return parsed
 
 
-def set_item(build: Build, slot: str, item_text: str) -> Dict[str, Any]:
-    """Put *item_text* into *slot*, replacing whatever was there."""
+def item_originals(build: Build, slot: str) -> List[str]:
+    """The build's item texts, the one in *slot* first: where a retyped item's labels come from."""
+    worn = build.items.get_item(slot)
+    texts = [item.raw_text for item in build.items.items()]
+    return ([worn.raw_text] if worn is not None else []) + texts
+
+
+def set_item(build: Build, slot: str, item_text: str, lookup: Optional[Lookup] = None) -> Dict[str, Any]:
+    """Put *item_text* into *slot*, replacing whatever was there.
+
+    Labels and rolls the text lost are put back first (see :mod:`pob2_mcp.item_labels`);
+    ``item_text`` in the summary says which, and what PoB will count differently."""
     _require_slot(build, slot)
     _validate_item_text(item_text)
+    item_text, notes = complete(item_text, item_originals(build, slot), lookup)
     existing = build.items.get_item(slot)
     old = _item_label(existing)
     if existing is not None:
@@ -381,7 +393,10 @@ def set_item(build: Build, slot: str, item_text: str) -> Dict[str, Any]:
     else:
         handle = build.items.add_item(item_text, slot=slot)
     _touch(build)
-    return {"field": f"item.{slot}", "old": old, "new": _item_label(handle), "slot": slot}
+    summary = {"field": f"item.{slot}", "old": old, "new": _item_label(handle), "slot": slot}
+    if notes:
+        summary["item_text"] = notes
+    return summary
 
 
 def equip_item(build: Build, slot: str, item_id: Any) -> Dict[str, Any]:

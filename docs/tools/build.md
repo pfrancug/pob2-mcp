@@ -55,6 +55,22 @@ the item that was in the slot stays stored. `item` replaces the item in the slot
 `attributes` chooses what an Attribute passive gives (Strength, Dexterity or
 Intelligence); an allocated Attribute passive without a choice gives nothing in PoB.
 
+### Item text: labels and rolls
+
+PoB's item text carries hidden notes in front of modifier lines: `{tags:aura}` is the
+modifier's label, which affinities count and catalysts look for, and `{range:0.8}` says
+where a `(10-20)` roll sits. Text that was retyped or copied from the game often lacks
+them, and PoB then counts less without saying so. An `item` change puts them back:
+
+- labels and rolls from the same item (same name and base) in the build;
+- otherwise labels from PoB's own item data, only those that are certain.
+
+The result's `item_text` lists the lines that got something back (`restored`) and
+`warnings` for what is still missing: a label PoB's data does not settle, or a range with
+no roll, for which PoB uses its default. Labels are left out of a plain in-game copy
+(Ctrl+C) of an item with a catalyst, because PoB would add the catalyst's bonus twice; copy
+it with Ctrl+Alt+C instead.
+
 ## Sets (the open build's trees, item sets, skill sets, config sets)
 
 | Tool | Does |

@@ -81,7 +81,9 @@ def evaluate_many(trials: List[Dict[str, Any]], fields: Optional[List[str]] = No
                    socket group slot (1-based; one past the end adds; "gem": null removes)
       new_groups   [["Spark", "Added Cold Damage"]]: add socket groups; later trials in the
                    same list address them as the next group number
-      item         {"slot": "Helmet", "text": "<item text>"}: replace the item in that slot
+      item         {"slot": "Helmet", "text": "<item text>"}: replace the item in that slot.
+                   Modifier labels and rolls the text lost are put back when PoB knows them;
+                   `item_text` on the result says which, and warns about the rest
       remove_item  "Helmet": empty that item slot (equipment or jewel socket)
       anoint       "Notable name" or node id, or {"node": ..., "slot": "Amulet"}: anoint the
                    item in that slot (default Amulet) with the notable, replacing its anoint
@@ -126,7 +128,8 @@ def evaluate_many(trials: List[Dict[str, Any]], fields: Optional[List[str]] = No
                 value = stats.get(sort_by)
                 return value if isinstance(value, (int, float)) else None
             return -i
-        answer = evaluate_tools._evaluate(trials, fields, config, verify=verify, score=score, objective=objective)
+        answer = evaluate_tools._evaluate(trials, fields, config, verify=verify, score=score, objective=objective,
+                                          typed_items=True)
         rows = answer.pop("rows")
         for row in rows:
             row.pop("stats", None)
