@@ -273,6 +273,25 @@ def test_optimize_tree_checks_its_arguments_before_reaching_pob():
     assert "goals" in optimise_tools.optimize_tree(goals={"CombinedDPS": 0})["error"]
 
 
+def test_the_clock_stops_a_search_in_the_middle_of_a_step(monkeypatch):
+    clock = [0.0]
+    monkeypatch.setattr(tree_opt.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(tree_opt, "FIRST_CHUNK", 2)
+    monkeypatch.setattr(tree_opt, "MIN_CHUNK", 1)
+    wi = FakeWhatIf()
+    evaluate, sizes = wi.eval, []
+
+    def slow(trials):  # one second per trial
+        sizes.append(len(trials))
+        clock[0] += len(trials)
+        return evaluate(trials)
+    wi.eval = slow
+    done = run(wi, settings(budget=4, respec=2, deadline=1.5))
+    # four paths to measure, time for the first two: the step takes the better of them (3-4)
+    assert sizes == [2] and done.trials == 2 and done.stopped_early
+    assert [s["node"] for s in done.steps] == [4]
+
+
 def _optimize_toy_tree(monkeypatch, xml, **kw):
     """optimize_tree on a toy tree: a good notable 2 points away, a far better one 6 away."""
     from types import SimpleNamespace

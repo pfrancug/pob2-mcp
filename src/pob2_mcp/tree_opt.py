@@ -56,6 +56,11 @@ SWAP_REMOVALS = 8
 SWAP_ADDS = 25
 #: best paths of each weapon set paired up (one passive point pays for both)
 PAIR_ADDS = 6
+#: trials in a run's first request, which shows how long one takes (about 5 to 80 ms), and
+#: the most and fewest in later ones, sized to end by the deadline
+FIRST_CHUNK = 50
+MAX_CHUNK = 250
+MIN_CHUNK = 5
 #: most steps one run takes
 MAX_STEPS = 60
 #: most full-calculation checks spent dropping steps from a tree that came out worse
@@ -226,6 +231,8 @@ class Run:
         self.force: Optional[int] = None
         self.stopped_early = False
         self.trials = 0
+        #: seconds PoB took per trial in the last request (0: not known yet)
+        self.pace = 0.0
         #: steps taken back because PoB flagged a problem after them
         self.refused: List[Dict[str, Any]] = []
 
@@ -238,8 +245,22 @@ class Run:
         return not (self.s.objective.limits and self.s.objective.breaks(stats, self.base))
 
     def _eval(self, trials: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        self.trials += len(trials)
-        return self.wi.eval(trials) if trials else []
+        """PoB's numbers for each trial. Once the time is up the rest come back as not
+        measured, so a step ends with what it has instead of overrunning the limit."""
+        out: List[Dict[str, Any]] = []
+        while len(out) < len(trials):
+            if self.s.out_of_time():
+                self.stopped_early = True
+                break
+            now = time.monotonic()
+            size = MAX_CHUNK
+            if self.s.deadline is not None:
+                size = int((self.s.deadline - now) / self.pace) if self.pace else FIRST_CHUNK
+            chunk = trials[len(out):len(out) + max(MIN_CHUNK, min(MAX_CHUNK, size))]
+            self.trials += len(chunk)
+            out += self.wi.eval(chunk)
+            self.pace = (time.monotonic() - now) / len(chunk)
+        return out + [{"ok": False, "error": "not measured: the time was up"}] * (len(trials) - len(out))
 
     def _attrs(self, cand: Mapping[str, Any], attribute: Optional[str] = None) -> Dict[str, str]:
         return {str(n): attribute or self.s.default_attribute for n in cand.get("attr") or []}
