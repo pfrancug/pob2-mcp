@@ -107,6 +107,10 @@ Targets Path of Building for Path of Exile 2 ("Path of Building 2", 0.27+) and P
 * Python: `.venv\Scripts\python.exe` (3.14; the release build uses 3.13;
   `requires-python >=3.10`), package installed editable: `pip install -e ".[dev]"`.
 * Tests: `.venv\Scripts\python -m pytest`.
+* Reference builds: `.venv\Scripts\python tests/live/reference.py` has the running PoB calculate the
+  made-up builds in `tests/live/builds/` and compares them with PoB's stored numbers
+  (`tests/live/expected.json`). Run it after a PoB update or a bridge change; `--update` stores new
+  numbers once the differences are understood. Never add a real character's build there.
 * CLI: `pob2-mcp serve [--transport streamable-http] [--port N] | app | shortcut | status |
   inject | detach | start | stop | restart | version | parse | validate | diff`.
 * Changes to `lua/*.lua` need a PoB restart (`pob2-mcp restart`) to load; test new Lua
