@@ -7,9 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Edit, save, set, party and optimise tools take `expected_build`, a build name or path, and refuse when another build is open in PoB.
+- Per-weapon numbers (`MainHand.*`, `OffHand.*`), `MinionDPS` and `Minion.*`; `get_stats` fields reach each skill group.
+
+### Changed
+
+- `open_build`, `new_build` and `import_build` answer once the build is open, or with PoB's reason when it did not open.
+- The default stats of `get_stats` and before/after answers follow PoB's sidebar, with `AverageDamage`.
+- `explain_stat` explains the sidebar's main skill, or the one you pick with `skill` or `group`, instead of the Calcs tab's selection. Rows that show the stat come first, and each row says why it is listed. The answer has `skill` and `group` in place of `calcs_skill`.
+
 ### Fixed
 
-- `optimize_tree` and `optimize_build` counted unspent passive points against level 100, so a level 94 character seemed to have 6 more points than it does. They now count the points at the build's character level. Needs bridge 1.30.
+- An edit could land in another build than the one it was read from. Such edits are now refused, as are edits and saves while PoB shows one of pob2-mcp's hidden copies.
+- An edit PoB could not load closed the build; it is now put back. A hidden copy that fails to load no longer closes the build on screen.
+- Minion skills showed 0 damage, and attacks showed no damage per hit.
+- Numbers without a limit were missing from answers; they are now `null`.
+- Item text that was retyped or pasted without PoB's hidden labels and rolls made affinities and catalysts count less. They are now put back, with a warning for what is still missing.
+- `optimize_tree` and `optimize_build` counted unspent passive points against level 100, so a level 94 character seemed to have 6 more points than it does. They now count the points at the build's character level. Needs bridge 1.31.
 - `gem_info` showed a skill's types as "true" instead of their names.
 - Normal and magic items showed "Unique ID: …" as their base.
 - `diff_builds` called two builds identical when only their pick-one quest rewards differed.
