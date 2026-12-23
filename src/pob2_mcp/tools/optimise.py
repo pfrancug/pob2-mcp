@@ -75,8 +75,9 @@ def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
                   respec: int = 0, require: Optional[List[str]] = None, avoid: Optional[List[str]] = None,
                   keep: Optional[List[str]] = None, max_path_cost: int = 4, types: Optional[List[str]] = None,
                   candidates: int = 3, fields: Optional[List[str]] = None,
-                  apply: int = 0, max_seconds: int = OPTIMIZE_SECONDS, keep_requirements: bool = True,
-                  expected_build: str = "") -> Dict[str, Any]:
+                  apply: int = 0, max_seconds: int = OPTIMIZE_SECONDS,
+                  expected_build: str = "", quest_points: Optional[int] = None,
+                  keep_requirements: bool = True) -> Dict[str, Any]:
     """Find a better passive tree for the open build: spend points (and, with `respec`,
     move points) where PoB says they help most. Works on hidden copies; the open build is
     not changed and nothing is saved. Returns the best few trees, each with a change list
@@ -100,6 +101,8 @@ def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
       limits are kept by every step, e.g. [{"capped": "elemental"}]).
     points: how many more points the tree may use than now (default: the unspent points
       PoB counts; more than that plans ahead).
+    quest_points: how many passive points from quests the character really has. PoB
+      assumes all of them; `points.assumed` in the answer says what was counted.
     respec: most allocated points the search may take back and spend elsewhere (0 = only
       spend points).
     require: passives (names or ids) the tree must have; their paths are allocated first
@@ -175,13 +178,13 @@ def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
                 checker = settings.checker = legality.Checker(getattr(wi, "flags", None), keep_requirements)
                 tree = tree_opt.resolve(wi, settings)
                 pts = tree.get("points") or wi.points or {}
-                unspent = tree_opt.unspent_points(pts)
+                unspent, assumed = tree_opt.point_budget(pts, quest_points)
                 settings.budget = unspent if points is None else int(points)
                 original = [int(a["id"]) for a in tree.get("allocated") or []]
                 names = {int(a["id"]): a.get("name") for a in tree.get("allocated") or []}
                 if settings.budget == 0 and respec == 0 and not require:
                     raise ValueError("the build has no unspent passive points; give points (to plan ahead) "
-                                     "or respec (to move points)")
+                                     f"or respec (to move points). Counted: {assumed}")
                 first = tree_opt.Run(wi, settings, base, open_session).run()
                 wi = first.wi
                 runs.append(first)
@@ -249,7 +252,8 @@ def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
                                        if objective.active else {})
         answer.update({
             "base": full_base,
-            "points": {"available": settings.budget, "unspent_now": unspent, "respec": respec},
+            "points": {"available": settings.budget, "unspent_now": unspent, "respec": respec,
+                       "assumed": assumed},
             "searched_seconds": searched, "trials": sum(r.trials for r in runs),
             "results": results,
         })
@@ -359,7 +363,8 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
                    slots: Optional[List[str]] = None, keep_requirements: bool = True,
                    protect_defences: bool = True, exclude: Optional[List[str]] = None, candidates: int = 3,
                    fields: Optional[List[str]] = None, apply: int = 0, craft_roll: Optional[float] = None,
-                   max_seconds: int = OPTIMIZE_BUILD_SECONDS, expected_build: str = "") -> Dict[str, Any]:
+                   max_seconds: int = OPTIMIZE_BUILD_SECONDS, expected_build: str = "",
+                   quest_points: Optional[int] = None) -> Dict[str, Any]:
     """Improve the open build's passives, support gems and items together, one swap at a
     time, where PoB says it helps most. Works on hidden copies; the open build is not
     changed and nothing is saved. Returns the best few builds, each with one change list
@@ -405,6 +410,8 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
       true; set false to search on `limits` alone.
     (A limit the build already breaks, such as a resistance below its cap now, only may
     not get worse.)
+    quest_points: how many passive points from quests the character really has (PoB
+      assumes all of them), as optimize_tree.
     points, respec, require, avoid, keep, max_path_cost, types: the passive search, as
       optimize_tree (points default to the unspent ones; with none and respec 0 the tree is
       left alone).
@@ -559,13 +566,14 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
                 checker = legality.Checker(getattr(wi, "flags", None), keep_requirements)
                 tree = tree_opt.resolve(wi, tree_settings)
                 pts = tree.get("points") or wi.points or {}
-                unspent = tree_opt.unspent_points(pts)
+                unspent, assumed = tree_opt.point_budget(pts, quest_points)
                 tree_settings.budget = unspent if points is None else int(points)
                 original = [int(a["id"]) for a in tree.get("allocated") or []]
                 names = {int(a["id"]): a.get("name") for a in tree.get("allocated") or []}
                 use_passives = "passives" in wanted_parts and bool(tree_settings.budget or respec or require)
                 if "passives" in wanted_parts and not use_passives:
-                    notes.append("passives left alone: the build has no unspent points (give points or respec)")
+                    notes.append("passives left alone: the build has no unspent points (give points or respec). "
+                                 f"Counted: {assumed}")
                 settings = build_opt.Settings(objective, tree_settings, passives=use_passives,
                                               gem_groups=groups, gems="gems" in wanted_parts,
                                               deadline=started + max_seconds, checker=checker)
@@ -650,7 +658,8 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
             "base": full_base,
             "parts": wanted_parts,
             "measured": {**catalog.measured, "trials": catalog.trials + sum(r.trials for r in runs)},
-            "points": {"available": tree_settings.budget, "unspent_now": unspent, "respec": respec},
+            "points": {"available": tree_settings.budget, "unspent_now": unspent, "respec": respec,
+                       "assumed": assumed},
             **({"craft_roll": next(iter(craft_info.values())).get("roll")} if craft_info else {}),
             "searched_seconds": searched,
             "results": results,

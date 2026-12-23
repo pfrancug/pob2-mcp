@@ -878,6 +878,7 @@ local function wiPoints(bm)
   local level = math.max(1, math.min(100, tonumber(bm.characterLevel) or 100))
   local levelMax = math.min(normalMax, level - 1 + quest + extra)
   return { normal_used = used - shared, normal_max = normalMax, normal_level_max = levelMax,
+           quest_points = quest,
            weapon_set_used = { ws[1], ws[2], ws[3] }, weapon_set_max = maxSets + (out.PassivePointsToWeaponSetPoints or 0),
            ascendancy_used = ascUsed, ascendancy_max = 8 }
 end

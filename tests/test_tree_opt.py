@@ -282,3 +282,21 @@ def test_unspent_points_uses_character_level():
 def test_unspent_points_old_bridge_falls_back_to_level_100():
     assert tree_opt.unspent_points({"normal_used": 113, "normal_max": 123}) == 10
     assert tree_opt.unspent_points({"normal_used": 130, "normal_level_max": 117}) == 0
+
+
+def test_point_budget_takes_the_real_quest_points():
+    pts = {"normal_used": 113, "normal_max": 123, "normal_level_max": 117, "quest_points": 24}
+    assert tree_opt.point_budget(pts) == (4, "every quest point done (24); give quest_points if the character has fewer")
+    assert tree_opt.point_budget(pts, 22) == (2, "22 of 24 quest points done, as given")
+    unspent, assumed = tree_opt.point_budget(pts, 18)
+    assert unspent == 0 and "already uses 2 more points" in assumed
+    with pytest.raises(tree_opt.SearchError, match="0 to 24"):
+        tree_opt.point_budget(pts, 25)
+
+
+def test_point_budget_says_what_an_older_bridge_assumes():
+    assert "too old to count points" in tree_opt.point_budget({"normal_used": 113, "normal_max": 123})[1]
+    old = {"normal_used": 113, "normal_max": 123, "normal_level_max": 117}
+    assert tree_opt.point_budget(old) == (4, "every quest point done; give quest_points if the character has fewer")
+    with pytest.raises(tree_opt.SearchError, match="restart Path of Building"):
+        tree_opt.point_budget(old, 20)
