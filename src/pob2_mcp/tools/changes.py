@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from .. import live_edit, live_gems
+from .. import item_labels, live_edit, live_gems
 from ..api import Build
 from ..live_validate import resolve_gem
 from . import common
@@ -16,7 +16,8 @@ def _apply_changes(build: Build, changes: List[Dict[str, Any]], bridge: Optional
     for change in changes:
         kind = change.get("type")
         if kind == "item":
-            done.append(live_edit.set_item(build, change["slot"], common._item_text(change["text"])))
+            lookup = item_labels.pob_lookup(bridge) if bridge is not None else None
+            done.append(live_edit.set_item(build, change["slot"], common._item_text(change["text"]), lookup))
         elif kind == "equip":
             done.append(live_edit.equip_item(build, change["slot"], change["item_id"]))
         elif kind == "remove_item":

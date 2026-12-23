@@ -109,7 +109,9 @@ Targets Path of Building for Path of Exile 2 ("Path of Building 2", 0.27+) and P
     supports, uniques, anoints, spares and crafts measured once and shortlisted, then gem
     and item swaps alternating with `tree_opt` passive phases, full-calc check and trim;
     later runs ban earlier runs' biggest swap); `level_plan.py` (`leveling_plan`: peel the
-    finished tree by least loss per point, reverse it); `party.py` (the Party tab's
+    finished tree by least loss per point, reverse it); `item_labels.py` (puts `{tags:}`/`{range:}` that item text lost back, for `edit_build`
+    items and `evaluate_many` trials only: texts from PoB itself stay as they are);
+    `party.py` (the Party tab's
     `<ImportedBuffs>` text, written verbatim).
   * Byte-faithful file layer: `xmlio.py`, `parser.py`, `models.py`, `api.py`,
     `itemtext.py`, `validation.py`, `diff.py`, `build_diff.py` (`diff_builds`),

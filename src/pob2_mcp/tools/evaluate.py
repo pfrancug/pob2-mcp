@@ -7,6 +7,8 @@ import math
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
+from .. import item_labels, live_edit
+from ..api import Build
 from ..exceptions import PoB2Error
 from ..live_validate import resolve_gem
 from ..objective import Objective
@@ -20,6 +22,21 @@ MAX_RANK_TRIALS = 5000
 
 _TRIAL_KEYS = {"name", "allocate", "weapon_set", "deallocate", "attributes", "gems", "new_groups", "item",
                "remove_item", "anoint", "mods"}
+
+
+def _label_items(bridge: common.Bridge, xml: str, lua_trials: List[Dict[str, Any]]) -> Dict[int, Dict[str, Any]]:
+    """Put lost labels and rolls back into the trials' item texts, as edit_build does, so a
+    trial measures what the edit would give. Returns the notes per trial (from 0)."""
+    notes: Dict[int, Dict[str, Any]] = {}
+    items = [(i, trial["item"]) for i, trial in enumerate(lua_trials) if trial.get("item")]
+    if not items:
+        return notes
+    build, lookup = Build.loads(xml), item_labels.pob_lookup(bridge)
+    for i, item in items:
+        item["text"], note = item_labels.complete(item["text"], live_edit.item_originals(build, item["slot"]), lookup)
+        if note:
+            notes[i] = note
+    return notes
 
 
 def _lua_trial(bridge: common.Bridge, index: int, trial: Dict[str, Any]) -> Dict[str, Any]:
@@ -137,10 +154,11 @@ def _config_settings(config: Optional[Dict[str, Any]]) -> Dict[str, Any]:
 
 def _evaluate(trials: List[Dict[str, Any]], fields: Optional[List[str]], config: Optional[Dict[str, Any]],
               verify: int = 0, score: Any = None, max_trials: int = MAX_TRIALS,
-              objective: Optional[Objective] = None) -> Dict[str, Any]:
+              objective: Optional[Objective] = None, typed_items: bool = False) -> Dict[str, Any]:
     """Run trials with PoB's fast calculator; re-check the `verify` best by `score(index, stats)`
     (None = not a candidate) with PoB's full calculation. Rows keep the trials' order.
-    With an active `objective`, each row also gets its `score` and the limits it `breaks`."""
+    With an active `objective`, each row also gets its `score` and the limits it `breaks`.
+    `typed_items`: the item texts come from the caller, not from PoB, so lost labels are put back."""
     if not trials:
         raise ValueError("give at least one trial")
     if len(trials) > max_trials:
@@ -162,6 +180,7 @@ def _evaluate(trials: List[Dict[str, Any]], fields: Optional[List[str]], config:
                 lua_trials.append(_lua_trial(bridge, i, trial))
             except (PoB2Error, KeyError, TypeError) as exc:
                 raise ValueError(f"trial {i}: {exc}") from exc
+        item_notes = _label_items(bridge, xml, lua_trials) if typed_items else {}
         with common.WhatIf(xml, fields=keys, bridge=bridge, config=settings or None) as wi:
             base = dict(wi.base)
             if objective is not None:
@@ -193,6 +212,8 @@ def _evaluate(trials: List[Dict[str, Any]], fields: Optional[List[str]], config:
                 row["same_as"] = result["same_as"]
             if result.get("orphaned"):
                 row["orphaned"] = result["orphaned"]
+            if i - 1 in item_notes:
+                row["item_text"] = item_notes[i - 1]
             _judge(row, stats, base, objective)
         else:
             row.update(ok=False, error=result.get("error", "PoB could not calculate this trial"))

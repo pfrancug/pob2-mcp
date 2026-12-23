@@ -24,7 +24,7 @@ Try changes side by side on a hidden copy, find what closes your gaps, and check
 | `attributes` | `{"node id": "Strength" \| "Dexterity" \| "Intelligence"}` for an added Attribute node; without it PoB's own default (Strength) applies. |
 | `gems` | `[{"group": 1, "slot": 2, "gem": "Spark", "level": 18}]`: put that gem in the socket group slot (1-based; one past the end adds; `"gem": null` removes). `level` is optional. |
 | `new_groups` | `[["Spark", "Added Cold Damage"]]`: add socket groups made of these gems; `gems` in the same trial can address them as the next group numbers. |
-| `item` | `{"slot": "Helmet", "text": "<item text>"}`: replace the item in that slot. |
+| `item` | `{"slot": "Helmet", "text": "<item text>"}`: replace the item in that slot. Lost labels and rolls are put back as in `edit_build`; the result's `item_text` says which ([details](build.md#item-text-labels-and-rolls)). |
 | `remove_item` | A slot name such as `"Helmet"` or `"Ring 1"`: measure the build with that slot empty (equipment or jewel socket). The slot must hold an item. Not together with `item` or `anoint`. |
 | `anoint` | A notable's name or node id, or `{"node": ..., "slot": "Amulet"}`: anoint the item in that slot (default Amulet) with that notable, replacing its current anoint, the way PoB's Anoint button does. Not together with `item`. |
 | `mods` | `["+100 to maximum Life", "20% increased Spell Damage"]`: add these modifier lines, the way PoB's Configuration tab "Custom Modifiers" adds them. A line PoB does not understand is refused with the reason. Each such trial rebuilds PoB's calculator (about 25 ms). |
