@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from .. import legality, undo
+from .. import diagnostics, legality, undo
 from ..api import Build
 from ..exceptions import PoB2Error
 from ..itemtext import pob_item_title
@@ -876,9 +876,11 @@ def party_export(build: str = "open", expected_build: str = "") -> Dict[str, Any
     puts into another build's Party tab.
     """
     def run() -> Dict[str, Any]:
-        reply = common._request("party_export", timeout=60, xml=_any_build_xml(build, expected_build))
+        xml = _any_build_xml(build, expected_build)
+        reply = common._request("party_export", timeout=60, xml=xml)
         return {"source": "Path of Building", "build": build, "buffs": reply.get("buffs") or [],
-                "curse_limit": reply.get("curse_limit"), "sections": reply.get("sections") or []}
+                "curse_limit": reply.get("curse_limit"), "sections": reply.get("sections") or [],
+                **diagnostics.notes(xml, party=True)}
     return common._safe(run)
 
 
@@ -905,8 +907,11 @@ def party_apply(support: str = "", apply: bool = False, clear: bool = False,
             raise ValueError("give support (a build path, code or link), or clear=true")
         sections: List[Dict[str, str]] = []
         buffs: List[Any] = []
+        support_notes: Dict[str, Any] = {}
         if not clear:
-            reply = common._request("party_export", timeout=60, xml=_any_build_xml(support))
+            support_xml = _any_build_xml(support)
+            support_notes = diagnostics.notes(support_xml, party=True)
+            reply = common._request("party_export", timeout=60, xml=support_xml)
             sections = [s for s in (reply.get("sections") or []) if s.get("name") in party.SECTIONS]
             buffs = reply.get("buffs") or []
         with common.Bridge() as bridge:
@@ -918,6 +923,8 @@ def party_apply(support: str = "", apply: bool = False, clear: bool = False,
         after = common._calc(build.to_xml(), fields)["stats"]
         out: Dict[str, Any] = {"source": "Path of Building", "build": name, "support": None if clear else support,
                                "buffs": buffs, **change, "stats": common._delta(before, after, fields)}
+        if support_notes:
+            out["support_notes"] = support_notes
         if apply:
             common._guard()
             with LiveSession(expect=measured) as session:

@@ -153,3 +153,13 @@ def test_get_stats_answer_carries_the_notes(monkeypatch):
     assert any(r["effect"] == "Convalescence" for r in answer["not_modelled"])
     assert "No usable weapon" in answer["damage_notes"][0]
     assert "not_modelled" not in common._calc(_xml(), skills=False)
+
+
+def test_compare_builds_says_per_side_what_pob_does_not_count(monkeypatch):
+    from pob2_mcp.tools import common, compare
+
+    monkeypatch.setattr(compare, "_build_xml", lambda ref: ref)
+    monkeypatch.setattr(common, "_calc", lambda xml, fields=None: {"stats": {}})
+    monkeypatch.setattr(compare.diagnostics, "notes", lambda xml: {"not_modelled": [xml]} if xml == "a.xml" else {})
+    out = compare.compare_builds("a.xml", "b.xml", differences=False)
+    assert out["notes"] == {"a": {"not_modelled": ["a.xml"]}}

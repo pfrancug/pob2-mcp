@@ -12,22 +12,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Edit, save, set, party and optimise tools take `expected_build`, a build name or path, and refuse when another build is open in PoB.
 - `optimize_tree` and `optimize_build` take `quest_points`, the passive points from quests the character really has, and say in `points.assumed` what they counted. `quest_points` needs the newer bridge.
 - `fix_gaps` names the gem groups to switch off when Spirit is over-reserved or there are more gem groups than PoB allows, takes the game's free Spirit as `spirit_free`, and warns that PoB charges too little Spirit for banners in Enduring Legacy. The gem group limit needs the newer bridge.
+- `get_stats` says what the build uses that PoB does not count (`not_modelled`) and why a damage number is 0 (`damage_notes`); `party_export`, `party_apply` and `compare_builds` say what is not counted too.
+- `record_ingame`, `ingame_results` and `delete_ingame` keep the numbers you read in game beside PoB's and flag when the two pick different winners.
+- `optimize_tree` and `optimize_build` spend weapon-set points; `points.weapon_sets` shows the free room.
+- `optimize_tree` has `keep_requirements`; `build_warnings` and the optimisers flag two supports of the same family on one skill.
 - Per-weapon numbers (`MainHand.*`, `OffHand.*`), `MinionDPS` and `Minion.*`; `get_stats` fields reach each skill group.
 
 ### Changed
 
+- `optimize_tree` and `optimize_build` return only builds Path of Building allows (`already_flagged`, `not_allowed`).
+- Rankings always show the full number next to the fast one; the optimisers show `fast_gain`.
 - `open_build`, `new_build` and `import_build` answer once the build is open, or with PoB's reason when it did not open.
 - The default stats of `get_stats` and before/after answers follow PoB's sidebar, with `AverageDamage`.
 - `explain_stat` explains the sidebar's main skill, or the one you pick with `skill` or `group`, instead of the Calcs tab's selection. Rows that show the stat come first, and each row says why it is listed. The answer has `skill` and `group` in place of `calcs_skill`.
 
 ### Fixed
 
+- Searching or ranking by `FullDPS` never found a gain; it is measured now.
+- A change with infinite damage is no longer ranked first.
+- PoB's gem warnings on the open build could use a hidden copy's gem counts.
+- The tree search could start a main-tree path at a weapon-set passive.
 - An edit could land in another build than the one it was read from. Such edits are now refused, as are edits and saves while PoB shows one of pob2-mcp's hidden copies.
 - An edit PoB could not load closed the build; it is now put back. A hidden copy that fails to load no longer closes the build on screen.
 - Minion skills showed 0 damage, and attacks showed no damage per hit.
 - Numbers without a limit were missing from answers; they are now `null`.
 - Item text that was retyped or pasted without PoB's hidden labels and rolls made affinities and catalysts count less. They are now put back, with a warning for what is still missing.
-- `optimize_tree` and `optimize_build` counted unspent passive points against level 100, so a level 94 character seemed to have 6 more points than it does. They now count the points at the build's character level. Needs bridge 1.31.
+- `optimize_tree` and `optimize_build` counted unspent passive points against level 100, so a level 94 character seemed to have 6 more points than it does. They now count the points at the build's character level. Needs bridge 1.32.
 - `gem_info` showed a skill's types as "true" instead of their names.
 - Normal and magic items showed "Unique ID: …" as their base.
 - `diff_builds` called two builds identical when only their pick-one quest rewards differed.

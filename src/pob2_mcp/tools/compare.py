@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Tuple
 
+from .. import diagnostics
 from ..api import Build
 from ..build_diff import describe_diff
 from ..objective import Objective
@@ -196,5 +197,8 @@ def compare_builds(a: str, b: str = "open", fields: Optional[List[str]] = None,
         out = {"source": "Path of Building", "a": a, "b": b, "stats": common._delta(first["stats"], second["stats"], fields)}
         if differences:
             out["differences"] = _differences(xml_a, xml_b)
+        notes = {side: found for side, xml in (("a", xml_a), ("b", xml_b)) if (found := diagnostics.notes(xml))}
+        if notes:
+            out["notes"] = notes
         return out
     return common._safe(run)
