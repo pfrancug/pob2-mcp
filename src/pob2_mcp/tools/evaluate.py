@@ -21,7 +21,7 @@ MAX_TRIALS = 1000
 MAX_RANK_TRIALS = 5000
 
 _TRIAL_KEYS = {"name", "allocate", "weapon_set", "deallocate", "attributes", "gems", "new_groups", "item",
-               "remove_item", "anoint", "mods"}
+               "remove_item", "anoint", "mods", "config"}
 
 
 def _label_items(bridge: common.Bridge, xml: str, lua_trials: List[Dict[str, Any]]) -> Dict[int, Dict[str, Any]]:
@@ -37,6 +37,31 @@ def _label_items(bridge: common.Bridge, xml: str, lua_trials: List[Dict[str, Any
         if note:
             notes[i] = note
     return notes
+
+
+def _gem_change(bridge: common.Bridge, index: int, entry: Any) -> List[Any]:
+    """One `gems` entry as the bridge takes it: group, slot, gem id ("" removes, True keeps
+    the gem that is there), then level and quality when given."""
+    if not isinstance(entry, dict) or "group" not in entry or "slot" not in entry:
+        raise ValueError(f"trial {index}: each gem change needs group, slot and gem (a name, or null to remove)")
+    unknown = sorted(set(entry) - {"group", "slot", "gem", "level", "quality"})
+    if unknown:
+        raise ValueError(f"trial {index}: a gem change has no {', '.join(unknown)}; use group, slot, gem, level "
+                         "and quality")
+    level, quality = entry.get("level"), entry.get("quality")
+    if "gem" not in entry and level is None and quality is None:
+        raise ValueError(f"trial {index}: give the gem change a gem (a name, or null to remove), a level or a quality")
+    if quality is not None and (isinstance(quality, bool) or int(quality) != quality or quality < 0):
+        raise ValueError(f"trial {index}: quality is a whole number, 0 or more")
+    gem: Any = True
+    if "gem" in entry:
+        gem = resolve_gem(bridge, entry["gem"])["gem_id"] if entry["gem"] else ""
+    row: List[Any] = [int(entry["group"]), int(entry["slot"]), gem]
+    if level is not None or quality is not None:
+        row.append(int(level) if level is not None else False)
+    if quality is not None:
+        row.append(int(quality))
+    return row
 
 
 def _lua_trial(bridge: common.Bridge, index: int, trial: Dict[str, Any]) -> Dict[str, Any]:
@@ -65,17 +90,7 @@ def _lua_trial(bridge: common.Bridge, index: int, trial: Dict[str, Any]) -> Dict
     if trial.get("new_groups"):
         out["groups"] = [[resolve_gem(bridge, name)["gem_id"] for name in names] for names in trial["new_groups"]]
     if trial.get("gems"):
-        gems = []
-        for entry in trial["gems"]:
-            if not isinstance(entry, dict) or "group" not in entry or "slot" not in entry:
-                raise ValueError(
-                    f"trial {index}: each gem change needs group, slot and gem (a name, or null to remove)")
-            gem_id = resolve_gem(bridge, entry["gem"])["gem_id"] if entry.get("gem") else ""
-            row: List[Any] = [int(entry["group"]), int(entry["slot"]), gem_id]
-            if entry.get("level") is not None:
-                row.append(int(entry["level"]))
-            gems.append(row)
-        out["gems"] = gems
+        out["gems"] = [_gem_change(bridge, index, entry) for entry in trial["gems"]]
     if trial.get("item"):
         item = trial["item"]
         if not isinstance(item, dict) or not item.get("slot") or not item.get("text"):
@@ -105,9 +120,11 @@ def _lua_trial(bridge: common.Bridge, index: int, trial: Dict[str, Any]) -> Dict
         if not isinstance(mods, list) or not all(isinstance(m, str) and m.strip() for m in mods):
             raise ValueError(f"trial {index}: mods is a list of modifier lines, e.g. [\"+20% to Fire Resistance\"]")
         out["mods"] = [m.strip() for m in mods]
+    if trial.get("config"):
+        out["config"] = dict(trial["config"])  # checked against PoB's list by _evaluate
     if not out:
         raise ValueError(f"trial {index} changes nothing; give allocate, deallocate, gems, new_groups, item, "
-                         "remove_item, anoint or mods")
+                         "remove_item, anoint, mods or config")
     return out
 
 
@@ -152,6 +169,39 @@ def _config_settings(config: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     return {var: build_tools._config_value(options[var], value) for var, value in config.items()}
 
 
+def _trial_settings(trials: List[Dict[str, Any]]) -> Dict[int, Dict[str, Any]]:
+    """Each trial's own `config` (by position, from 0), checked like the measurement's."""
+    out: Dict[int, Dict[str, Any]] = {}
+    for i, trial in enumerate(trials):
+        config = trial.get("config") if isinstance(trial, dict) else None
+        if not config:
+            continue
+        if not isinstance(config, dict):
+            raise ValueError(f'trial {i + 1}: config is {{"var": value}}, e.g. {{"conditionMoving": true}}')
+        out[i] = config
+    if not out:
+        return out
+    known = common._request("look_config", vars=sorted({var for c in out.values() for var in c}), limit=200)
+    options = {option["var"]: option for option in known.get("options", [])}
+    for i, config in out.items():
+        unknown = [var for var in config if var not in options]
+        if unknown:
+            raise ValueError(f"trial {i + 1}: PoB has no config option {', '.join(unknown)}; use list_config to find "
+                             "the var")
+        out[i] = {var: build_tools._config_value(options[var], value) for var, value in config.items()}
+    return out
+
+
+def _check_bridge(wi: common.WhatIf, lua_trials: List[Dict[str, Any]]) -> None:
+    """Refuse trials an older bridge would silently measure without their config or quality."""
+    known = getattr(wi, "trial_keys", None) or []
+    asked = {"config": any("config" in t for t in lua_trials),
+             "gem_quality": any(len(row) > 4 or row[2] is True for t in lua_trials for row in t.get("gems", []))}
+    if any(used and key not in known for key, used in asked.items()):
+        raise ValueError("a trial's config and gem quality need a newer bridge than the one Path of Building is "
+                         "running: restart Path of Building (pob2-mcp restart) and try again")
+
+
 def _evaluate(trials: List[Dict[str, Any]], fields: Optional[List[str]], config: Optional[Dict[str, Any]],
               verify: int = 0, score: Any = None, max_trials: int = MAX_TRIALS,
               objective: Optional[Objective] = None, typed_items: bool = False,
@@ -174,6 +224,7 @@ def _evaluate(trials: List[Dict[str, Any]], fields: Optional[List[str]], config:
     if objective is not None:
         keys = objective.keys(keys)
     settings = _config_settings(config)
+    trial_settings = _trial_settings(trials)
     verification: Optional[Dict[str, Any]] = None
     with common.Bridge(timeout=120.0) as bridge:
         xml = bridge.read()
@@ -183,8 +234,11 @@ def _evaluate(trials: List[Dict[str, Any]], fields: Optional[List[str]], config:
                 lua_trials.append(_lua_trial(bridge, i, trial))
             except (PoB2Error, KeyError, TypeError) as exc:
                 raise ValueError(f"trial {i}: {exc}") from exc
+            if i - 1 in trial_settings:
+                lua_trials[-1]["config"] = trial_settings[i - 1]
         item_notes = _label_items(bridge, xml, lua_trials) if typed_items else {}
         with common.WhatIf(xml, fields=keys, bridge=bridge, config=settings or None) as wi:
+            _check_bridge(wi, lua_trials)
             wi.full_dps = wants_full_dps
             base = dict(wi.base)
             if objective is not None:

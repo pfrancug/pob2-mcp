@@ -78,8 +78,10 @@ def evaluate_many(trials: List[Dict[str, Any]], fields: Optional[List[str]] = No
                    allocated is refused
       attributes   {"node id": "Strength"|"Dexterity"|"Intelligence"} for an added Attribute
                    node (otherwise PoB's own default, Strength)
-      gems         [{"group": 1, "slot": 2, "gem": "Spark", "level": 18}]: put the gem in that
-                   socket group slot (1-based; one past the end adds; "gem": null removes)
+      gems         [{"group": 1, "slot": 2, "gem": "Spark", "level": 18, "quality": 20}]: put the
+                   gem in that socket group slot (1-based; one past the end adds; "gem": null
+                   removes). Without "gem", only the level or quality of the gem there
+                   changes; without quality, the slot's quality stays (0 for an added gem)
       new_groups   [["Spark", "Added Cold Damage"]]: add socket groups; later trials in the
                    same list address them as the next group number
       item         {"slot": "Helmet", "text": "<item text>"}: replace the item in that slot.
@@ -91,6 +93,9 @@ def evaluate_many(trials: List[Dict[str, Any]], fields: Optional[List[str]] = No
       mods         ["+100 to maximum Life"]: add these modifier lines, as PoB's
                    Configuration tab "Custom Modifiers" does (a line PoB does not
                    understand is refused)
+      config       {"var": value}: Configuration options for this trial only, e.g.
+                   {"conditionMoving": true}. The change is still against the build as it is,
+                   so add a trial with only the config to see what the option does by itself
     `fields` are PoB stat names (default: the get_stats headline list). `config` is
     {"var": value} Configuration options for the measurement only (e.g. {"enemyIsBoss":
     "None"}), checked like set_config. `sort_by` orders trials best first by that stat (PoB's value, so a trial that

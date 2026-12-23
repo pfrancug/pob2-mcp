@@ -185,3 +185,57 @@ def test_a_hidden_build_that_does_not_load_leaves_the_open_build_alone():
       return out""")
     assert "bad file" in broken["error"] and "converting" in old["error"]
     assert info["open"] and info["name"] == "A"
+
+
+def _gem_chunk() -> str:
+    source = BRIDGE.read_text(encoding="utf-8")
+    return ("""
+function copyTable(t) local o = {} for k, v in pairs(t) do o[k] = v end return o end
+local gems = { Curse = { name = "Curse", naturalMaxLevel = 20, grantedEffect = {} } }
+local function wiGemData(id) return gems[id] or error("PoB has no gem " .. tostring(id)) end
+local function wiGemLevel(_, _, cap) return math.min(cap or 20, 20) end
+local aura = { support = true }
+local blasphemy = { nameSpec = "Blasphemy", level = 9, quality = 5,
+  gemData = { name = "Blasphemy", grantedEffect = {}, additionalGrantedEffects = { aura } } }
+local curse = { nameSpec = "Curse", level = 20, quality = 11, gemData = gems.Curse }
+local group = { gemList = { blasphemy, curse } }
+local bm = { skillsTab = { socketGroupList = { group } }, calcsTab = { calcs = {} } }
+""" + source[source.index("local function wiSetGem"):source.index("-- An unallocated Attribute node carries")])
+
+
+def test_a_gem_change_can_set_only_level_or_quality():
+    out = _run_lua(_gem_chunk() + """
+      local undo = wiSetGem(bm, 1, 2, true, false, 20)
+      local out = { curse.nameSpec, curse.level, curse.quality }
+      undo()
+      out[#out + 1] = group.gemList[2].quality
+      wiSetGem(bm, 1, 1, "Curse", nil, nil)       -- a swap keeps the slot's quality
+      out[#out + 1] = group.gemList[1].nameSpec .. group.gemList[1].quality
+      wiSetGem(bm, 1, 3, "Curse", nil, 15)
+      out[#out + 1] = group.gemList[3].quality
+      out[#out + 1] = tostring(pcall(wiSetGem, bm, 1, 7, true, 1))
+      return table.concat(out, "|")""")
+    assert out == "Curse|20|20|11|Curse5|15|false"
+
+
+def test_changed_groups_are_linked_by_pob_and_put_back():
+    out = _run_lua(_gem_chunk() + """
+      local old, calls = { isSupporting = { [curse] = true } }, 0
+      blasphemy.supportEffect = old
+      local fresh = { srcInstance = blasphemy, isSupporting = {} }
+      bm.calcsTab.calcs.initEnv = function(b, mode, override)
+        calls = calls + 1
+        assert(b == bm and mode == "CALCULATOR" and override == "item" and blasphemy.supportEffect == nil)
+        return { player = { activeSkillList = {
+          { activeEffect = { srcInstance = blasphemy }, supportList = { fresh } }, { activeEffect = {} } } } }
+      end
+      local undo = wiLinkGems(bm, { group }, "item")
+      local during = blasphemy.supportEffect == fresh and blasphemy.displayEffect ~= nil
+      undo()
+      local after = blasphemy.supportEffect == old and blasphemy.displayEffect == nil
+      local plain = wiLinkGems(bm, { { gemList = { curse } } })
+      bm.calcsTab.calcs.initEnv = function() error("no") end
+      local failed = not pcall(wiLinkGems, bm, { group })
+      return table.concat({ tostring(during), tostring(after), tostring(plain), calls, tostring(failed),
+        tostring(blasphemy.supportEffect == old) }, "|")""")
+    assert out == "true|true|nil|1|true|true"

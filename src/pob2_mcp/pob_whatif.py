@@ -59,6 +59,8 @@ class WhatIf:
         self.main_group: int = int(reply.get("main_group") or 1)
         #: what PoB flags about the session's build now (`legality`); None from an older bridge
         self.flags: dict | None = reply.get("flags")
+        #: what trials take beyond the first bridges' (`config`, `gem_quality`: bridge 1.34+)
+        self.trial_keys: list[str] = reply.get("trial_keys") or []
         self.trials = 0
         #: have PoB add up its Full DPS for each trial too (slower: it calculates every skill
         #: marked for it); without it trials have no FullDPS
@@ -81,7 +83,9 @@ class WhatIf:
 
         A trial is ``{"add": [node ids], "remove": [node ids],
         "attributes": {node_id: "Strength"|"Dexterity"|"Intelligence"},
-        "gems": [[group, slot, gem_id]], "item": {"slot": ..., "text": ...}}``.
+        "gems": [[group, slot, gem_id, level, quality]], "item": {"slot": ..., "text": ...},
+        "config": {var: value}}``. In ``gems`` level and quality are optional (``False``: leave
+        as is), and ``True`` as gem_id keeps the gem in that slot.
         An added Attribute node takes the attribute named in ``attributes``, else
         PoB's own default (the last one chosen, or Strength). ``alloc_mode`` takes the added
         nodes into weapon set 1-3, or each into its own with ``{node_id: set}``.

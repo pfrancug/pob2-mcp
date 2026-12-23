@@ -1131,3 +1131,33 @@ def test_flasks_and_charms_switch_on_and_off(fixtures_dir):
         changes_tools._apply_changes(build, [{"type": "flask", "slot": "Helmet", "active": True}])
     with pytest.raises(ValueError, match="true or false"):
         changes_tools._apply_changes(build, [{"type": "flask", "slot": slot}])
+
+
+def test_lua_trial_gem_level_and_quality(gem_bridge):
+    def row(**entry):
+        return evaluate_tools._lua_trial(gem_bridge, 1, {"gems": [{"group": 1, "slot": 2, **entry}]})["gems"][0]
+    assert row(gem="Spark") == [1, 2, "Gem/Spark"]
+    assert row(gem="Spark", level=18) == [1, 2, "Gem/Spark", 18]
+    assert row(gem="Spark", quality=20) == [1, 2, "Gem/Spark", False, 20]
+    assert row(quality=20) == [1, 2, True, False, 20] and row(level=3) == [1, 2, True, 3]
+    assert row(gem=None) == [1, 2, ""]
+    for bad, reason in (({}, "give the gem change a gem"), ({"quality": -1}, "whole number"),
+                        ({"gem": "Spark", "qualty": 3}, "no qualty")):
+        with pytest.raises(ValueError, match=reason):
+            row(**bad)
+
+
+def test_a_trial_can_have_its_own_config(monkeypatch):
+    seen, _ = _fake_session(monkeypatch, lambda t: {"CombinedDPS": 150 if t.get("config") else 100})
+    monkeypatch.setattr(common, "_request", lambda command, vars, limit: {"options": [
+        {"var": v, "type": "check"} for v in vars if v == "conditionMoving"]})
+    trials = [{"name": "moving", "config": {"conditionMoving": "yes"}}, {"mods": ["+1 to Strength"]}]
+    old = compare_tools.evaluate_many(trials, fields=["CombinedDPS"])
+    assert "newer bridge" in old["error"]
+    monkeypatch.setattr(common.WhatIf, "trial_keys", ["config", "gem_quality"], raising=False)
+    out = compare_tools.evaluate_many(trials, fields=["CombinedDPS"], sort_by="CombinedDPS", verify=1)
+    assert "error" not in out, out
+    assert seen["evals"][0] == [{"config": {"conditionMoving": True}}, {"mods": ["+1 to Strength"]}]
+    assert seen["checks"] == [[{"config": {"conditionMoving": True}}]]
+    assert out["results"][0]["name"] == "moving" and out["results"][0]["verified"]["matches"]
+    assert "trial 1: PoB has no config option nope" in compare_tools.evaluate_many([{"config": {"nope": 1}}])["error"]
