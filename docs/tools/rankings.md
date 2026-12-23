@@ -19,6 +19,8 @@ is, by PoB's fast calculator. Nothing is changed or saved.
 | `rank_allocated(metric="CombinedDPS", types=None, fields=None, config=None, limit=20, verify=5, goals=None, limits=None)` | What each allocated passive is worth, to find wasted points. Every allocated Notable, Keystone and Normal passive (or those in `types`) is removed on its own, together with any passives that would lose their connection to the tree (`also_removed`), and PoB's numbers are compared with the build as it is now. Each row has the passive, its stats, `worth`, `worth_percent` and `without`. Least valuable first, so the weakest points come first. Judge by more than one stat: a passive worth 0 for damage may carry your life or resistances (see `without`, or run it again with another `metric`). The open build is not changed. `verify` re-checks the least valuable N. |
 
 `metric` is any PoB stat name (`CombinedDPS`, `TotalEHP`, `Life`, `EnergyShield`, ...).
+`FullDPS` adds up every skill marked "Include in Full DPS" in PoB; it takes longer to
+measure, as PoB calculates each of those skills.
 `fields` and `config` work as in `evaluate_many`. Before answering, the best `verify`
 rows (default 5, never more than `limit`; 0 turns it off) are re-checked with PoB's full
 calculation, as `evaluate_many`'s `verify` does: each has `verified` with the full `gain`

@@ -129,7 +129,7 @@ def evaluate_many(trials: List[Dict[str, Any]], fields: Optional[List[str]] = No
                 return value if isinstance(value, (int, float)) else None
             return -i
         answer = evaluate_tools._evaluate(trials, fields, config, verify=verify, score=score, objective=objective,
-                                          typed_items=True)
+                                          typed_items=True, full_dps="FullDPS" in (fields or ()))
         rows = answer.pop("rows")
         for row in rows:
             row.pop("stats", None)

@@ -117,3 +117,28 @@ def test_rank_passives_with_goals_and_limits(monkeypatch):
     assert [(r["name"], r["score"]) for r in out["results"]] == [("Tank", 15.0), ("Even", 10.0), ("Glass", 20.0)]
     assert out["results"][2]["meets_limits"] is False and out["results"][2]["breaks"][0]["value"] == 800.0
     assert "gain" not in out["results"][0]
+
+
+def test_infinite_damage_never_ranks_first():
+    base = {"FullDPS": 100.0, "Life": 50.0, "FireMaximumHitTaken": 10.0}
+    objective = Objective.parse("FullDPS")
+    objective.check(base)
+    assert objective.full_dps and objective.score({"FullDPS": float("inf")}, base) == float("-inf")
+    assert objective.endless == ["FullDPS"]
+    weighted = Objective.parse(None, {"FullDPS": 1, "Life": 1})
+    weighted.check(base)
+    assert weighted.score({"FullDPS": float("inf"), "Life": 60.0}, base) == float("-inf")
+    # being immune to a damage type is a real answer
+    hit = Objective.parse("FireMaximumHitTaken")
+    hit.check(base)
+    assert hit.score({"FireMaximumHitTaken": float("inf")}, base) == float("inf") and not hit.full_dps
+    with pytest.raises(ValueError, match="infinite FullDPS"):
+        Objective.parse("FullDPS").check({"FullDPS": float("inf")})
+
+
+def test_rankings_set_infinite_damage_aside():
+    rows = [{"ok": True, "stats": {"FullDPS": float("inf")}, "change": {"FullDPS": {"change": float("inf")}}},
+            {"ok": True, "stats": {"FullDPS": 120.0}, "change": {"FullDPS": {"change": 20.0}}}]
+    out = rankings_tools._rank_rows({"base": {"FullDPS": 100.0}, "rows": rows}, "FullDPS", Objective.parse("FullDPS"))
+    assert out["rows"][0]["ok"] is False and "infinite FullDPS" in out["rows"][0]["error"]
+    assert out["rows"][1]["ok"] is True

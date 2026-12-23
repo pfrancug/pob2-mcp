@@ -25,6 +25,13 @@ def _number(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
+def endless_damage(stat: str, value: Any) -> bool:
+    """True for an infinite damage per second: a flaw in PoB's numbers (it divides by an attack
+    time of 0 for some minions), which says nothing about which change is better. Other stats
+    may be infinite for good reasons, e.g. the largest hit taken of a damage type one is immune to."""
+    return stat.endswith("DPS") and isinstance(value, float) and math.isinf(value)
+
+
 def _minus(value: Number, base: Number) -> float:
     """value - base, where two "no limit" (infinite) values are equal."""
     return 0.0 if value == base else value - base
@@ -78,6 +85,8 @@ class Objective:
         self.goals = goals or {}
         self.limits = limits
         self._base_breaks: List[int] = []
+        #: damage stats PoB gave as infinite for a change (such changes are never ranked)
+        self.endless: List[str] = []
 
     @classmethod
     def parse(cls, metric: Optional[str], goals: Optional[Mapping[str, Any]] = None,
@@ -166,6 +175,11 @@ class Objective:
             head += limit.stats()
         return list(dict.fromkeys(head + list(fields)))
 
+    @property
+    def full_dps(self) -> bool:
+        """True when the metric, a goal or a limit is PoB's Full DPS."""
+        return "FullDPS" in self.keys([])
+
     def check(self, base: Mapping[str, Any]) -> None:
         """Refuse stats PoB does not report for this build, and note limits it already breaks."""
         missing = [s for s in self.keys([]) if not _number(base.get(s))]
@@ -175,6 +189,11 @@ class Objective:
         if missing:
             raise ValueError(f"PoB has no stat {', '.join(missing)} for this build; use get_stats with "
                              "fields=[\"*\"] to see the stat names")
+        endless = [s for s in ([self.metric] if not self.weighted and self.metric else list(self.goals))
+                   if endless_damage(s, base[s])]
+        if endless:
+            raise ValueError(f"PoB gives an infinite {', '.join(endless)} for this build as it is, so no change can "
+                             "be measured by it; use another stat")
         zero = [s for s in self.goals if not base[s]]
         if zero:
             raise ValueError(f"{', '.join(zero)} is 0 for this build, so a percent change cannot be weighed; "
@@ -190,14 +209,23 @@ class Objective:
             if not self.metric:
                 return 0.0
             value = stats.get(self.metric, base.get(self.metric))
+            if self._endless(self.metric, value):
+                return float("-inf")
             return _minus(value, base[self.metric]) if _number(value) else float("-inf")
         total = 0.0
         for stat, weight in self.goals.items():
             value = stats.get(stat, base[stat])
-            if not _number(value):
+            if not _number(value) or self._endless(stat, value):
                 return float("-inf")
             total += weight * _percent(value, base[stat])
         return float("-inf") if math.isnan(total) else round(total, 4)
+
+    def _endless(self, stat: str, value: Any) -> bool:
+        if not endless_damage(stat, value):
+            return False
+        if stat not in self.endless:
+            self.endless.append(stat)
+        return True
 
     def breaks(self, stats: Mapping[str, Any], base: Mapping[str, Any]) -> List[Dict[str, Any]]:
         """The limits these stats break. A limit the build already breaks only asks that the

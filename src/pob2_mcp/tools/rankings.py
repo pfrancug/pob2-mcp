@@ -8,14 +8,20 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from .. import live_gems
 from ..api import Build
 from ..itemtext import pob_item_mods, pob_item_title, pob_item_without
-from ..objective import Objective
+from ..objective import Objective, endless_damage
 from . import changes as changes_tools, common, evaluate as evaluate_tools
 from .common import mcp
 
 
 def _rank_rows(results: Dict[str, Any], metric: str, objective: Optional[Objective] = None) -> Dict[str, Any]:
     """Check the metric is one PoB reports for this build, and give each re-checked row
-    its full `gain` next to the fast one (with goals, _evaluate gave it a `score`)."""
+    its full `gain` next to the fast one (with goals, _evaluate gave it a `score`). A change
+    for which PoB gives an infinite damage cannot be ranked by it, so its row is not `ok`."""
+    ranked_by = list(objective.goals) if objective is not None and objective.weighted else [metric]
+    for row in results["rows"]:
+        endless = [s for s in ranked_by if endless_damage(s, (row.get("stats") or {}).get(s))]
+        if row.get("ok") and endless:
+            row.update(ok=False, error=f"PoB gives an infinite {', '.join(endless)} for this change")
     if objective is not None and objective.weighted:
         return results
     if metric not in results["base"]:

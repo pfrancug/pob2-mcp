@@ -53,13 +53,16 @@ class WhatIf:
         self.baseline_gap: dict[str, list[float]] = reply.get("baseline_gap") or {}
         #: PoB's own point accounting: normal_used/normal_max (level 100, quest points included),
         #: normal_level_max (at the build's level, bridge 1.30+),
-        #: weapon_set_used/weapon_set_max, ascendancy_used/ascendancy_max
+        #: weapon_set_count, weapon_set_used/weapon_set_max, ascendancy_used/ascendancy_max
         self.points: dict = reply.get("points") or {}
         self.groups: list[dict[str, Any]] = reply.get("groups") or []
         self.main_group: int = int(reply.get("main_group") or 1)
         #: what PoB flags about the session's build now (`legality`); None from an older bridge
         self.flags: dict | None = reply.get("flags")
         self.trials = 0
+        #: have PoB add up its Full DPS for each trial too (slower: it calculates every skill
+        #: marked for it); without it trials have no FullDPS
+        self.full_dps = False
 
     # -- plumbing -----------------------------------------------------------
     def _call(self, cmd: str, **params: Any) -> dict[str, Any]:
@@ -80,7 +83,8 @@ class WhatIf:
         "attributes": {node_id: "Strength"|"Dexterity"|"Intelligence"},
         "gems": [[group, slot, gem_id]], "item": {"slot": ..., "text": ...}}``.
         An added Attribute node takes the attribute named in ``attributes``, else
-        PoB's own default (the last one chosen, or Strength).
+        PoB's own default (the last one chosen, or Strength). ``alloc_mode`` takes the added
+        nodes into weapon set 1-3, or each into its own with ``{node_id: set}``.
         Each result is ``{"ok": True, "out": {...}}`` or ``{"ok": False, "error": ...}``;
         with ``dedupe`` a single-node trial whose node PoB treats as identical to an
         earlier one gets that result and ``same_as`` (its index in ``trials``, from 1).
@@ -90,7 +94,7 @@ class WhatIf:
         for start in range(0, len(trials), BATCH):
             chunk = trials[start:start + BATCH]
             reply = self._call("wi_eval", session=self.id, trials=chunk, fields=self.fields,
-                               dedupe=dedupe or None, offset=start or None,
+                               dedupe=dedupe or None, offset=start or None, full_dps=self.full_dps or None,
                                dedupe_keep=(dedupe and start > 0) or None)
             out += _results(reply)
             self.trials += len(chunk)
@@ -121,13 +125,15 @@ class WhatIf:
         return base, out
 
     def tree(self, max_cost: int = 0, types: Sequence[str] | None = None,
-             nodes: Sequence[Any] | None = None) -> dict[str, Any]:
+             nodes: Sequence[Any] | None = None, weapon_sets: bool = False) -> dict[str, Any]:
         """The session's passive tree from PoB's own path data: `reach` (unallocated nodes
         of `types` within `max_cost` points, each with its path, anchor first), `allocated`
-        (with `removable`), `wanted` (each of `nodes`, a name or id, whatever its distance)
-        and `points`."""
+        (with `removable` and `weapon_set`), `wanted` (each of `nodes`, a name or id, whatever its distance)
+        and `points`. With `weapon_sets`, `reach` also has the paths into each weapon set
+        (`weapon_set`), and weapon-set passives are removable."""
         return self._call("wi_tree", session=self.id, max_cost=max_cost,
-                          types=list(types) if types else None, nodes=list(nodes) if nodes else None)
+                          types=list(types) if types else None, nodes=list(nodes) if nodes else None,
+                          weapon_sets=weapon_sets or None)
 
     def group_outputs(self) -> list[dict[str, Any]]:
         """PoB's numbers for every socket group and each of its stat sets (e.g. a herald's explosion)."""

@@ -879,7 +879,7 @@ local function wiPoints(bm)
   local levelMax = math.min(normalMax, level - 1 + quest + extra)
   return { normal_used = used - shared, normal_max = normalMax, normal_level_max = levelMax,
            quest_points = quest,
-           weapon_set_used = { ws[1], ws[2], ws[3] }, weapon_set_max = maxSets + (out.PassivePointsToWeaponSetPoints or 0),
+           weapon_set_count = count, weapon_set_used = { ws[1], ws[2], ws[3] }, weapon_set_max = maxSets + (out.PassivePointsToWeaponSetPoints or 0),
            ascendancy_used = ascUsed, ascendancy_max = 8 }
 end
 
@@ -960,6 +960,13 @@ local function wiWeaponSetEligible(node)
   return not ((node.ascendancyName and not node.isOnlyWeaponSet) or node.type == "Keystone"
     or node.type == "Socket" or node.containJewelSocket or node.type == "ClassStart"
     or node.type == "AscendClassStart" or node.isFreeAllocate)
+end
+
+-- alloc_mode of a trial or change: one weapon set (1-3) for every added passive, or
+-- { [nodeId] = set } when they go to different places. 0 is the main tree.
+local function wiModeOf(modes, id)
+  if type(modes) == "table" then return tonumber(modes[tostring(id)] or modes[id]) or 0 end
+  return tonumber(modes) or 0
 end
 
 local function wiNodeSet(spec, ids, sess, attrs)
@@ -1153,6 +1160,8 @@ function handlers.wi_open(req)
            flags = flags, ascendancy_points_used = ascUsed, groups = wiGroups(bm), main_group = bm.mainSocketGroup }
 end
 
+-- full_dps: true to also have PoB add up its Full DPS for each trial (slower: it calculates
+--           every skill marked for it); otherwise FullDPS is missing from the results
 -- trials: list of { add = {ids}, remove = {ids}, attributes = {[id] = name},
 --                   gems = {{group, slot, id}}, item = {slot, text}, remove_item = slot,
 --                   anoint = {slot, node, index}, mods = {"custom modifier line", ...} }
@@ -1179,7 +1188,7 @@ local function wiEvalRun(req, job)
        and not trial.item and not trial.anoint and not trial.gems and not trial.groups and not trial.attributes
        and not trial.mods and not trial.remove_item then
       local node = bm.spec.nodes[tonumber(trial.add[1])]
-      if node and not node.alloc then dedupeKey = wiNodeKey(bm, node) .. "|ws" .. (tonumber(trial.alloc_mode) or 0) end
+      if node and not node.alloc then dedupeKey = wiNodeKey(bm, node) .. "|ws" .. wiModeOf(trial.alloc_mode, node.id) end
     end
     local orphaned
     local ok, out = pcall(function()
@@ -1218,10 +1227,10 @@ local function wiEvalRun(req, job)
       end
       -- alloc_mode 1-3: the added passives go into that weapon set, as PoB's AllocNode puts
       -- them (its calculator reads node.allocMode); put back after the calculation
-      local mode = tonumber(trial.alloc_mode) or 0
-      if mode > 0 and override.addNodes then
+      if trial.alloc_mode and override.addNodes then
         for node in pairs(override.addNodes) do
-          if not node.alloc and wiWeaponSetEligible(node) then
+          local mode = wiModeOf(trial.alloc_mode, node.id)
+          if mode > 0 and not node.alloc and wiWeaponSetEligible(node) then
             local previous = node.allocMode
             node.allocMode = mode
             undo[#undo + 1] = function() node.allocMode = previous end
@@ -1238,11 +1247,11 @@ local function wiEvalRun(req, job)
         end
         okCalc, output = pcall(function()
           local cf, base = bm.calcsTab.calcs.getMiscCalculator(bm)
-          if next(override) then return cf(override, false) end
+          if next(override) then return cf(override, req.full_dps == true) end
           return base
         end)
       else
-        okCalc, output = pcall(calcFunc, next(override) and override or nil, false)
+        okCalc, output = pcall(calcFunc, next(override) and override or nil, req.full_dps == true)
       end
       for j = #undo, 1, -1 do undo[j]() end
       if trial.mods then wiClearCalculatorCache() end
@@ -1300,12 +1309,11 @@ local function wiApplyChange(bm, change)
     if node.alloc then spec:DeallocNode(node) end
   end
   -- alloc_mode 1-3: allocate as weapon set 1-3 passives (PoB's weapon-set points)
-  local mode = tonumber(change.alloc_mode) or 0
-  spec.allocMode = mode
   local okAlloc, allocErr = pcall(function()
     for _, id in ipairs(change.add or {}) do
       local node = spec.nodes[tonumber(id)]
       if not node then error("PoB's tree has no node " .. tostring(id)) end
+      spec.allocMode = wiModeOf(change.alloc_mode, node.id)
       if not node.alloc then spec:AllocNode(node) end
     end
   end)
@@ -1433,10 +1441,13 @@ end
 --   req.max_cost: unallocated nodes whose path needs at most this many points
 --   req.types:    node types to offer ({"Normal", "Notable", "Keystone"} by default)
 --   req.nodes:    names or ids to look up whatever their distance (`wanted`)
+--   req.weapon_sets: true to also offer paths into each weapon set
 -- reach: { id, name, type, path = {ids, anchor first}, attr = {attribute node ids on the
---          path}, anchors = {allocated neighbours of the path's first node} }
--- allocated: { id, name, type, removable } (removable: not an ascendancy, class start or
---          weapon-set passive, and of one of `types`)
+--          path}, anchors = {allocated neighbours of the path's first node},
+--          weapon_set = the set the path goes into (absent: the main tree) }
+-- allocated: { id, name, type, weapon_set, removable } (removable: not an ascendancy or
+--          class start passive, of one of `types`, and in the main tree unless
+--          req.weapon_sets)
 local function wiTreeNode(spec, node)
   return { id = node.id, name = node.dn or node.name, type = node.type }
 end
@@ -1449,20 +1460,51 @@ function handlers.wi_tree(req)
   local maxCost = tonumber(req.max_cost) or 0
   local skip = { ClassStart = true, AscendClassStart = true, OnlyImage = true }
   local reach, allocated = {}, {}
-  local function pathOf(node)
-    if not node.path or not node.pathDist or node.pathDist >= 1000 then return nil end
+  -- The path PoB would take for this passive into the main tree (mode 0) or a weapon set.
+  -- node.path is the shortest from any allocated passive; when it starts at another weapon
+  -- set's passive (or a weapon set cannot take one on the way) PoB looks for another one
+  -- (PassiveSpec:GetEffectiveAllocationPath). Into the main tree PoB would then move the
+  -- weapon-set branch over, which costs more than the path, so a path from the main tree is
+  -- asked for instead.
+  local function effectivePath(node, mode)
+    local path = node.path
+    if not path or not node.pathDist or node.pathDist >= 1000 then return nil end
+    if mode == 0 then
+      local root = node.pathRoot
+      if #(node.intuitiveLeapLikesAffecting or {}) == 0 and root and (root.allocMode or 0) ~= 0 then
+        path = spec:GetAllocationPath(node, 0)
+      end
+      return path
+    end
+    local previous = spec.allocMode
+    spec.allocMode = mode
+    local ok, found = pcall(spec.GetEffectiveAllocationPath, spec, node)
+    spec.allocMode = previous
+    return ok and found or nil
+  end
+  local function pathOf(node, mode)
+    local path = effectivePath(node, mode or 0)
+    if not path or #path == 0 then return nil end
     local ids, attr = {}, {}
-    for i = #node.path, 1, -1 do
-      local step = node.path[i]
+    for i = #path, 1, -1 do
+      local step = path[i]
       ids[#ids + 1] = step.id
       if step.isAttribute then attr[#attr + 1] = step.id end
     end
     local anchors = {}
-    local first = node.path[#node.path]
-    for _, other in ipairs(first and first.linked or {}) do
-      if other.alloc then anchors[#anchors + 1] = other.id end
+    for _, other in ipairs(path[#path].linked or {}) do
+      if other.alloc and spec:CanPathThroughAllocMode(mode or 0, other) then anchors[#anchors + 1] = other.id end
     end
     return ids, attr, anchors
+  end
+  local points = wiPoints(sess.bm)
+  local function offer(node, mode)
+    local ids, attr, anchors = pathOf(node, mode)
+    if not ids or #ids > maxCost then return end
+    local entry = wiTreeNode(spec, node)
+    entry.path, entry.attr, entry.anchors = ids, attr, anchors
+    if mode > 0 then entry.weapon_set = mode end
+    reach[#reach + 1] = entry
   end
   for id, node in pairs(spec.nodes) do
     -- quest reward passives (isFreeAllocate) cost no points and are earned in the
@@ -1471,18 +1513,21 @@ function handlers.wi_tree(req)
         and not node.isFreeAllocate then
       if node.alloc then
         allocated[#allocated + 1] = wiTreeNode(spec, node)
-        allocated[#allocated].removable = types[node.type] and (node.allocMode or 0) == 0 or false
+        local mode = node.allocMode or 0
+        if mode > 0 then allocated[#allocated].weapon_set = mode end
+        allocated[#allocated].removable = types[node.type] and (mode == 0 or req.weapon_sets == true) or false
       elseif types[node.type] and node.pathDist and node.pathDist <= maxCost then
-        local ids, attr, anchors = pathOf(node)
-        if ids then
-          local entry = wiTreeNode(spec, node)
-          entry.path, entry.attr, entry.anchors = ids, attr, anchors
-          reach[#reach + 1] = entry
+        offer(node, 0)
+        if req.weapon_sets and wiWeaponSetEligible(node) then
+          for set = 1, points.weapon_set_count do offer(node, set) end
         end
       end
     end
   end
-  table.sort(reach, function(a, b) return a.id < b.id end)
+  table.sort(reach, function(a, b)
+    if a.id ~= b.id then return a.id < b.id end
+    return (a.weapon_set or 0) < (b.weapon_set or 0)
+  end)
   table.sort(allocated, function(a, b) return a.id < b.id end)
   local wanted = {}
   for i, ref in ipairs(req.nodes or {}) do
@@ -1505,7 +1550,7 @@ function handlers.wi_tree(req)
     table.sort(matches, function(a, b) return a.id < b.id end)
     wanted[i] = { ref = ref, nodes = matches }
   end
-  return { reach = reach, allocated = allocated, wanted = wanted, points = wiPoints(sess.bm) }
+  return { reach = reach, allocated = allocated, wanted = wanted, points = points }
 end
 
 function handlers.wi_export(req)

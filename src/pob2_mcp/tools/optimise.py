@@ -39,8 +39,11 @@ def _full_check(xml: str, keys: List[str], bridge: common.Bridge, checker: legal
 
 
 def _add_flags(answer: Dict[str, Any], checker: legality.Checker, runs: List[Any],
-               checked: List[Dict[str, Any]]) -> None:
+               checked: List[Dict[str, Any]], endless: List[str]) -> None:
     """What PoB flags about the build as it is, and what the search left out because of it."""
+    if endless:
+        answer["infinite_damage"] = (f"PoB gives an infinite {', '.join(endless)} for some changes tried (a minion "
+                                     "without an attack time, for example), so those were left out")
     if not checker.available:
         answer["not_checked"] = ("PoB's warnings (gem groups, lineage supports, requirements) could not be checked "
                                  "on the results: restart PoB so it loads the current bridge")
@@ -63,6 +66,33 @@ def _add_flags(answer: Dict[str, Any], checker: legality.Checker, runs: List[Any
 def _fast_total(entry: Dict[str, Any]) -> float:
     """What the fast calculator said the kept steps gain together."""
     return round(sum(step.get("fast_gain") or 0 for step in entry["steps"]), 4)
+
+
+def _missing_weapon_points(points: Dict[str, Any], quest_points: Optional[int]) -> int:
+    """Weapon-set points PoB counts that the character does not have: each quest point not
+    earned is also one weapon-set point fewer (PoB takes both from the same quests)."""
+    every = points.get("quest_points")
+    return 0 if quest_points is None or every is None else max(0, int(every) - int(quest_points))
+
+
+def _weapon_set_points(points: Dict[str, Any], missing: int) -> Dict[str, Any]:
+    """The `points.weapon_sets` part of an answer; empty when the build has no such points."""
+    from .. import tree_opt
+
+    sets = tree_opt.WeaponSets(points, missing)
+    if not sets.count or not sets.max:
+        return {}
+    free = sets.free()
+    return {"weapon_sets": {"max": sets.max, "used": {str(n): sets.used[n] for n in free},
+                            "free_now": {str(n): room for n, room in free.items()}}}
+
+
+def _step_sets(step: Dict[str, Any]) -> Dict[str, Any]:
+    """Which weapon set a passive step goes into, when it is not the main tree."""
+    sets = sorted(set((step.get("weapon_sets") or {}).values()))
+    if not sets:
+        return {}
+    return {"weapon_set": sets[0]} if len(sets) == 1 else {"weapon_sets": sets}
 
 
 def _node_names(ids: List[int], names: Dict[int, str]) -> List[Dict[str, Any]]:
@@ -92,6 +122,12 @@ def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
     first notable or keystone. Every finished tree is checked with PoB's full calculation
     of the build with the change list applied; a tree that comes out worse loses its last
     steps until it is not. The configuration is never changed.
+
+    Weapon-set points: PoB counts a passive in a weapon set for that set only, and the
+    points spent are those of the fullest set. So passives can go into a set that has fewer
+    than another for no point at all, and one point pays for a passive in each of two sets.
+    The search uses both; such steps say `weapon_set` (or `weapon_sets` for one path in each
+    of two), and `points.weapon_sets` shows what each set has used and can still take free.
 
     Only trees PoB allows are returned: a step after which PoB's warnings show a new problem
     (too many points, a requirement no longer met, ...) is not taken and is listed under
@@ -167,7 +203,9 @@ def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
                                          deadline=started + max_seconds)
 
             def open_session(source: str) -> common.WhatIf:
-                return common.WhatIf(source, fields=keys, bridge=bridge)
+                session = common.WhatIf(source, fields=keys, bridge=bridge)
+                session.full_dps = objective.full_dps
+                return session
 
             runs: List[tree_opt.Run] = []
             wi = open_session(xml)
@@ -180,9 +218,12 @@ def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
                 pts = tree.get("points") or wi.points or {}
                 unspent, assumed = tree_opt.point_budget(pts, quest_points)
                 settings.budget = unspent if points is None else int(points)
+                settings.weapon_points_missing = _missing_weapon_points(pts, quest_points)
+                weapon_points = _weapon_set_points(pts, settings.weapon_points_missing)
+                free = tree_opt.free_weapon_points(pts, settings.weapon_points_missing)
                 original = [int(a["id"]) for a in tree.get("allocated") or []]
                 names = {int(a["id"]): a.get("name") for a in tree.get("allocated") or []}
-                if settings.budget == 0 and respec == 0 and not require:
+                if settings.budget == 0 and respec == 0 and not require and not free:
                     raise ValueError("the build has no unspent passive points; give points (to plan ahead) "
                                      f"or respec (to move points). Counted: {assumed}")
                 first = tree_opt.Run(wi, settings, base, open_session).run()
@@ -236,6 +277,7 @@ def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
             if notices:
                 row["pob_notices"] = notices
             row["steps"] = [{"take": s["name"], "type": s["type"], "points": s["points"],
+                             **_step_sets(s),
                              **({"required": True} if s["kind"] == "require" else {}),
                              **({"give_up": [n for n in s["deallocate_names"] if n]} if s["deallocate"] else {})}
                             for s in entry["steps"]]
@@ -253,7 +295,7 @@ def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
         answer.update({
             "base": full_base,
             "points": {"available": settings.budget, "unspent_now": unspent, "respec": respec,
-                       "assumed": assumed},
+                       "assumed": assumed, **weapon_points},
             "searched_seconds": searched, "trials": sum(r.trials for r in runs),
             "results": results,
         })
@@ -264,7 +306,7 @@ def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
             answer["note"] = ("PoB found no passive change that helps within these points and limits"
                               if not checked else
                               "PoB's full calculation found none of the trees better than the build as it is and allowed")
-        _add_flags(answer, checker, runs, checked)
+        _add_flags(answer, checker, runs, checked, objective.endless)
         build_tools._apply_winner(answer, apply, measured)
         return answer
     return common._safe(run)
@@ -333,7 +375,8 @@ def _build_step(step: Dict[str, Any]) -> Dict[str, Any]:
         if step.get("item_id"):
             out["item_id"] = step["item_id"]
         return out
-    out = {"part": "passive", "take": step.get("name"), "type": step.get("type"), "points": step.get("points")}
+    out = {"part": "passive", "take": step.get("name"), "type": step.get("type"), "points": step.get("points"),
+           **_step_sets(step)}
     if step.get("kind") == "require":
         out["required"] = True
     if step.get("deallocate"):
@@ -371,7 +414,8 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
     ready for edit_build.
 
     Moves it tries (`parts`, default all six):
-      passives  spend unspent points (and, with `respec`, move points), as optimize_tree
+      passives  spend unspent points (and, with `respec`, move points), weapon-set points
+                included, as optimize_tree
       gems      replace one support gem in a socket group with another support; groups
                 keep their size, and a support the build already uses is not offered again,
                 nor one of the same family as another support in the group
@@ -413,8 +457,8 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
     quest_points: how many passive points from quests the character really has (PoB
       assumes all of them), as optimize_tree.
     points, respec, require, avoid, keep, max_path_cost, types: the passive search, as
-      optimize_tree (points default to the unspent ones; with none and respec 0 the tree is
-      left alone).
+      optimize_tree (points default to the unspent ones; with none, respec 0 and no free
+      room in a weapon set the tree is left alone).
     groups: socket groups (1-based, as get_build lists them) whose supports may change
       (default every enabled group with supports). slots: item slots for uniques (default
       the eight above; spares and crafts also Weapon 1 and Weapon 2). exclude: support gems
@@ -555,7 +599,9 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
                                               default_attribute=default_attribute)
 
             def open_session(source: str) -> common.WhatIf:
-                return common.WhatIf(source, fields=keys, bridge=bridge)
+                session = common.WhatIf(source, fields=keys, bridge=bridge)
+                session.full_dps = objective.full_dps
+                return session
 
             runs: List[build_opt.Run] = []
             wi = open_session(xml)
@@ -568,9 +614,13 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
                 pts = tree.get("points") or wi.points or {}
                 unspent, assumed = tree_opt.point_budget(pts, quest_points)
                 tree_settings.budget = unspent if points is None else int(points)
+                tree_settings.weapon_points_missing = _missing_weapon_points(pts, quest_points)
+                weapon_points = _weapon_set_points(pts, tree_settings.weapon_points_missing)
+                free = tree_opt.free_weapon_points(pts, tree_settings.weapon_points_missing)
                 original = [int(a["id"]) for a in tree.get("allocated") or []]
                 names = {int(a["id"]): a.get("name") for a in tree.get("allocated") or []}
-                use_passives = "passives" in wanted_parts and bool(tree_settings.budget or respec or require)
+                use_passives = "passives" in wanted_parts and bool(tree_settings.budget or respec or require
+                                                                          or free)
                 if "passives" in wanted_parts and not use_passives:
                     notes.append("passives left alone: the build has no unspent points (give points or respec). "
                                  f"Counted: {assumed}")
@@ -659,7 +709,7 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
             "parts": wanted_parts,
             "measured": {**catalog.measured, "trials": catalog.trials + sum(r.trials for r in runs)},
             "points": {"available": tree_settings.budget, "unspent_now": unspent, "respec": respec,
-                       "assumed": assumed},
+                       "assumed": assumed, **weapon_points},
             **({"craft_roll": next(iter(craft_info.values())).get("roll")} if craft_info else {}),
             "searched_seconds": searched,
             "results": results,
@@ -672,7 +722,7 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
         if not results:
             answer["note"] = ("PoB found no change that helps within these parts and limits" if not checked else
                               "PoB's full calculation found none of the builds better than the build as it is and allowed")
-        _add_flags(answer, checker, runs, checked)
+        _add_flags(answer, checker, runs, checked, objective.endless)
         build_tools._apply_winner(answer, apply, measured)
         return answer
     return common._safe(run)
@@ -734,6 +784,7 @@ def leveling_plan(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
         deadline = time.monotonic() + max_seconds
         xml = common._open_xml()
         with common.WhatIf(xml, fields=keys, timeout=180) as wi:
+            wi.full_dps = objective.full_dps
             objective.check(wi.base)
             tree = wi.links()
             names = {n["id"]: n["name"] for n in tree["nodes"]}

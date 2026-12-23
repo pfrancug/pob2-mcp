@@ -60,6 +60,9 @@ Targets Path of Building for Path of Exile 2 ("Path of Building 2", 0.27+) and P
   * `wi_eval` runs as a frame-sliced job (`M.jobHandlers`, `M:runJobs`): a coroutine that
     yields between trials after `M.sliceMs` per frame, with PoB's calc caches swapped for
     its own, so PoB keeps drawing and the build on screen needs no recalc.
+    Trials have `FullDPS` only with `full_dps` (`WhatIf.full_dps`, set when the objective uses
+    it): PoB then calculates every skill marked for it. PoB gives some minions an infinite
+    DPS; `objective.py` never ranks by one.
   * It loads `lua/lookup.lua` (`look_*` game-data searches over PoB's loaded tables: gems,
     uniques, mods, passives, the spectre and beast library, `look_spares`/`look_crafts` for
     `optimize_build`, `look_config`, `look_quests`; `code_*` build codes and PoB's
@@ -79,7 +82,10 @@ Targets Path of Building for Path of Exile 2 ("Path of Building 2", 0.27+) and P
   `PassiveSpec:AllocNode` (ascendancy passives, keystones, jewel sockets stay in the main
   tree; `look_weapon_set` says which). The 7 Master at Arms `isOnlyWeaponSet` passives are
   also `isFreeAllocate` and need a weapon set; one per parent and set. In `wi_eval` a
-  trial's `alloc_mode` sets `allocMode` on the added nodes around the calculation.
+  trial's `alloc_mode` (one set, or `{nodeId: set}`) sets `allocMode` on the added nodes
+  around the calculation. PoB charges the main tree plus the fullest set, so a set with fewer
+  passives has free room; `wi_tree` with `weapon_sets` offers paths per set and
+  `tree_opt.WeaponSets` prices them.
 * **Plugin** (`lua/plugin/main.lua`): the "pob2-mcp" button in PoB's build tab (status,
   on/off, build summary).
 * **Python** (`src/pob2_mcp`):

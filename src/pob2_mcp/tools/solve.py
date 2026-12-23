@@ -237,6 +237,7 @@ def solve_for(metric: str, target: Union[float, str], modifier: str, at_most: bo
         settings = evaluate_tools._config_settings(config)
         with common.Bridge(timeout=120.0) as bridge:
             with common.WhatIf(bridge.read(), fields=keys, bridge=bridge, config=settings or None) as wi:
+                wi.full_dps = "FullDPS" in (metric, target)
                 base = dict(wi.base)
                 if metric not in base:
                     raise ValueError(f"PoB has no stat {metric} for this build; try CombinedDPS, TotalEHP, Life "

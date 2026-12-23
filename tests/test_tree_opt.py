@@ -300,3 +300,124 @@ def test_point_budget_says_what_an_older_bridge_assumes():
     assert tree_opt.point_budget(old) == (4, "every quest point done; give quest_points if the character has fewer")
     with pytest.raises(tree_opt.SearchError, match="restart Path of Building"):
         tree_opt.point_budget(old, 20)
+
+
+class SetWhatIf(FakeWhatIf):
+    """The toy tree with weapon sets: a passive in set n only counts for set n's value, and
+    the points spent are the main tree plus the fullest set."""
+
+    def __init__(self, allocated=(1, 2, 7, 8), sets=None, max_points=100, set_max=24, live=(1, 2), share=0.5):
+        self.share = share
+        self.sets, self.set_max, self.live = dict(sets or {}), set_max, live
+        super().__init__(allocated, max_points)
+        self.base = self._value(self.alloc, self.sets)
+
+    @property
+    def points(self):
+        used = [sum(1 for w in self.sets.values() if w == n) for n in (1, 2, 3)]
+        return {"normal_used": len(self.alloc) - 1 - sum(used) + max(used), "normal_max": self.max_points,
+                "weapon_set_count": 2, "weapon_set_used": used, "weapon_set_max": self.set_max}
+
+    def _value(self, alloc, sets):
+        # a passive in one weapon set helps the skill of that set: `share` of the main tree's gain
+        dps = sum(VALUES.get(n, 0) * (1 if not sets.get(n) else self.share if sets[n] in self.live else 0) for n in alloc)
+        return {"CombinedDPS": float(dps), "Life": 100.0}
+
+    def tree(self, max_cost=0, types=None, nodes=None, weapon_sets=False):
+        out = super().tree(max_cost, types, nodes)
+        for a in out["allocated"]:
+            if self.sets.get(a["id"]):
+                a["weapon_set"] = self.sets[a["id"]]
+                a["removable"] = weapon_sets
+        reach = []
+        for own in (0, 1, 2) if weapon_sets else (0,):
+            usable = {n for n in self.alloc if self.sets.get(n, 0) in (0, own)}
+            for n in VALUES:
+                path, anchor = self._path(n, usable) if n not in self.alloc else (None, None)
+                if path and len(path) <= max_cost and not set(path) & self.alloc:
+                    reach.append({"id": n, "name": f"n{n}", "type": TYPES.get(n, "Normal"), "path": path, "attr": [],
+                                  "anchors": [anchor], **({"weapon_set": own} if own else {})})
+        out["reach"] = reach
+        return out
+
+    def _change(self, change):
+        alloc, _, orphans = self._after(change)
+        mode = change.get("alloc_mode") or 0
+        sets = {n: w for n, w in self.sets.items() if n in alloc}
+        for n in change.get("add") or []:
+            own = mode.get(str(n), 0) if isinstance(mode, dict) else mode
+            if own:
+                sets[n] = own
+        return alloc, sets, orphans
+
+    def eval(self, trials):
+        out = []
+        for t in trials:
+            alloc, sets, orphans = self._change(t)
+            row = {"ok": True, "out": self._value(alloc, sets)}
+            if orphans:
+                row["orphaned"] = [{"id": n, "name": f"n{n}"} for n in orphans]
+            out.append(row)
+        return out
+
+    def apply(self, change):
+        self.alloc, self.sets, _ = self._change(change)
+        self.applied.append(change)
+        self.base = self._value(self.alloc, self.sets)
+        return self.base
+
+
+def test_weapon_set_costs_follow_the_fullest_set():
+    sets = tree_opt.WeaponSets({"weapon_set_count": 2, "weapon_set_used": [5, 3, 0], "weapon_set_max": 7})
+    assert sets.free() == {1: 0, 2: 2}
+    assert sets.cost({2: 2}) == 0 and sets.cost({2: 3}) == 1 and sets.cost({1: 1}) == 1
+    assert sets.cost({1: 1, 2: 3}) == 1  # one point for a passive in each
+    assert sets.cost({0: 2}) == 2 and sets.cost({1: 3}) is None
+    assert sets.cost({1: 1}, {1: 1}) == 0 and sets.cost({}, {1: 1}) == -1
+    # quests the character has not done take weapon-set points away too
+    assert tree_opt.WeaponSets({"weapon_set_count": 2, "weapon_set_used": [5, 3], "weapon_set_max": 7}, 3).free() == {
+        1: 0, 2: 1}
+    # an older bridge does not say how many sets there are: nothing is offered
+    assert tree_opt.free_weapon_points({"weapon_set_used": [5, 3, 0], "weapon_set_max": 7}) == 0
+
+
+def test_free_weapon_set_room_is_filled_without_points():
+    wi = SetWhatIf(sets={7: 1, 8: 1})
+    r = run(wi, settings(budget=0))
+    assert wi.points["normal_used"] == 3  # 2, and two in each set
+    assert wi.points["weapon_set_used"][:2] == [2, 2]
+    change = tree_opt.net_change([1, 2, 7, 8], r.steps)
+    assert change["points"] == 0
+    assert change["changes"] == [{"type": "allocate", "nodes": change["allocate"], "weapon_set": 2}]
+
+
+def test_no_weapon_set_points_means_the_main_tree_only():
+    wi = SetWhatIf(sets={7: 1, 8: 1}, set_max=0)
+    assert run(wi, settings(budget=0)).steps == []
+    r = run(SetWhatIf(set_max=0), settings(budget=2))
+    assert all("weapon_sets" not in step for step in r.steps)
+
+
+def test_a_set_that_changes_nothing_is_left_alone():
+    wi = SetWhatIf(sets={7: 1, 8: 1}, live=(1,))
+    assert run(wi, settings(budget=0)).steps == []
+
+
+def test_one_path_in_each_of_two_sets_is_taken_as_a_pair():
+    # two points: 3 and 4 in the main tree (51), or 3 and 4 in one set and 5 and 6 in the other
+    wi = SetWhatIf(share=0.9)
+    r = run(wi, settings(budget=2))
+    assert r.steps[0]["points"] == 2 and r.steps[0]["fast_gain"] == pytest.approx(0.9 * 91)
+    assert sorted(r.steps[0]["allocate"]) == [3, 4, 5, 6] and wi.points["normal_used"] == 5
+    change = tree_opt.net_change([1, 2, 7, 8], r.steps)
+    assert change["points"] == 2 and [c["weapon_set"] for c in change["changes"]] == [1, 2]
+    # when a set only gives half, the main tree wins
+    wi = SetWhatIf(share=0.5)
+    assert run(wi, settings(budget=2)).steps[0]["fast_gain"] == 51.0 and not wi.sets
+
+
+def test_a_swap_reuses_the_weapon_set_point_it_takes_back():
+    wi = SetWhatIf(sets={7: 1, 8: 1}, set_max=2, live=(1,))
+    r = run(wi, settings(budget=0, respec=2))
+    assert r.steps and r.steps[0]["deallocate"] and wi.points["normal_used"] <= 3
+    assert all(w == 1 for s in r.steps for w in (s.get("weapon_sets") or {}).values())

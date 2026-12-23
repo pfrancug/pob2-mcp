@@ -383,11 +383,13 @@ class Run:
         budget = t.budget - self.used
         respec = t.respec - self.taken_back
         require = [] if self.required_done else t.require
-        if budget <= 0 and respec <= 0 and not require:
+        free = tree_opt.free_weapon_points(self.wi.points or {}, t.weapon_points_missing)
+        if budget <= 0 and respec <= 0 and not require and not free:
             return 0
         settings = tree_opt.Settings(self.s.objective, max(0, budget), max(0, respec), t.max_path_cost, t.types,
                                      require=require, default_attribute=t.default_attribute,
-                                     deadline=self.s.deadline, max_steps=t.max_steps, checker=self.s.checker)
+                                     deadline=self.s.deadline, max_steps=t.max_steps, checker=self.s.checker,
+                                     weapon_points_missing=t.weapon_points_missing)
         settings.avoid, settings.keep = set(t.avoid), set(t.keep)
         run = tree_opt.Run(self.wi, settings, self.base, self.reopen, current=self.cur_stats)
         try:
@@ -469,7 +471,7 @@ def change_list(original: Iterable[int], steps: Sequence[Mapping[str, Any]]) -> 
         else:
             changes.append({"type": "item", "slot": slot, "text": step["text"]})
     return {"changes": changes, "points": tree["points"], "allocate": tree["allocate"],
-            "deallocate": tree["deallocate"], "gems": len(gems), "items": len(items)}
+            "deallocate": tree["deallocate"], "weapon_sets": tree["weapon_sets"], "gems": len(gems), "items": len(items)}
 
 
 def verify_runs(runs: Sequence[Run], original: Iterable[int], objective: Objective, full_base: Mapping[str, Any],
@@ -552,7 +554,8 @@ def signature(change: Mapping[str, Any]) -> Tuple[Any, ...]:
     gems = sorted((c["group"], str(c["name"]).lower()) for c in change["changes"] if c.get("type") == "replace_gem")
     items = sorted((c["slot"], c.get("text") or "id " + str(c.get("item_id")))
                    for c in change["changes"] if c.get("type") in ("item", "equip"))
-    return (tuple(sorted(change["allocate"])), tuple(change["deallocate"]), tuple(gems), tuple(items))
+    return (tuple(sorted(change["allocate"])), tuple(change["deallocate"]),
+            tuple(sorted((change.get("weapon_sets") or {}).items())), tuple(gems), tuple(items))
 
 
 __all__ = ["Settings", "Catalog", "Run", "change_list", "verify_runs", "banned_after", "gem_moves",
