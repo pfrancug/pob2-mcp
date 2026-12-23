@@ -26,6 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `gem_info` takes `level` and `quality` and shows the cost, requirements and effect text at that level.
 - `spectre_info` says what each of a spectre's skills does.
 - The `find_` tools and `list_config` take `offset`, to page past 200 results.
+- `evaluate_many` trials take `config` (Configuration options for that trial only) and gem `quality`; a gem's level or quality can change without naming the gem. Needs the newer bridge.
+- `rank_spirit` shows what each skill that reserves Spirit gives per Spirit, in the build and new; `rank_supports` shows `per_spirit` and can rank by it.
 - `find_mods` lists hand-wrap mods under Fists of Stone and says which alloy mods have no item type in PoB.
 - `rank_runes` ranks every rune, soul core and idol PoB offers for an item in one of its sockets.
 - Per-weapon numbers (`MainHand.*`, `OffHand.*`), `MinionDPS` and `Minion.*`; `get_stats` fields reach each skill group.
@@ -52,6 +54,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Numbers without a limit were missing from answers; they are now `null`.
 - Item text that was retyped or pasted without PoB's hidden labels and rolls made affinities and catalysts count less. They are now put back, with a warning for what is still missing.
 - `optimize_tree` and `optimize_build` counted unspent passive points against level 100, so a level 94 character seemed to have 6 more points than it does. They now count the points at the build's character level. Needs bridge 1.33.
+- Fast results kept charging Spirit for a curse taken out of Blasphemy, and charged none for one put in.
+- A trial PoB could not set up completely could leave part of its change in the trials after it.
 - `gem_info` showed a skill's types as "true" instead of their names.
 - Normal and magic items showed "Unique ID: …" as their base.
 - `diff_builds` called two builds identical when only their pick-one quest rewards differed.

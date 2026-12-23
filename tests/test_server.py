@@ -1131,3 +1131,89 @@ def test_flasks_and_charms_switch_on_and_off(fixtures_dir):
         changes_tools._apply_changes(build, [{"type": "flask", "slot": "Helmet", "active": True}])
     with pytest.raises(ValueError, match="true or false"):
         changes_tools._apply_changes(build, [{"type": "flask", "slot": slot}])
+
+
+def test_lua_trial_gem_level_and_quality(gem_bridge):
+    def row(**entry):
+        return evaluate_tools._lua_trial(gem_bridge, 1, {"gems": [{"group": 1, "slot": 2, **entry}]})["gems"][0]
+    assert row(gem="Spark") == [1, 2, "Gem/Spark"]
+    assert row(gem="Spark", level=18) == [1, 2, "Gem/Spark", 18]
+    assert row(gem="Spark", quality=20) == [1, 2, "Gem/Spark", False, 20]
+    assert row(quality=20) == [1, 2, True, False, 20] and row(level=3) == [1, 2, True, 3]
+    assert row(gem=None) == [1, 2, ""]
+    for bad, reason in (({}, "give the gem change a gem"), ({"quality": -1}, "whole number"),
+                        ({"gem": "Spark", "qualty": 3}, "no qualty")):
+        with pytest.raises(ValueError, match=reason):
+            row(**bad)
+
+
+def test_a_trial_can_have_its_own_config(monkeypatch):
+    seen, _ = _fake_session(monkeypatch, lambda t: {"CombinedDPS": 150 if t.get("config") else 100})
+    monkeypatch.setattr(common, "_request", lambda command, vars, limit: {"options": [
+        {"var": v, "type": "check"} for v in vars if v == "conditionMoving"]})
+    trials = [{"name": "moving", "config": {"conditionMoving": "yes"}}, {"mods": ["+1 to Strength"]}]
+    old = compare_tools.evaluate_many(trials, fields=["CombinedDPS"])
+    assert "newer bridge" in old["error"]
+    monkeypatch.setattr(common.WhatIf, "trial_keys", ["config", "gem_quality"], raising=False)
+    out = compare_tools.evaluate_many(trials, fields=["CombinedDPS"], sort_by="CombinedDPS", verify=1)
+    assert "error" not in out, out
+    assert seen["evals"][0] == [{"config": {"conditionMoving": True}}, {"mods": ["+1 to Strength"]}]
+    assert seen["checks"] == [[{"config": {"conditionMoving": True}}]]
+    assert out["results"][0]["name"] == "moving" and out["results"][0]["verified"]["matches"]
+    assert "trial 1: PoB has no config option nope" in compare_tools.evaluate_many([{"config": {"nope": 1}}])["error"]
+
+
+def _spirit_row(index, name, dps, spirit):
+    change = {k: {"after": base + c, "change": c} for k, base, c in
+              (("CombinedDPS", 100, dps), ("SpiritUnreserved", 30, spirit)) if c}
+    return {"index": index, "name": name, "ok": True, "change": change, "stats": {}}
+
+
+def _spirit_build(monkeypatch, known):
+    skills = {"skill_sets": [{"active": True, "groups": [
+        {"index": i, "label": "", "enabled": True, "main": i == 1, "gem_count": len(names),
+         "gems": [{"name": n, "enabled": True} for n in names]}
+        for i, names in enumerate([["Spark"], ["Herald", "Clarity"], ["Banner", "Enduring Legacy"], ["Frost Bomb"]], 1)]}]}
+    monkeypatch.setattr(rankings_tools.live_gems, "read_skill_groups", lambda build: skills)
+    monkeypatch.setattr(common, "_open_xml", lambda: "<PathOfBuilding2/>")
+    monkeypatch.setattr(rankings_tools.Build, "loads", staticmethod(lambda xml: object()))
+    monkeypatch.setattr(common, "Bridge", _fake_bridge(lambda c, p: {"gems": known}))
+
+
+def test_rank_spirit_compares_the_builds_skills_with_new_ones(monkeypatch):
+    _spirit_build(monkeypatch, [{"name": n, "reserves": True} for n in ("Herald", "Aura", "Big Aura", "Idle")]
+                  + [{"name": "Fireball"}])
+    sent = []
+
+    def fake_evaluate(trials, keys, config, **kw):
+        assert "SpiritUnreserved" in keys
+        sent.append(trials)
+        rows = ([_spirit_row(1, "Herald", -30, 30), _spirit_row(2, "Banner", -60, 15), _spirit_row(3, "Frost Bomb", -5, 0)]
+                if len(sent) == 1 else
+                [_spirit_row(1, "Aura", 60, -30), _spirit_row(2, "Big Aura", 90, -60), _spirit_row(3, "Idle", 0, -30)])
+        return {"base": {"CombinedDPS": 100, "SpiritUnreserved": 30}, "rows": rows}
+
+    monkeypatch.setattr(evaluate_tools, "_evaluate", fake_evaluate)
+    out = rankings_tools.rank_spirit()
+    assert "error" not in out, out
+    assert [t["name"] for t in sent[0]] == ["Herald", "Banner", "Frost Bomb"]   # not the main skill
+    assert sent[0][0]["gems"] == [{"group": 2, "slot": 2, "gem": None}, {"group": 2, "slot": 1, "gem": None}]
+    assert sent[1] == [{"name": n, "new_groups": [[n]]} for n in ("Aura", "Big Aura", "Idle")]
+    assert [(r["group"], r["spirit"], r["worth"], r["per_spirit"]) for r in out["in_build"]] == [
+        (3, 15, 60, 4), (2, 30, 30, 1)]
+    assert [(r["skill"], r["per_spirit"], r["fits"]) for r in out["new"]] == [("Aura", 2, True), ("Big Aura", 1.5, False)]
+    assert out["spirit_free"] == 30 and out["new_measured"] == 3 and out["new_without_gain"] == 1
+    assert "Enduring Legacy" in out["spirit_warning"] and "rank_spirit" in _tool_names()
+    _spirit_build(monkeypatch, [{"name": "Herald"}])
+    assert "newer bridge" in rankings_tools.rank_spirit()["error"]
+
+
+def test_rank_supports_by_gain_per_spirit(monkeypatch):
+    _spirit_build(monkeypatch, [{"name": n} for n in ("Free", "Costly", "Cheap")])
+    monkeypatch.setattr(evaluate_tools, "_evaluate", lambda *a, **k: {
+        "base": {"CombinedDPS": 100, "SpiritUnreserved": 30}, "rows": [
+            _spirit_row(1, "Free", 50, 0), _spirit_row(2, "Costly", 40, -20), _spirit_row(3, "Cheap", 30, -10)]})
+    assert [r["support"] for r in rankings_tools.rank_supports(1)["results"]] == ["Free", "Costly", "Cheap"]
+    out = rankings_tools.rank_supports(1, rank_by="per_spirit")
+    assert [(r["support"], r["spirit"], r["per_spirit"]) for r in out["results"]] == [("Cheap", 10, 3), ("Costly", 20, 2)]
+    assert out["that_reserve_spirit"] == 2 and "rank_by" in rankings_tools.rank_supports(1, rank_by="x")["error"]

@@ -59,7 +59,10 @@ Targets Path of Building for Path of Exile 2 ("Path of Building 2", 0.27+) and P
     `ReconcileCharmSlots` took off while a change lowered the charm limit.
   * `wi_eval` runs as a frame-sliced job (`M.jobHandlers`, `M:runJobs`): a coroutine that
     yields between trials after `M.sliceMs` per frame, with PoB's calc caches swapped for
-    its own, so PoB keeps drawing and the build on screen needs no recalc.
+    its own, so PoB keeps drawing and the build on screen needs no recalc. A trial's `undo`
+    list always runs, also when it could not be set up. PoB's calculator mode does not write
+    `supportEffect`/`displayEffect` on gems but reads them for Spirit (Blasphemy's curse count,
+    spectres, companions), so `wiLinkGems` fills them from `calcs.initEnv` for changed groups.
     Trials have `FullDPS` only with `full_dps` (`WhatIf.full_dps`, set when the objective uses
     it): PoB then calculates every skill marked for it. PoB gives some minions an infinite
     DPS; `objective.py` never ranks by one.

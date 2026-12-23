@@ -32,7 +32,7 @@
 local M = {
   host = "127.0.0.1",
   port = 49571,
-  version = "1.33",
+  version = "1.34",
   clients = {},
   enabled = true,
   projectDir = "",
@@ -884,8 +884,10 @@ local function wiPoints(bm)
            ascendancy_used = ascUsed, ascendancy_max = 8 }
 end
 
--- Put gemData into socket group g, slot k (in place). Returns an undo function.
-local function wiSetGem(bm, g, k, gemId, level)
+-- Put a gem into socket group g, slot k (in place). gemId false or "" takes the gem out,
+-- true keeps the gem that is there and changes only its level and quality. Without
+-- `quality` a gem keeps the quality the slot has. Returns an undo function.
+local function wiSetGem(bm, g, k, gemId, level, quality)
   local group = bm.skillsTab.socketGroupList[g]
   if not group then error("no socket group " .. tostring(g)) end
   local list = group.gemList
@@ -893,6 +895,15 @@ local function wiSetGem(bm, g, k, gemId, level)
   if gemId == false or gemId == "" then
     table.remove(list, k)
     return function() if old then table.insert(list, k, old) end end
+  end
+  if gemId == true then
+    local inst = list[k]
+    if not (inst and inst.gemData) then
+      error("socket group " .. tostring(g) .. " has no gem in slot " .. tostring(k), 0)
+    end
+    if tonumber(level) then inst.level = wiGemLevel(bm, inst.gemData, tonumber(level)) end
+    if tonumber(quality) then inst.quality = tonumber(quality) end
+    return function() list[k] = old end
   end
   local gemData = wiGemData(gemId)
   if not list[k] then
@@ -911,6 +922,7 @@ local function wiSetGem(bm, g, k, gemId, level)
   -- an explicit level (e.g. lowered to meet an attribute requirement) is used as the cap
   if tonumber(level) then cap = tonumber(level) end
   inst.level = wiGemLevel(bm, gemData, cap)
+  if tonumber(quality) then inst.quality = tonumber(quality) end
   inst.displayEffect = nil
   return function()
     if old then list[k] = old else list[k] = nil end
@@ -920,6 +932,7 @@ end
 -- Append a new socket group made of the given gem ids. Returns an undo function.
 local function wiAddGroup(bm, gemIds)
   local list = bm.skillsTab.socketGroupList
+  for _, gemId in ipairs(gemIds) do wiGemData(gemId) end  -- an unknown gem is refused before anything changes
   local group = { label = "", enabled = true, includeInFullDPS = false, gemList = {} }
   table.insert(list, group)
   for k, gemId in ipairs(gemIds) do wiSetGem(bm, #list, k, gemId) end
@@ -927,6 +940,44 @@ local function wiAddGroup(bm, gemIds)
   return function()
     for i = #list, 1, -1 do if list[i] == group then table.remove(list, i) break end end
   end
+end
+
+-- PoB reads some Spirit costs back from the gems themselves: Blasphemy's from the curses its
+-- gem supported (`supportEffect`), a spectre's or companion's only once the gem has a
+-- `displayEffect`. Only PoB's full calculation writes those, so its fast calculator charged
+-- a trial's gems by the build as it was. This has PoB link the changed groups' gems anew
+-- (initEnv, the first step of any calculation) and notes its links on the gems, as the full
+-- calculation does. Returns an undo function, or nil when no gem there needs it.
+local function wiLinkGems(bm, groups, override)
+  local before, needed = {}, false
+  for _, group in ipairs(groups) do
+    for _, gem in ipairs(group.gemList) do
+      before[gem] = { support = gem.supportEffect, display = gem.displayEffect }
+      local gemData = gem.gemData
+      if gemData and not (gemData.grantedEffect and gemData.grantedEffect.support) then
+        local name = tostring(gem.nameSpec)
+        if name:match("^Spectre:") or name:match("^Companion:") then needed = true end
+        for _, effect in ipairs(gemData.additionalGrantedEffects or {}) do
+          if effect.support then needed = true end
+        end
+      end
+    end
+  end
+  if not needed then return nil end
+  for gem in pairs(before) do gem.supportEffect, gem.displayEffect = nil, nil end
+  local function putBack()
+    for gem, was in pairs(before) do gem.supportEffect, gem.displayEffect = was.support, was.display end
+  end
+  local ok, env = pcall(bm.calcsTab.calcs.initEnv, bm, "CALCULATOR", override)
+  if not ok then putBack() error(env, 0) end
+  for _, skill in ipairs(env.player.activeSkillList) do
+    local gem = skill.activeEffect.srcInstance
+    if gem and before[gem] then gem.displayEffect = skill.activeEffect end
+    for _, support in ipairs(skill.supportList or {}) do
+      if support.srcInstance and before[support.srcInstance] then support.srcInstance.supportEffect = support end
+    end
+  end
+  return putBack
 end
 
 -- An unallocated Attribute node carries no stats until a choice is made, so PoB's
@@ -1081,6 +1132,20 @@ local function wiAddMods(bm, lines)
   return function() bm.configTab:BuildModList() end
 end
 
+-- Set Configuration options of build `bm` ({ var = value }). Returns an undo function.
+local function wiSetConfig(bm, config)
+  local tab, before = bm.configTab, {}
+  for var, value in pairs(config) do
+    before[var] = { value = tab.input[var] }
+    tab.input[var] = value
+  end
+  tab:BuildModList()
+  return function()
+    for var, was in pairs(before) do tab.input[var] = was.value end
+    tab:BuildModList()
+  end
+end
+
 -- Cached skill data of PoB's calculator mode (the job's own copy while a job runs):
 -- cleared around a trial that changes modifiers, so no result built with other
 -- modifiers is reused.
@@ -1158,14 +1223,16 @@ function handlers.wi_open(req)
   restoreVisible(visible)
   local used, ascUsed = bm.spec:CountAllocNodes()
   return { session = id, base = pickFields(sess.base, req.fields), baseline_gap = sess.baselineGap, points_used = used, points = wiPoints(bm),
-           flags = flags, ascendancy_points_used = ascUsed, groups = wiGroups(bm), main_group = bm.mainSocketGroup }
+           flags = flags, ascendancy_points_used = ascUsed, groups = wiGroups(bm), main_group = bm.mainSocketGroup,
+           trial_keys = { "config", "gem_quality" } }  -- what trials take since bridge 1.34
 end
 
 -- full_dps: true to also have PoB add up its Full DPS for each trial (slower: it calculates
 --           every skill marked for it); otherwise FullDPS is missing from the results
 -- trials: list of { add = {ids}, remove = {ids}, attributes = {[id] = name},
---                   gems = {{group, slot, id}}, item = {slot, text}, remove_item = slot,
---                   anoint = {slot, node, index}, mods = {"custom modifier line", ...} }
+--                   gems = {{group, slot, id, level, quality}} (see wiSetGem), item = {slot, text},
+--                   remove_item = slot, anoint = {slot, node, index}, config = { [var] = value },
+--                   mods = {"custom modifier line", ...} }
 -- req.dedupe: single-node trials with the same PoB node key are calculated once.
 -- req.offset: how many trials of the same batch earlier requests carried; with
 -- req.dedupe_keep the session remembers node keys across those requests, so
@@ -1187,11 +1254,14 @@ local function wiEvalRun(req, job)
     local dedupeKey
     if req.dedupe and type(trial.add) == "table" and #trial.add == 1 and not trial.remove
        and not trial.item and not trial.anoint and not trial.gems and not trial.groups and not trial.attributes
-       and not trial.mods and not trial.remove_item then
+       and not trial.mods and not trial.remove_item and not trial.config then
       local node = bm.spec.nodes[tonumber(trial.add[1])]
       if node and not node.alloc then dedupeKey = wiNodeKey(bm, node) .. "|ws" .. wiModeOf(trial.alloc_mode, node.id) end
     end
     local orphaned
+    local undo, touched, changed = {}, {}, {}
+    local settings = (type(trial.config) == "table" and next(trial.config))
+      or (type(trial.mods) == "table" and #trial.mods > 0)
     local ok, out = pcall(function()
       if dedupeKey and seen[dedupeKey] then return nil end
       local override = {}
@@ -1209,20 +1279,21 @@ local function wiEvalRun(req, job)
         override.repSlotName = trial.anoint.slot or "Amulet"
         override.repItem = wiAnointItem(bm, override.repSlotName, trial.anoint.node, trial.anoint.index)
       end
-      local undo, touched = {}, {}
       -- new groups first (they are appended), so gem changes may address them by index
       for _, ids in ipairs(trial.groups or {}) do
         undo[#undo + 1] = wiAddGroup(bm, ids)
+        changed[#changed + 1] = bm.skillsTab.socketGroupList[#bm.skillsTab.socketGroupList]
         touched[0] = true
       end
       for _, g in ipairs(trial.gems or {}) do
-        undo[#undo + 1] = wiSetGem(bm, g[1], g[2], g[3], g[4])
+        undo[#undo + 1] = wiSetGem(bm, g[1], g[2], g[3], g[4], g[5])
         touched[g[1]] = true
       end
-      -- custom modifiers live in the Configuration tab's mod list, which PoB's calculator
-      -- copies when it is built: a fresh calculator is needed, like for gem changes
-      if type(trial.mods) == "table" and #trial.mods > 0 then
-        undo[#undo + 1] = wiAddMods(bm, trial.mods)
+      -- options and custom modifiers live in the Configuration tab's mod list, which PoB's
+      -- calculator copies when it is built: a fresh calculator is needed, like for gem changes
+      if settings then
+        if trial.config then undo[#undo + 1] = wiSetConfig(bm, trial.config) end
+        if trial.mods then undo[#undo + 1] = wiAddMods(bm, trial.mods) end
         touched[0] = true
         wiClearCalculatorCache()
       end
@@ -1244,8 +1315,13 @@ local function wiEvalRun(req, job)
         -- Gem changes reach the calculation only after PoB reprocesses the group
         -- and builds a fresh calculator (CalcSetup caches support effects per gem).
         for g in pairs(touched) do
-          if g > 0 then pcall(function() bm.skillsTab:ProcessSocketGroup(bm.skillsTab.socketGroupList[g]) end) end
+          if g > 0 then
+            local group = bm.skillsTab.socketGroupList[g]
+            pcall(function() bm.skillsTab:ProcessSocketGroup(group) end)
+            if not isValueInArray(changed, group) then changed[#changed + 1] = group end
+          end
         end
+        undo[#undo + 1] = wiLinkGems(bm, changed, next(override) and override or nil)
         okCalc, output = pcall(function()
           local cf, base = bm.calcsTab.calcs.getMiscCalculator(bm)
           if next(override) then return cf(override, req.full_dps == true) end
@@ -1254,14 +1330,15 @@ local function wiEvalRun(req, job)
       else
         okCalc, output = pcall(calcFunc, next(override) and override or nil, req.full_dps == true)
       end
-      for j = #undo, 1, -1 do undo[j]() end
-      if trial.mods then wiClearCalculatorCache() end
-      for g in pairs(touched) do
-        if g > 0 then pcall(function() bm.skillsTab:ProcessSocketGroup(bm.skillsTab.socketGroupList[g]) end) end
-      end
       if not okCalc then error(output) end
       return pickFields(output, req.fields)
     end)
+    -- put the session's build back, also when the trial could not be set up completely
+    for j = #undo, 1, -1 do undo[j]() end
+    if settings then wiClearCalculatorCache() end
+    for g in pairs(touched) do
+      if g > 0 then pcall(function() bm.skillsTab:ProcessSocketGroup(bm.skillsTab.socketGroupList[g]) end) end
+    end
     if ok and dedupeKey then
       local first = seen[dedupeKey]
       if first then
@@ -1290,7 +1367,7 @@ function handlers.wi_eval(req)
   return result
 end
 
--- change: { add = {ids}, remove = {ids}, gems = {{group, slot, id}}, item = {slot, text}, remove_item = slot,
+-- change: { add = {ids}, remove = {ids}, gems = {{group, slot, id, level, quality}}, config = { [var] = value }, item = {slot, text}, remove_item = slot,
 --           anoint = {slot, node, index}, groups = {{ids}}, mods = {"modifier line", ...},
 --           attributes = { [nodeId] = "Strength"|"Dexterity"|"Intelligence" } }
 -- Makes the change in build `bm` for real and runs PoB's full calculation.
@@ -1321,7 +1398,7 @@ local function wiApplyChange(bm, change)
   spec.allocMode = 0
   if not okAlloc then error(allocErr) end
   for _, ids in ipairs(change.groups or {}) do wiAddGroup(bm, ids) end
-  for _, g in ipairs(change.gems or {}) do wiSetGem(bm, g[1], g[2], g[3], g[4]) end
+  for _, g in ipairs(change.gems or {}) do wiSetGem(bm, g[1], g[2], g[3], g[4], g[5]) end
   for id, attr in pairs(change.attributes or {}) do
     local nid = tonumber(id)
     local idx = spec:GetAttributeIndexForNodeId(nid, attr)
@@ -1350,6 +1427,7 @@ local function wiApplyChange(bm, change)
     wiForgetCharm(bm, slotName)
     bm.itemsTab:PopulateSlots()
   end
+  if type(change.config) == "table" and next(change.config) then wiSetConfig(bm, change.config) end
   if type(change.mods) == "table" and #change.mods > 0 then wiAddMods(bm, change.mods) end
   if change.main_group then bm.mainSocketGroup = tonumber(change.main_group) end
   if bm.skillsTab and bm.skillsTab.socketGroupList then
@@ -1364,6 +1442,8 @@ function handlers.wi_apply(req)
   local bm = sess.bm
   local ok, err = pcall(wiApplyChange, bm, req.change or {})
   if not ok then restoreVisible(visible) error(err, 0) end
+  -- an option set for good is no longer one the export puts back
+  for var in pairs(sess.origConfig and req.change and req.change.config or {}) do sess.origConfig[var] = nil end
   local flags = M.shared.flags and M.shared.flags(bm) or nil
   wiCalculator(sess)
   restoreVisible(visible)
