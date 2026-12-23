@@ -242,6 +242,18 @@ def test_what_a_build_uses():
     assert "passives" not in {u["kind"] for u in pob_versions.uses(xml, kinds, "1_1")}
 
 
+def test_a_shared_change_in_a_build_is_minor():
+    row = {"field": "how PoB reads projectiles", "code": "changed"}
+    gems = [changed(f"Gem {i}", [row], f"Gem/{i}") for i in range(11)]
+    gems.append(changed("Own", [row, {"field": "critChance", "old": "5", "new": "6"}], "Gem/Own"))
+    xml = MINIMAL_XML.replace('<Skills activeSkillSet="1"/>', (
+        '<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true">'
+        '<Gem nameSpec="Gem 1" gemId="Gem/1" enabled="true"/><Gem nameSpec="Own" gemId="Gem/Own" enabled="true"/>'
+        '</Skill></SkillSet></Skills>'))
+    used = pob_versions.uses(xml, {"gems": {"added": [], "removed": [], "changed": gems}}, None)
+    assert [(u["name"], u.get("minor")) for u in used] == [("Own", None), ("Gem 1", True)]
+
+
 def test_passive_choices_of_other_classes_do_not_concern_a_build():
     xml = MINIMAL_XML.replace(
         '<Tree activeSpec="1"/>', '<Tree activeSpec="1"><Spec treeVersion="1_0" nodes="1,2,3,4,5"/></Tree>')

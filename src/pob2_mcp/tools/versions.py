@@ -129,6 +129,9 @@ def _affected(old: pob_versions.Source, new: pob_versions.Source, kinds: Dict[st
                 unread[name] = str(exc)
                 continue
             entry: Dict[str, Any] = {"build": name}
+            minor = sum("minor" in u for u in used)
+            about = {"uses": used[:limit], "uses_changed": len(used) - minor,
+                     **({"minor_changes": minor} if minor else {})}
             if record:
                 now = after.get(name)
                 if not now or now["sha256"] != record["sha256"]:
@@ -144,18 +147,19 @@ def _affected(old: pob_versions.Source, new: pob_versions.Source, kinds: Dict[st
                 if now:
                     changes = pob_versions.number_changes(record, now)
                     if changes:
-                        moved.append({**entry, **changes, "uses": used[:limit], "uses_changed": len(used)})
+                        moved.append({**entry, **changes, **about})
                     else:
                         same.append(name)
                     continue
             if used:
-                uses_only.append({**entry, "uses": used[:limit], "uses_changed": len(used)})
+                uses_only.append({**entry, **about})
             else:
                 unaffected.append(name)
     moved.sort(key=_size, reverse=True)
-    uses_only.sort(key=lambda e: -e["uses_changed"])
+    uses_only.sort(key=lambda e: (-e["uses_changed"], -e.get("minor_changes", 0)))
     out: Dict[str, Any] = {"numbers_changed": len(moved), "numbers_same": len(same),
                            "not_measured": len(uses_only) + len(unaffected),
+                           "not_measured_and_use_a_change": len(uses_only),
                            "changed": moved[offset:offset + limit], "same": same[:50],
                            "uses_something_changed": uses_only[offset:offset + limit],
                            "uses_nothing_changed": unaffected[:50]}

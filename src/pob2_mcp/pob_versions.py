@@ -335,8 +335,10 @@ def summarise(kinds: Dict[str, Any], *, kind: str = "", search: str = "", limit:
 
 
 def uses(xml: str, kinds: Dict[str, Any], tree: Optional[str]) -> List[Dict[str, Any]]:
-    """The changed and removed records the build's active sets use, with what changed."""
+    """The changed and removed records the build's active sets use, with what changed. Those
+    with only a change many gems share, or PoB's own labels, are marked `minor` and come last."""
     build = Build.loads(xml)
+    shared = shared_changes(kinds)
     out: List[Dict[str, Any]] = []
     seen = set()
     owns = {build.meta.class_name, build.meta.ascendancy}
@@ -385,6 +387,8 @@ def uses(xml: str, kinds: Dict[str, Any], tree: Optional[str]) -> List[Dict[str,
             more = len(fields) - 5 + entry["total"] - len(entry["fields"])
             if more > 0:
                 row["more_changes"] = more
+            if all(_label_only(r) or _bare(r["field"]) in shared for r in fields):
+                row["minor"] = True
         out.append(row)
 
     gems, spectres = index("gems", "id"), index("spectres", "id")
@@ -421,7 +425,7 @@ def uses(xml: str, kinds: Dict[str, Any], tree: Optional[str]) -> List[Dict[str,
         passives = index("passives", "id")
         for node in build.tree.nodes():
             add("passives", passives.get(str(node)), id=node)
-    return _fold(out)
+    return sorted(_fold(out), key=lambda row: "minor" in row)
 
 
 # ---------------------------------------------------------------------------
