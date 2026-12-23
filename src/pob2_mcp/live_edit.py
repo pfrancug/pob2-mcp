@@ -399,6 +399,30 @@ def set_item(build: Build, slot: str, item_text: str, lookup: Optional[Lookup] =
     return summary
 
 
+def flask_states(build: Build) -> Dict[str, bool]:
+    """Flask and charm slots with an item in them, and whether each is switched on."""
+    return {slot.get("name", ""): slot.get("active") == "true"
+            for slot in build.items._active_set_element()  # noqa: SLF001 - same package
+            if slot.tag == "Slot" and slot.get("name", "").startswith(("Flask ", "Charm "))
+            and slot.get("itemId", "0") not in ("", "0")}
+
+
+def set_flask(build: Build, slot: str, active: bool) -> Dict[str, Any]:
+    """Switch the flask or charm in *slot* on or off (the tick box next to it in PoB)."""
+    worn = flask_states(build)
+    name = next((known for known in worn if known.lower() == str(slot).strip().lower()), None)
+    if name is None:
+        raise EditError(f"no flask or charm in slot {slot!r}; worn: {', '.join(worn) or 'none'}")
+    for element in build.items._active_set_element():  # noqa: SLF001 - same package
+        if element.tag == "Slot" and element.get("name") == name:
+            if active:
+                element.set("active", "true")
+            else:
+                element.attrib.pop("active", None)  # as PoB writes it
+    _touch(build)
+    return {"field": name, "old": worn[name], "new": bool(active)}
+
+
 def equip_item(build: Build, slot: str, item_id: Any) -> Dict[str, Any]:
     """Wear the stored item *item_id* in *slot*. The item that was there stays in the
     build's item list (nothing is overwritten)."""

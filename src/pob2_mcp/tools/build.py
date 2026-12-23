@@ -5,10 +5,10 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from .. import live_gems, undo
+from .. import live_edit, live_gems, undo
 from ..api import Build
 from ..live import BuildInfo, LiveSession
-from . import changes as changes_tools, common
+from . import changes as changes_tools, common, skill_options as options_tools
 from .common import mcp
 
 
@@ -27,12 +27,35 @@ def get_build() -> Dict[str, Any]:
                     x for x in (getattr(item, "name", None), getattr(item, "base_type", None)) if x)
         out = {"info": info.raw, "skills": live_gems.read_skill_groups(build),
                "items": items, "passive_nodes": len(build.tree.nodes())}
+        flasks = live_edit.flask_states(build)
+        if flasks:
+            out["flasks_on"] = flasks
         sets: Dict[str, List[int]] = {}
         for node, number in sorted(build.tree.weapon_sets().items()):
             sets.setdefault(str(number), []).append(node)
         if sets:
             out["weapon_set_passives"] = sets
         return out
+    return common._safe(run)
+
+
+@mcp.tool()
+def skill_options(group: int = 0, expected_build: str = "") -> Dict[str, Any]:
+    """What can be chosen for the skills of the open build, as in PoB's sidebar: which skill
+    of a group is shown, a skill's `parts` (e.g. projectile or explosion), its stages (with the
+    most PoB counts), the minion (spectre, companion or a list) and which of its skills is used.
+
+    Each entry also has what is chosen now (`part`, `stages`, `minion`, `minion_skill`), and
+    `gem`, the index edit_build's set_gem takes to change it. group: only that skill group (0 =
+    all). A switched-off gem has no entry. Nothing is changed.
+    """
+    def run() -> Dict[str, Any]:
+        with common.Bridge(timeout=60.0) as bridge:
+            xml = bridge.read(expect=expected_build) if expected_build else bridge.read()
+            groups = options_tools.read(bridge, xml, group)
+        for entry in groups:
+            entry.pop("gems", None)
+        return {"source": "Path of Building", "groups": groups}
     return common._safe(run)
 
 
@@ -101,6 +124,22 @@ def edit_build(changes: List[Dict[str, Any]], save: bool = False, expected_build
       {"type": "add_gem", "group": 1, "name": "Martial Tempo", "level": 20, "quality": 0}
       {"type": "replace_gem", "group": 1, "index": 2, "name": "...", "level": 20}
       {"type": "remove_gem", "group": 1, "index": 3}
+      {"type": "set_gem", "group": 1, "index": 3, "enabled": false}: switch a gem on or off,
+          or change its "level" or "quality". Choices of the gem's skill, also for add_gem,
+          replace_gem and the gems of add_group (skill_options lists them; names or numbers):
+          "minion": "Chaos Zealot" (the spectre or companion, by name or id; add_gem takes
+          "Spectre: <name>" and "Companion: <name>" too), "minion_skill", "part", "stages",
+          and "count" (how many PoB counts, e.g. in Full DPS)
+      {"type": "add_group", "label": "Boss", "gems": ["Spark", {"name": "...", "level": 18}]}:
+          a new skill group at the end of the list; optional "enabled" and "main": true
+      {"type": "set_group", "group": 2, "label": "Clear", "enabled": false}: rename a group,
+          switch it on or off; "full_dps": true counts it in FullDPS, "skill" picks which of
+          its skills PoB shows, by name or number
+      {"type": "flask", "slot": "Flask 1", "active": true}: count the flask or charm in that
+          slot as in use, or not
+      {"type": "remove_group", "group": 2}: later groups move up by one, also for the
+          changes that follow in the same list. A group an item or passive grants can only
+          be switched off
       {"type": "main_group", "group": 2}
     Groups and indexes are 1-based (see get_build). save=true also writes the file.
     expected_build: name or path of the build that must be open; refuses if another one is.

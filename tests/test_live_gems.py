@@ -13,9 +13,11 @@ from pob2_mcp.live_gems import (
     create_group,
     read_skill_groups,
     remove_gem,
+    remove_group,
     replace_gem,
     set_active_skill_set,
     set_gem,
+    set_group,
     set_main_group,
 )
 from pob2_mcp.live_validate import (
@@ -275,3 +277,72 @@ def test_supports_get_the_generic_level_window():
     bridge = FakeBridge(CATALOGUE)
     record = validate_gem(bridge, "Impact Shockwave", level=20)
     assert record["level_ceiling"] == 20
+
+
+# --- groups ----------------------------------------------------------------
+
+
+def _three_groups(build):
+    for label, gem in (("One", FIREBALL), ("Two", SPARK), ("Three", FIREBALL)):
+        create_group(build, label)
+        add_gem(build, len(read_skill_groups(build)["groups"]), gem, level=20)
+
+
+def _labels(build):
+    return [group["label"] for group in read_skill_groups(build)["groups"]]
+
+
+def _calcs_group(build):
+    return build.document.section("Calcs")[0].get("number")
+
+
+def test_remove_group_keeps_the_main_and_calcs_group_on_the_same_skill():
+    build = loads(MINIMAL.replace("<Config/>", '<Calcs><Input name="skill_number" number="3"/></Calcs><Config/>'))
+    _three_groups(build)
+    set_main_group(build, 3)
+    done = remove_group(build, 1)
+    assert done["removed"] == 1 and done["gems"] == ["Fireball"] and "note" not in done
+    assert _labels(build) == ["Two", "Three"]
+    assert read_skill_groups(build)["main_socket_group"] == 2
+    assert _calcs_group(build) == "2"
+    done = remove_group(build, 2)
+    assert done["main_group"] == 1 and "main skill group" in done["note"]
+    remove_group(build, 1)
+    assert _labels(build) == [] and read_skill_groups(build)["main_socket_group"] == 1
+
+
+def test_set_group_renames_and_switches(build):
+    _three_groups(build)
+    done = set_group(build, 2, label="Clear", enabled=False)
+    assert done["before"] == {"label": "Two", "enabled": True}
+    assert done["after"] == {"label": "Clear", "enabled": False} and "note" not in done
+    assert "PoB calculates even when it is off" in set_group(build, 1, enabled=False)["note"]
+    with pytest.raises(EditError):
+        set_group(build, 1)
+    with pytest.raises(NotFoundError):
+        set_group(build, 4, enabled=True)
+
+
+def test_groups_pob_makes_itself_can_only_be_switched_off(build):
+    _three_groups(build)
+    element = build.document.ensure_section("Skills")[0][1]
+    element.set("source", "Tree:5817")
+    assert read_skill_groups(build)["groups"][1]["source"] == "Tree:5817"
+    with pytest.raises(EditError, match="switch it off"):
+        remove_group(build, 2)
+    with pytest.raises(EditError, match="switch the group off"):
+        set_gem(build, 2, 1, enabled=False)
+    add_gem(build, 2, SUPPORT, level=1)
+    assert set_gem(build, 2, 2, enabled=False)["after"]["enabled"] is False
+    assert set_group(build, 2, enabled=False)["after"]["enabled"] is False
+
+
+def test_settings_pob_keeps_of_a_removed_group_are_not_a_group(build):
+    """PoB stores them at the end of the set, marked removed="true"."""
+    _three_groups(build)
+    build.document.ensure_section("Skills")[0][2].set("removed", "true")
+    assert _labels(build) == ["One", "Two"]
+    assert create_group(build, "New")["added"] == 3
+    assert add_gem(build, 3, SPARK)["name"] == "Spark"
+    assert _labels(build) == ["One", "Two", "New"]
+    assert read_skill_groups(build)["groups"][2]["gems"][0]["name"] == "Spark"

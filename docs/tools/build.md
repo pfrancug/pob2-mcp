@@ -18,7 +18,8 @@ of pob2-mcp's hidden copies instead of a build of yours.
 
 | Tool | Does |
 |---|---|
-| `get_build` | File, name, class, ascendancy, level, unsaved flag, skill groups with gems, item per slot, passive count, and the passives in each weapon set (`weapon_set_passives`). |
+| `get_build` | File, name, class, ascendancy, level, unsaved flag, skill groups with gems, item per slot, which flasks and charms count as in use (`flasks_on`), passive count, and the passives in each weapon set (`weapon_set_passives`). |
+| `skill_options(group=0, expected_build="")` | What can be chosen for the skills of the open build, as in PoB's sidebar, per skill group (`group` picks one): which of the group's skills is shown (`selected`), a skill's `parts` (such as projectile or explosion), its `stages` with the most PoB counts (`max_stages`), the `minions` it can use and the `minion_skills`, each with what is chosen now (`part`, `minion`, `minion_skill`). `gem` is the index `set_gem` takes to change it. A switched-off gem has no entry. |
 | `get_build_xml` | The XML PoB would save. |
 | `get_item(slot)` | Full item text in a slot, ready to edit and pass back. |
 | `get_stats(fields=None, xml="", skills=true, expected_build="")` | PoB's output for the open build or for the XML given. Default is what PoB's sidebar shows (damage with ailments, crit, costs, life, energy shield, effective health and the largest hit taken per damage type, recovery, resistances, attributes, ...), leaving out side stats that are 0. Each weapon's own numbers and the main skill's minion are named like `MainHand.AverageHit`, `OffHand.Speed`, `Minion.Life`; `MinionDPS` is one minion's combined damage. `"Minion.*"` returns every key with that start, `["*"]` every key; `null` means no limit. `skills` adds `skills`: one entry per skill group with its main skill, whether it is enabled and the main one, and PoB's own numbers for that skill (damage, combined damage, hit, speed, crit, hit chance, costs; `fields` picks other keys). A minion skill also has `minion`: the minion's name and one minion's damage, speed and life. A skill PoB switched off has its `disabled_reason`. With `skills` the answer also has, when there is something to say, `not_modelled` (what the build uses and PoB does not fully count: `effect`, `where`, what `pob` does with it, and the `source` of that) and `damage_notes` (why damage is 0, and what `TotalDPS`, `CombinedDPS` and `FullDPS` each cover). |
@@ -43,11 +44,29 @@ of pob2-mcp's hidden copies instead of a build of yours.
 {"type": "add_gem", "group": 1, "name": "Martial Tempo", "level": 20, "quality": 0}
 {"type": "replace_gem", "group": 1, "index": 2, "name": "Lightning Arrow", "level": 20}
 {"type": "remove_gem", "group": 1, "index": 3}
+{"type": "set_gem", "group": 1, "index": 3, "enabled": false}
+{"type": "add_group", "label": "Boss", "gems": ["Spark", {"name": "Martial Tempo", "level": 1}]}
+{"type": "set_group", "group": 2, "label": "Clear", "enabled": false}
+{"type": "remove_group", "group": 2}
+{"type": "add_gem", "group": 1, "name": "Spectre: Bloodrite Priest", "level": 18}
+{"type": "set_gem", "group": 1, "index": 1, "minion": "Bloodrite Priest", "minion_skill": 2}
+{"type": "set_gem", "group": 1, "index": 1, "part": "Explosion", "stages": 5, "count": 2}
+{"type": "set_group", "group": 2, "full_dps": true, "skill": 2}
+{"type": "flask", "slot": "Charm 1", "active": true}
 {"type": "main_group", "group": 2}
 ```
 
 Groups and gem indexes are 1-based, as `get_build` lists them. Gem names are resolved
 by PoB's own gem data.
+`set_gem` switches a gem on or off or changes its `level` or `quality`. `add_group` puts a
+new skill group at the end of the list, empty or with `gems` (names, or objects with `name`,
+`level`, `quality` and `enabled`); `"main": true` makes it the main group, `"enabled": false`
+adds it switched off, and `added` in the answer is its number. `set_group` renames a group and
+switches it on or off; PoB still calculates the main group when it is off, and the answer says
+so. `remove_group` deletes a group: the groups after it move up by one, also for the changes
+that follow in the same list, and the main group stays the same skill. A group that comes from
+an item, a passive or the weapon's default attack (`source` in `get_build`) can only be switched
+off, and PoB itself sets the level and quality of its skill.
 `quest_rewards` takes every quest reward passive that gives a single reward (they are free
 and stand alone on the tree); the pick-one rewards (Clan Relics, the Tattoos, Venom
 Draught, ...) come back in `choose_next` with their options. `choose` takes a pick-one
@@ -60,6 +79,25 @@ passives, keystones and jewel sockets in the main tree, so those in the list go 
 `weapon_set`, and taking one replaces its sibling in the same set (`replaced`).
 `weapon_set` moves passives that are already allocated into another weapon set, or back
 to the main tree with `0`. `deallocate` takes weapon-set passives off too.
+
+What a skill does in PoB's numbers can be chosen as in its sidebar. These keys work in
+`set_gem`, `add_gem`, `replace_gem` and the gems of `add_group`; `skill_options` lists what PoB
+offers, and each takes a name or its number:
+
+- `minion`: the spectre or companion, by name or id (`find_spectres`). It is put in the build's
+  library too. Several monsters can share a name; the answer then lists their ids to pick from.
+  Without a choice PoB uses the first monster in the library. For other skills it picks from
+  the skill's own list of minions.
+- `minion_skill`: which of the minion's skills its damage is shown for.
+- `part`: the part of the skill PoB calculates, such as projectile or explosion.
+- `stages`: the stage count; a `note` says when PoB counts fewer.
+- `count`: how many of the skill PoB counts.
+
+In `set_group`, `full_dps` counts the group in `FullDPS`, `skill` picks which of the group's
+skills PoB shows, and `count` is for groups an item or passive grants. `flask` counts a worn
+flask or charm as in use or not, like the tick box next to it in PoB. A charm counts only while the
+belt or a passive gives a slot for it.
+
 `equip` wears an item the build already stores, by its id (`optimize_build` gives it);
 the item that was in the slot stays stored. `item` replaces the item in the slot.
 `attributes` chooses what an Attribute passive gives (Strength, Dexterity or

@@ -38,10 +38,15 @@ __all__ = [
     "read_skill_groups",
     "gem_element",
     "create_group",
+    "remove_group",
+    "set_group",
     "add_gem",
     "replace_gem",
     "remove_gem",
     "set_gem",
+    "set_gem_part",
+    "set_gem_minion",
+    "set_gem_values",
     "set_main_group",
     "set_active_skill_set",
 ]
@@ -106,7 +111,13 @@ def _groups(build: Build) -> List[etree._Element]:
     active = _active_set(build)
     if active is None:
         return []
-    return [child for child in active if child.tag == "Skill"]
+    return _listed(active)
+
+
+def _listed(skill_set: etree._Element) -> List[etree._Element]:
+    """The groups PoB lists. It also stores, marked removed="true", the settings of groups
+    whose item or passive is gone; those are not in its list and have no index."""
+    return [child for child in skill_set if child.tag == "Skill" and child.get("removed") != "true"]
 
 
 def _group_at(build: Build, group: int) -> etree._Element:
@@ -168,7 +179,27 @@ def _gem_dict(element: etree._Element, index: int) -> Dict[str, Any]:
         "variant_id": element.get("variantId"),
         "skill_id": element.get("skillId"),
         "corrupted": (element.get("corrupted") or "false") == "true",
+        **_gem_options(element),
     }
+
+
+def _gem_options(element: etree._Element) -> Dict[str, Any]:
+    """What is chosen for a gem's skill, only where PoB stores a choice."""
+    out: Dict[str, Any] = {}
+    if element.get("skillMinion"):
+        out["minion"] = element.get("skillMinion")
+    for key, attribute in (("minion_skill", "skillMinionSkill"), ("stages", "skillStageCount")):
+        value = _int_or_none(element.get(attribute))
+        if value is not None:
+            out[key] = value
+    parts = {child.get("grantedEffect"): _int_or_none(child.get("index")) for child in element
+             if child.tag == "StatSetIndex" and child.get("grantedEffect") != "index"}
+    if any(part and part > 1 for part in parts.values()):
+        out["parts"] = parts
+    count = element.get("count")
+    if count not in (None, "", "nil", "1"):
+        out["count"] = float(count) if "." in count else int(count)
+    return out
 
 
 def read_skill_groups(build: Build) -> Dict[str, Any]:
@@ -181,9 +212,7 @@ def read_skill_groups(build: Build) -> Dict[str, Any]:
     sets_payload: List[Dict[str, Any]] = []
     for skill_set in _skill_sets(build):
         groups_payload: List[Dict[str, Any]] = []
-        for group_index, group in enumerate(
-            [child for child in skill_set if child.tag == "Skill"], start=1
-        ):
+        for group_index, group in enumerate(_listed(skill_set), start=1):
             gems = [_gem_dict(gem, position) for position, gem in enumerate(_gems(group), start=1)]
             groups_payload.append(
                 {
@@ -195,6 +224,7 @@ def read_skill_groups(build: Build) -> Dict[str, Any]:
                     "include_in_full_dps": (group.get("includeInFullDPS") or "false") == "true",
                     "gem_count": len(gems),
                     "gems": gems,
+                    **({"source": group.get("source")} if group.get("source") else {}),
                 }
             )
         sets_payload.append(
@@ -251,12 +281,87 @@ def create_group(build: Build, label: Optional[str] = None, *, enabled: bool = T
     for name, default in _SKILL_ATTR_DEFAULTS.items():
         group.set(name, default)
     group.set("enabled", "true" if enabled else "false")
-    groups = [child for child in active if child.tag == "Skill"]
+    groups = _listed(active)
     group.set("label", label if label is not None else f"Group {len(groups) + 1}")
     append_child(active, group)
     _touch(build)
     index = len(groups) + 1
     return {"field": "skill_group", "added": index, "label": group.get("label")}
+
+
+def _granted(group_element: etree._Element) -> bool:
+    """True for a group PoB makes itself from an item, a passive or a default attack."""
+    return bool(group_element.get("source"))
+
+
+def remove_group(build: Build, group: int) -> Dict[str, Any]:
+    """Delete a socket group; the main group and the Calcs tab's group keep pointing at the
+    same skills, as in PoB's own list."""
+    element = _group_at(build, group)
+    if _granted(element):
+        raise EditError(f"skill group {group} comes from an item, a passive or the weapon's default attack, so PoB "
+                        "would put it back; switch it off instead (set_group with enabled false)")
+    left = len(_groups(build)) - 1
+    result = {"field": "skill_group", "removed": int(group), "label": element.get("label") or "",
+              "gems": [gem.get("nameSpec") for gem in _gems(element)]}
+
+    def shifted(index: int) -> int:
+        return max(1, min(index - 1 if index > int(group) else index, left))
+
+    build_element = build.document.ensure_section("Build")
+    main = _int_or_none(build_element.get("mainSocketGroup")) or 1
+    set_attribute(build_element, "mainSocketGroup", str(shifted(main)))
+    calcs = build.document.section("Calcs")
+    for entry in calcs if calcs is not None else ():
+        if entry.tag == "Input" and entry.get("name") == "skill_number":
+            entry.set("number", str(shifted(_int_or_none(entry.get("number")) or 1)))
+    element.getparent().remove(element)
+    if left and main == int(group):
+        result["main_group"] = shifted(main)
+        result["note"] = f"this was the main skill group; group {shifted(main)} is the main one now"
+    _touch(build)
+    return result
+
+
+def set_group(build: Build, group: int, *, label: Optional[str] = None, enabled: Optional[bool] = None,
+              full_dps: Optional[bool] = None, count: Optional[float] = None,
+              skill: Optional[int] = None) -> Dict[str, Any]:
+    """Rename a socket group, switch it on or off, count it in Full DPS or not, or choose
+    which of its skills PoB shows (``skill``: its place in PoB's list, 1-based)."""
+    if all(value is None for value in (label, enabled, full_dps, count, skill)):
+        raise EditError("set_group needs at least one of label, enabled, full_dps, count, skill")
+    element = _group_at(build, group)
+    if count is not None and not _granted(element):
+        raise EditError("only a group an item or passive grants has a count of its own; use set_gem with count")
+
+    def state() -> Dict[str, Any]:
+        now = {"label": element.get("label") or "", "enabled": (element.get("enabled") or "true") == "true"}
+        if full_dps is not None:
+            now["full_dps"] = element.get("includeInFullDPS") == "true"
+        if count is not None:
+            now["count"] = element.get("groupCount") or "1"
+        if skill is not None:
+            now["skill"] = _int_or_none(element.get("mainActiveSkill")) or 1
+        return now
+
+    before = state()
+    if label is not None:
+        element.set("label", str(label))
+    if enabled is not None:
+        element.set("enabled", "true" if enabled else "false")
+    if full_dps is not None:
+        element.set("includeInFullDPS", "true" if full_dps else "false")
+    if count is not None:
+        element.set("groupCount", _count_text(count))
+    if skill is not None:
+        element.set("mainActiveSkill", str(int(skill)))
+        element.set("mainActiveSkillCalcs", str(int(skill)))
+    result = {"field": f"skill_group[{group}]", "before": before, "after": state()}
+    main = _int_or_none(build.document.ensure_section("Build").get("mainSocketGroup")) or 1
+    if enabled is False and main == int(group):
+        result["note"] = "this is the main skill group, which PoB calculates even when it is off; pick another main_group"
+    _touch(build)
+    return result
 
 
 def add_gem(
@@ -336,7 +441,11 @@ def set_gem(
 ) -> Dict[str, Any]:
     if level is None and quality is None and enabled is None:
         raise EditError("set_gem needs at least one of level, quality, enabled")
-    element = _gem_at(_group_at(build, group), index)
+    group_element = _group_at(build, group)
+    element = _gem_at(group_element, index)
+    if _granted(group_element) and int(index) == 1:
+        raise EditError(f"PoB sets the level, quality and state of the skill in group {group} itself, because an item, "
+                        "a passive or a default attack grants it; switch the group off instead (set_group)")
     before = {
         "level": _int_or_none(element.get("level")),
         "quality": _int_or_none(element.get("quality")),
@@ -359,6 +468,77 @@ def set_gem(
             "enabled": (element.get("enabled") or "true") == "true",
         },
     }
+
+
+def _count_text(value: Any) -> str:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        raise EditError(f"count must be a number, got {value!r}") from None
+    if not 0 <= number < float("inf"):
+        raise EditError("count cannot be negative or endless")
+    return f"{number:g}"
+
+
+# A gem's choices are stored twice, for the sidebar and for the Calcs tab. Both are set, so
+# explain_stat (which reads the Calcs tab) explains the same choice the numbers use.
+
+
+def set_gem_part(build: Build, group: int, index: int, effect_id: str, part: int) -> None:
+    """Choose the part (PoB: stat set) of the skill *effect_id* of this gem."""
+    element = _gem_at(_group_at(build, group), index)
+    for tag in ("StatSetIndex", "StatSetCalcsIndex"):
+        child = next((c for c in element if c.tag == tag and c.get("grantedEffect") == effect_id), None)
+        if child is None:
+            child = append_child(element, etree.Element(tag))
+            child.set("grantedEffect", effect_id)
+        child.set("index", str(int(part)))
+    _touch(build)
+
+
+def set_gem_minion(build: Build, group: int, index: int, minion: Dict[str, str],
+                   library: Optional[str] = None) -> None:
+    """Choose the minion ``{"id", "name"}``; with *library* ("spectre" or "beast") it is also
+    put in the build's library of those, where PoB looks for it."""
+    element = _gem_at(_group_at(build, group), index)
+    if library:
+        if minion["id"] not in library_ids(build, library):
+            entry = append_child(build.document.ensure_section("Build"), etree.Element(_LIBRARY_TAGS[library]))
+            entry.set("id", minion["id"])
+        element.set("nameSpec", f"{'Spectre' if library == 'spectre' else 'Companion'}: {minion['name']}")
+    if element.get("skillMinion") != minion["id"]:
+        for attribute in ("skillMinionSkill", "skillMinionSkillCalcs"):  # the old minion's skill
+            element.attrib.pop(attribute, None)
+        for child in [c for c in element if c.tag in ("MinionSkillIndexLookup", "MinionSkillIndexLookupCalcs")]:
+            element.remove(child)
+    element.set("skillMinion", minion["id"])
+    element.set("skillMinionCalcs", minion["id"])
+    _touch(build)
+
+
+_LIBRARY_TAGS = {"spectre": "Spectre", "beast": "BeastCompanion"}
+
+
+def library_ids(build: Build, library: str) -> List[str]:
+    """Ids in the build's spectre or beast library."""
+    section = build.document.ensure_section("Build")
+    return [child.get("id") or "" for child in section if child.tag == _LIBRARY_TAGS[library]]
+
+
+def set_gem_values(build: Build, group: int, index: int, *, stages: Optional[int] = None,
+                   minion_skill: Optional[int] = None, count: Optional[float] = None) -> None:
+    """Set a gem's stage count, its minion's skill (1-based) or its count."""
+    group_element = _group_at(build, group)
+    element = _gem_at(group_element, index)
+    if count is not None:
+        if _granted(group_element) and int(index) == 1:
+            raise EditError(f"PoB counts the skill in group {group} per group; use set_group with count")
+        element.set("count", _count_text(count))
+    for attribute, value in (("skillStageCount", stages), ("skillMinionSkill", minion_skill)):
+        if value is not None:
+            element.set(attribute, str(int(value)))
+            element.set(attribute + "Calcs", str(int(value)))
+    _touch(build)
 
 
 def set_main_group(build: Build, group: int) -> Dict[str, Any]:
