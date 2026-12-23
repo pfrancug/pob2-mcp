@@ -10,7 +10,8 @@ Edits go to the build that is open in PoB at that moment. `expected_build` (the 
 name, or its path in PoB's build folder) makes a tool refuse, and change nothing, when
 another build is open. These tools take it: `get_stats`, `edit_build`, `undo_edit`,
 `save_build`, `save_build_as`, `switch_set`, `set_config`, `import_character`,
-`party_export`, `party_apply`, `optimize_tree` and `optimize_build`. An edit is also
+`party_export`, `party_apply`, `optimize_tree`, `optimize_build`, `manage_set`, `change_class`
+and `set_notes`. An edit is also
 refused when another build was opened while it was being prepared, and when PoB shows one
 of pob2-mcp's hidden copies instead of a build of yours.
 
@@ -87,6 +88,11 @@ it with Ctrl+Alt+C instead.
 |---|---|
 | `list_sets()` | The build's passive trees, item sets, skill sets and config sets with the active one marked, and PoB's loadouts. A tree shows its class, ascendancy, tree version and points used. |
 | `switch_set(tree="", items="", skills="", config="", loadout="", expected_build="")` | Makes another set the active one, as PoB's own dropdowns do. Give a name (exact, or a part that matches only one set) or the id from `list_sets`; several kinds can be given at once, or one `loadout` name. Returns the lists and PoB's headline numbers for the build as it is now. Changes the open build only (`save_build` writes it); switch back the same way. |
+| `manage_set(kind, action, which="", name="", activate=true, expected_build="")` | Creates (empty; a new tree keeps the class and ascendancy), copies, renames or deletes a set, as PoB's own set lists do. `kind` is `tree`, `items`, `skills` or `config`; `action` is `create`, `copy`, `rename` or `delete`; `which` is the set (name or id from `list_sets`). A new or copied set becomes the active one unless `activate=false`. The last set of a kind cannot be deleted. Returns the lists and PoB's headline numbers. Not written to disk; `undo_edit` reverts it. |
+| `change_class(class_name="", ascendancy="", reset_tree=false, connect=false, expected_build="")` | Changes the class and/or ascendancy of the active tree, as PoB's dropdowns do; an ascendancy alone also picks its class, `"None"` removes it. The old ascendancy's passives are removed. When the new class would reset the tree, nothing changes unless `reset_tree=true` or `connect=true` (PoB's "Connect Path" to the new class's start). Returns class and points before and after, and PoB's numbers. |
+| `get_notes()` | The build's notes (PoB's Notes tab), with PoB's colour codes. |
+| `set_notes(text, append=false, expected_build="")` | Replaces the notes, or adds to the end. Not written to disk; `undo_edit` reverts it. |
+
 
 ## Config (the open build's Configuration tab)
 

@@ -1,0 +1,143 @@
+"""Set tools: create, copy, rename and delete trees and sets, notes, class and ascendancy."""
+
+from __future__ import annotations
+
+from typing import Any, Callable, Dict, List, Optional
+
+from .. import undo
+from ..api import Build
+from ..live import LiveSession
+from . import common
+from .common import mcp
+
+#: what each kind of set is called in messages
+KINDS = {"tree": "passive tree", "items": "item set", "skills": "skill set", "config": "config set"}
+
+
+def _pick_set(entries: List[Dict[str, Any]], which: Any, kind: str) -> Dict[str, Any]:
+    """One entry of a list_sets list, by id or name (exact, then any case, then a unique part)."""
+    text = str(which).strip()
+    if text.isdigit():
+        for entry in entries:
+            if entry["id"] == int(text):
+                return entry
+    for same in (lambda name: name == text, lambda name: name.lower() == text.lower(),
+                 lambda name: text.lower() in name.lower()):
+        found = [entry for entry in entries if same(entry["name"])]
+        if len(found) == 1:
+            return found[0]
+        if found:
+            raise ValueError(f"more than one {KINDS[kind]} matches {text!r}; use its id")
+    names = ", ".join(f"{entry['id']} {entry['name']}" for entry in entries)
+    raise ValueError(f"no {KINDS[kind]} matches {text!r}; the build has: {names}")
+
+
+def _edit(expected_build: str, change: Dict[str, Any],
+          run: Callable[[LiveSession], Dict[str, Any]]) -> Dict[str, Any]:
+    """Run a change on the open build, with an undo step."""
+    common._guard()
+    with LiveSession(expect=expected_build) as session:
+        info = session.info()
+        if info.raw.get("hidden_copy"):
+            raise ValueError(f"{info.raw.get('warning')}. Nothing was changed")
+        original = session.read_xml()
+        answer = run(session)
+        undo.push(original, file=info.file, name=info.name, changes=[change])
+    answer["build"] = info.name
+    answer["undo"] = "undo_edit restores the build as it was"
+    return answer
+
+
+@mcp.tool()
+def manage_set(kind: str, action: str, which: str = "", name: str = "", activate: bool = True,
+               expected_build: str = "") -> Dict[str, Any]:
+    """Create, copy, rename or delete a passive tree, item set, skill set or config set of
+    the open build, as PoB's own set lists do.
+
+    kind: "tree", "items", "skills" or "config". action: "create" (empty; a new tree keeps
+    the class and ascendancy), "copy", "rename" or "delete".
+    which: the set to copy, rename or delete (name or id from list_sets).
+    name: the new name (create, copy, rename). activate=true makes a new or copied set the
+    active one; false keeps the current one. A build keeps at least one of each.
+    Returns list_sets' lists and PoB's headline numbers. Not written to disk (save_build);
+    undo_edit reverts it. expected_build: name or path of the build that must be open.
+    """
+    def run() -> Dict[str, Any]:
+        if kind not in KINDS:
+            raise ValueError("kind must be tree, items, skills or config")
+        if action not in ("create", "copy", "rename", "delete"):
+            raise ValueError("action must be create, copy, rename or delete")
+        if action != "create" and not which:
+            raise ValueError(f"say which {KINDS[kind]} to {action}")
+        if action != "delete" and not name.strip():
+            raise ValueError("give a name for the set")
+
+        def change(session: LiveSession) -> Dict[str, Any]:
+            params: Dict[str, Any] = {"kind": kind, "action": action}
+            if action != "create":
+                entry = _pick_set(common._request("set_list")[kind], which, kind)
+                params["id"] = entry["id"]
+            if action != "delete":
+                params.update(name=name.strip(), activate=activate)
+            made = common._request("set_manage", **params, **common._expect(expected_build))
+            lists = common._request("set_list")
+            answer = {"done": f"{action} {KINDS[kind]}", **made, "sets": lists,
+                      "stats": common._calc(session.read_xml())["stats"]}
+            return answer
+
+        return _edit(expected_build, {"manage_set": kind, "action": action, "which": which, "name": name}, change)
+    return common._safe(run)
+
+
+@mcp.tool()
+def change_class(class_name: str = "", ascendancy: str = "", reset_tree: bool = False,
+                 connect: bool = False, expected_build: str = "") -> Dict[str, Any]:
+    """Change the class and/or ascendancy of the open build's active tree, as PoB's
+    dropdowns do. An ascendancy alone also picks its class; ascendancy "None" removes it.
+
+    Passives of the old ascendancy are removed. When a class change would reset the tree,
+    nothing is changed unless reset_tree=true (drop the passives that lose their
+    connection) or connect=true (PoB's "Connect Path": allocate the way to the new class's
+    start first). Returns class and points before and after, and PoB's numbers before and
+    after. undo_edit reverts it. expected_build: name or path of the build that must be open.
+    """
+    def run() -> Dict[str, Any]:
+        if not class_name and not ascendancy:
+            raise ValueError("give a class or an ascendancy")
+
+        def change(session: LiveSession) -> Dict[str, Any]:
+            before = common._calc(session.read_xml())["stats"]
+            changed = common._request("set_class", **{"class": class_name}, ascendancy=ascendancy,
+                                      reset=reset_tree, connect=connect, **common._expect(expected_build))
+            after = common._calc(session.read_xml())["stats"]
+            return {"tree": {"before": changed["before"], "after": changed["after"]},
+                    "stats": common._delta(before, after)}
+
+        return _edit(expected_build, {"change_class": class_name, "ascendancy": ascendancy}, change)
+    return common._safe(run)
+
+
+@mcp.tool()
+def get_notes() -> Dict[str, Any]:
+    """The open build's notes (PoB's Notes tab). Colour codes such as ^7 or ^xAABBCC are PoB's."""
+    return common._safe(lambda: {"notes": Build.loads(common._open_xml()).notes.text})
+
+
+@mcp.tool()
+def set_notes(text: str, append: bool = False, expected_build: str = "") -> Dict[str, Any]:
+    """Replace the open build's notes, or with append=true add to the end of them. Not
+    written to disk (save_build); undo_edit reverts it.
+    expected_build: name or path of the build that must be open."""
+    def run() -> Dict[str, Any]:
+        def change(session: LiveSession) -> Dict[str, Any]:
+            build = Build.loads(session.read_xml())
+            old = build.notes.text
+            new = text.replace("\r\n", "\n")
+            if append and old:
+                new = f"{old}\n{new}"
+            build.notes.text = new
+            session.push(build, save=False)
+            return {"notes": Build.loads(session.read_xml()).notes.text}
+
+        return _edit(expected_build, {"set_notes": "append" if append else "replace"}, change)
+    return common._safe(run)

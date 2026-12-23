@@ -263,4 +263,8 @@ function handlers.party_export(req)
   return { sections = sections, buffs = buffs, curse_limit = curseLimit }
 end
 
+-- lua/sets.lua (set_manage, set_class, set_loadout), from this file's folder
+local source = debug.getinfo(1, "S").source
+dofile((source:match("^@(.*[/\\])") or "") .. "sets.lua")(handlers, shared)
+
 end
