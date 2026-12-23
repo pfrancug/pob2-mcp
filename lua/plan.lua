@@ -4,7 +4,7 @@
 -- nothing of PoB's code is changed; every number is PoB's own.
 --
 -- Loaded by bridge.lua:  dofile(".../lua/plan.lua")(handlers, shared)
--- Commands: wi_links | wi_steps | lvl_check | party_export
+-- Commands: wi_links | wi_steps | wi_gem_groups | lvl_check | party_export
 ------------------------------------------------------------------------------
 
 return function(handlers, shared)
@@ -79,6 +79,36 @@ function handlers.wi_links(req)
   table.sort(nodes, function(a, b) return a.id < b.id end)
   return { nodes = nodes, level = bm.characterLevel, gems = gemList(bm), items = itemList(bm),
            class = bm.spec.curClassName, ascendancy = bm.spec.curAscendClassName }
+end
+
+-- PoB's gem group limit for the session's build: how many groups PoB counts against it,
+-- how many are allowed, and which groups are counted. PoB's own count
+-- (SkillsTab:UpdateGlobalGemCountAssignments) is taken with each group switched off in
+-- turn, so which groups count stays PoB's decision.
+function handlers.wi_gem_groups(req)
+  local sess = session(req)
+  local visible = buildMode()
+  local bm = sess.bm
+  local tab = bm.skillsTab
+  local function count()
+    tab:UpdateGlobalGemCountAssignments()
+    return GlobalGemAssignments["GemGroupCount"] or 0
+  end
+  local total, counted = count(), {}
+  for i, group in ipairs(tab.socketGroupList or {}) do
+    if group.enabled then
+      group.enabled = false
+      local ok, without = pcall(count)
+      group.enabled = true
+      if ok and without < total then counted[#counted + 1] = i end
+    end
+  end
+  local env = bm.calcsTab.mainEnv
+  local allowed = env and env.modDB:Sum("BASE", nil, "SkillSlots")
+  -- the count is global in PoB: give it back to the build on screen
+  restore(visible)
+  if visible and visible.skillsTab then pcall(visible.skillsTab.UpdateGlobalGemCountAssignments, visible.skillsTab) end
+  return { count = total, allowed = allowed, counted = counted }
 end
 
 -- The character level PoB's top bar asks for the tree as it is now ("Required Level",

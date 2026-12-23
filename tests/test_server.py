@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 
 import pytest
 
@@ -618,6 +619,70 @@ def test_fix_gaps_reports_modifier_amounts_and_passives(monkeypatch):
     assert fire["allocate"] == [3, 7] and fire["closes"] is False and fire["verified"]["matches"] is True
     assert gaps["strength"]["passives"][0]["attributes"] == {"3": "Strength"}
     assert "fix_gaps" in _tool_names() and "solve_for" in _tool_names()
+
+
+def _fake_spirit_session(monkeypatch, groups, cost, limit=None):
+    """A session with 0 free Spirit in PoB whose groups free Spirit and lose damage when
+    their gems are taken out: cost = {group: (spirit freed, damage lost)}."""
+    def numbers(change):
+        gone = {g for g, _k, _gem in change.get("gems", [])}
+        extra = sum(int(re.search(r"\d+", line).group()) for line in change.get("mods", []))
+        return {"Spirit": 100 + extra, "SpiritUnreserved": extra + sum(cost[g][0] for g in gone),
+                "CombinedDPS": 1000 - sum(cost[g][1] for g in gone), "TotalEHP": 500, "Life": 100}
+
+    _fake_session(monkeypatch, numbers)
+    base_class = common.WhatIf
+
+    class SpiritWhatIf(base_class):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.main_group = 1
+            self.groups = [{"index": i, "label": "", "enabled": True, "gems": [{"name": n, "enabled": True}]}
+                           for i, n in enumerate(groups, 1)]
+
+        def gem_groups(self):
+            return limit or {"count": len(groups), "allowed": 9, "counted": list(range(1, len(groups) + 1))}
+
+    monkeypatch.setattr(common, "WhatIf", SpiritWhatIf)
+
+
+def test_fix_gaps_judges_spirit_by_the_game_and_names_groups_to_drop(monkeypatch):
+    _fake_spirit_session(monkeypatch, ["Mace Strike", "Enduring Legacy", "War Banner", "Time of Need"],
+                         {1: (0, 900), 2: (14, 100), 3: (18, 50), 4: (15, 10)})
+    assert solve_tools.fix_gaps(gaps=["spirit"], max_path_cost=0)["gaps"] == []
+    out = solve_tools.fix_gaps(gaps=["spirit"], max_path_cost=0, spirit_free=-17)
+    assert "error" not in out, out
+    assert "36 Spirit per banner" in out["spirit_warning"]
+    assert out["spirit"]["in_game_free"] == -17 and out["spirit"]["pob_free"] == 0
+    gap = out["gaps"][0]
+    assert gap["problem"] == "Spirit is 17 short in game" and gap["modifier"]["line"] == "+17 to Spirit"
+    assert [(r["group"], r["closes"]) for r in gap["drop_groups"]] == [(3, True), (4, False), (2, False)]
+    assert gap["drop_groups"][0]["loses"]["CombinedDPS"]["change"] == -50
+    assert "drop_together" not in gap
+    together = solve_tools.fix_gaps(gaps=["spirit"], max_path_cost=0, spirit_free=-30)["gaps"][0]["drop_together"]
+    assert together["groups"] == [3, 4] and together["frees"] == 33
+    assert "include spirit" in solve_tools.fix_gaps(gaps=["fire"], spirit_free=1)["error"]
+
+
+def test_fix_gaps_says_which_gem_groups_to_drop_over_pobs_limit(monkeypatch):
+    _fake_spirit_session(monkeypatch, ["Mace Strike", "Herald", "Curse", "Banner"],
+                         {1: (0, 900), 2: (0, 300), 3: (0, 5), 4: (0, 20)},
+                         limit={"count": 4, "allowed": 2, "counted": [1, 2, 3, 4]})
+    gap = solve_tools.fix_gaps(gaps=["gem_groups"])["gaps"][0]
+    assert gap["gap"] == "gem_groups" and gap["allowed"] == 2
+    assert [r["group"] for r in gap["drop"]] == [3, 4]
+    assert [r["group"] for r in gap["other_groups"]] == [2]
+    assert gap["loses_together"]["CombinedDPS"]["change"] == -25
+
+
+def test_fix_gaps_does_not_pick_between_groups_pob_cannot_tell_apart(monkeypatch):
+    _fake_spirit_session(monkeypatch, ["Mace Strike", "Banner", "Curse", "Herald"],
+                         {1: (0, 900), 2: (0, 0), 3: (0, 0), 4: (0, 20)},
+                         limit={"count": 4, "allowed": 3, "counted": [1, 2, 3, 4]})
+    gap = solve_tools.fix_gaps(gaps=["gem_groups"])["gaps"][0]
+    assert gap["drop"] == [] and gap["drop_any"]["pick"] == 1
+    assert [r["group"] for r in gap["drop_any"]["of"]] == [2, 3]
+    assert [r["group"] for r in gap["other_groups"]] == [4]
 
 
 class _FakeItem:

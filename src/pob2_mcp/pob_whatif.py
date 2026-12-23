@@ -141,6 +141,11 @@ class WhatIf:
         level for the tree so far (`levels`; `start` before the first step)."""
         return self._call("wi_steps", session=self.id, steps=[list(s) for s in steps])
 
+    def gem_groups(self) -> dict[str, Any]:
+        """PoB's gem group limit: `count` (groups PoB counts), `allowed` and `counted`
+        (the numbers of the groups that count)."""
+        return self._call("wi_gem_groups", session=self.id)
+
     def export(self) -> str:
         return self._call("wi_export", session=self.id)["xml"]
 

@@ -272,6 +272,149 @@ _ATTRIBUTE_GAPS = (("Strength", "Str"), ("Dexterity", "Dex"), ("Intelligence", "
 _POOL_GAPS = (("Spirit", "+# to Spirit"), ("Mana", "+# to maximum Mana"), ("Life", "+# to maximum Life"))
 
 
+#: said for a build with Enduring Legacy: PoB 0.27's Spirit cost for its banners is low
+_ENDURING_LEGACY = ("This build holds banners in Enduring Legacy. PoB charges less Spirit for them than the game "
+                    "does (seen in game with PoB 0.27: 36 Spirit per banner where PoB counts 14 to 15), so PoB's "
+                    "free Spirit is too high.")
+
+#: said when dropping groups changes none of the build's own numbers, as for a support's auras
+_UNWEIGHED = ("some of these groups change none of the build's own numbers in PoB; what they give a party "
+              "is not weighed")
+
+#: the stats a dropped gem group is judged by
+_GROUP_WORTH = ("CombinedDPS", "TotalEHP")
+
+
+def _group_name(group: Dict[str, Any]) -> str:
+    gems = " + ".join(g.get("name") or "?" for g in group.get("gems") or [])
+    return f"{group['label']} ({gems})" if group.get("label") else gems
+
+
+def _spirit_from_game(kind: Dict[str, Any], offset: float, spirit_free: float) -> None:
+    """Judge the Spirit gap by the free Spirit the game shows: PoB's unreserved Spirit
+    moved by `offset`, the difference between the two for the build as it is."""
+    def meets(stats: Dict[str, Any]) -> bool:
+        value = stats.get("SpiritUnreserved")
+        return isinstance(value, (int, float)) and value + offset >= -1e-6
+    kind["meets"] = meets
+    kind["problem"] = lambda s: f"Spirit is {-spirit_free:g} short in game"
+
+
+class _GroupDrops:
+    """The build without one gem group (or several), by PoB's full calculation."""
+
+    def __init__(self, wi: common.WhatIf, base: Dict[str, Any]) -> None:
+        self.wi, self.base = wi, base
+        self.groups = {g["index"]: g for g in getattr(wi, "groups", None) or []
+                       if g.get("enabled", True) and g.get("gems")}
+        self.main = getattr(wi, "main_group", None)
+        self._seen: Dict[Tuple[int, ...], Dict[str, Any]] = {}
+
+    def measure(self, sets: List[Tuple[int, ...]]) -> List[Dict[str, Any]]:
+        todo = [s for s in dict.fromkeys(sets) if s not in self._seen]
+        if todo:
+            changes = [{"gems": [[g, k, False] for g in s for k in range(len(self.groups[g]["gems"]), 0, -1)]}
+                       for s in todo]
+            _, results = self.wi.check(changes)
+            self._seen.update(zip(todo, results))
+        return [self._seen[s] for s in sets]
+
+    def cost(self, after: Dict[str, Any]) -> float:
+        """Share of damage and TotalEHP lost, the two weighed the same."""
+        lost = 0.0
+        for stat in _GROUP_WORTH:
+            before, now = self.base.get(stat), after.get(stat)
+            if isinstance(before, (int, float)) and isinstance(now, (int, float)) and before > 0:
+                lost += max(0.0, before - now) / before
+        return lost
+
+    def moved(self, after: Dict[str, Any]) -> Dict[str, Any]:
+        return {k: {"after": v, "change": v - self.base[k]} for k, v in after.items()
+                if k in common.HEADLINE and k != "SpiritUnreserved" and k != "Spirit" and k in self.base
+                and isinstance(v, (int, float)) and isinstance(self.base[k], (int, float))
+                and not evaluate_tools._same(v, self.base[k])}
+
+    def rows(self, groups: List[int]) -> List[Dict[str, Any]]:
+        """One row per group PoB could calculate without, the cheapest to lose first."""
+        rows = []
+        for g, result in zip(groups, self.measure([(g,) for g in groups])):
+            if not result.get("ok"):
+                continue
+            after = result.get("out") or {}
+            rows.append({"group": g, "gems": _group_name(self.groups[g]), "loses": self.moved(after),
+                         "_cost": self.cost(after), "_after": after})
+        rows.sort(key=lambda r: (r["_cost"], r["group"]))
+        return rows
+
+
+def _public(row: Dict[str, Any]) -> Dict[str, Any]:
+    return {k: v for k, v in row.items() if not k.startswith("_")}
+
+
+def _spirit_drops(drops: _GroupDrops, meets: Meets, top: int = 5) -> Dict[str, Any]:
+    """Which gem groups to switch off to close the Spirit gap: what each frees and costs,
+    those that close it on their own first; when none does, the cheapest set that does."""
+    before = drops.base.get("SpiritUnreserved")
+    rows = []
+    for row in drops.rows([g for g in drops.groups if g != drops.main]):
+        after = row["_after"].get("SpiritUnreserved")
+        if not isinstance(after, (int, float)) or not isinstance(before, (int, float)) or after - before <= 1e-6:
+            continue
+        row.update(frees=after - before, closes=meets(row["_after"]))
+        if any(g.get("name") == "Enduring Legacy" for g in drops.groups[row["group"]]["gems"]):
+            row["note"] = "frees is PoB's figure; the game frees more for banners in Enduring Legacy"
+        rows.append(row)
+    rows.sort(key=lambda r: (not r["closes"], r["_cost"], r["frees"]))
+    out: Dict[str, Any] = {"drop_groups": [_public(r) for r in rows[:top]]}
+    if any(not r["loses"] for r in rows[:top]):
+        out["drop_note"] = _UNWEIGHED
+    if rows and not rows[0]["closes"]:
+        chosen: List[int] = []
+        for row in sorted(rows, key=lambda r: (r["_cost"] / r["frees"], -r["frees"])):
+            chosen.append(row["group"])
+            result = drops.measure([tuple(sorted(chosen))])[0]
+            if result.get("ok") and meets(result.get("out") or {}):
+                after = result["out"]
+                out["drop_together"] = {"groups": sorted(chosen), "frees": after["SpiritUnreserved"] - before,
+                                        "loses": drops.moved(after)}
+                break
+    return out
+
+
+def _gem_group_gap(drops: _GroupDrops, limit: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The gap entry for more gem groups than PoB allows, with the cheapest ones to drop."""
+    count, allowed = limit.get("count"), limit.get("allowed")
+    if not allowed or count is None or count <= allowed:
+        return None
+    over = int(count - allowed)
+    rows = drops.rows([g for g in limit.get("counted") or [] if g in drops.groups and g != drops.main])
+    drop = rows[:over]
+    entry: Dict[str, Any] = {
+        "gap": "gem_groups", "problem": f"PoB counts {count:g} gem groups, at most {allowed:g} are allowed",
+        "count": count, "allowed": allowed}
+    cut = drop[-1]["_cost"] if drop else None
+    tied = [r for r in rows if r["_cost"] == cut]
+    certain = [r for r in drop if r["_cost"] != cut]
+    if len(certain) + len(tied) > over:
+        # PoB's numbers cannot choose between these, so neither does the answer
+        entry["drop"] = [_public(r) for r in certain]
+        entry["drop_any"] = {"pick": over - len(certain), "of": [_public(r) for r in tied],
+                             "why": "PoB's damage and TotalEHP cannot tell these apart; choose by what each does"}
+        drop = certain + tied[:over - len(certain)]
+        others = [r for r in rows if r not in certain and r not in tied]
+    else:
+        entry["drop"] = [_public(r) for r in drop]
+        others = rows[over:]
+    entry["other_groups"] = [_public(r) for r in others[:3]]
+    if any(not r["loses"] for r in drop):
+        entry["drop_note"] = _UNWEIGHED
+    if len(drop) > 1 and "drop_any" not in entry:
+        result = drops.measure([tuple(sorted(r["group"] for r in drop))])[0]
+        if result.get("ok"):
+            entry["loses_together"] = drops.moved(result.get("out") or {})
+    return entry
+
+
 def _gap_kinds() -> Dict[str, Dict[str, Any]]:
     """What fix_gaps checks. Each kind: the PoB stats it reads, `meets` (no gap), `better`
     (how a change moves it: the stat and whether higher is better), the modifier that
@@ -301,7 +444,8 @@ def _gap_kinds() -> Dict[str, Dict[str, Any]]:
 
 @mcp.tool()
 def fix_gaps(gaps: Optional[List[str]] = None, max_path_cost: int = 3, passives: int = 3,
-             config: Optional[Dict[str, Any]] = None, verify: bool = True) -> Dict[str, Any]:
+             config: Optional[Dict[str, Any]] = None, verify: bool = True,
+             spirit_free: Optional[float] = None) -> Dict[str, Any]:
     """What closes the open build's gaps: resistances below their cap, Strength, Dexterity
     or Intelligence below what its gems and items need, and Spirit, Mana or Life pools
     reserved past zero. For each gap PoB shows, it answers two ways, all measured by PoB
@@ -316,17 +460,29 @@ def fix_gaps(gaps: Optional[List[str]] = None, max_path_cost: int = 3, passives:
       needed), how far each gets (`after`), whether it closes the gap (`closes`), and the
       other headline stats it moves. `passives` caps the rows per gap.
 
+    Two more answers, by PoB's full calculation with each gem group left out in turn: a
+    Spirit gap lists the groups to switch off (`drop_groups`, or `drop_together` when no
+    single one is enough), and more gem groups than PoB allows is a gap of its own
+    (`gem_groups`) with the groups that cost least damage and TotalEHP to drop.
+
+    spirit_free: the free Spirit the game shows, when it differs from PoB's (PoB charges
+    too little for some skills, such as banners in Enduring Legacy). Negative: how much
+    Spirit you are short. The Spirit gap is then judged by this number.
     gaps: which to check, any of fire, cold, lightning, chaos, strength, dexterity,
-    intelligence, spirit, mana, life (default all). config: as evaluate_many.
+    intelligence, spirit, mana, life, gem_groups (default all). config: as evaluate_many.
     verify: each modifier answer and the best passive of each gap are re-checked with
     PoB's full calculation (see solve_for and evaluate_many).
     """
     def run() -> Dict[str, Any]:
         kinds = _gap_kinds()
-        wanted = [g.strip().lower() for g in (gaps or list(kinds))]
-        bad = [g for g in wanted if g not in kinds]
+        names = list(kinds) + ["gem_groups"]
+        asked = [g.strip().lower() for g in (gaps or names)]
+        bad = [g for g in asked if g not in names]
         if bad:
-            raise ValueError(f"unknown gap {', '.join(bad)}; use {', '.join(kinds)}")
+            raise ValueError(f"unknown gap {', '.join(bad)}; use {', '.join(names)}")
+        wanted = [g for g in asked if g in kinds]
+        if spirit_free is not None and "spirit" not in wanted:
+            raise ValueError("spirit_free is used by the spirit gap: include spirit in gaps")
         if max_path_cost < 0:
             raise ValueError("max_path_cost is 0 (no passives) or more")
         gap_stats = [s for g in wanted for s in kinds[g]["stats"]]
@@ -338,6 +494,18 @@ def fix_gaps(gaps: Optional[List[str]] = None, max_path_cost: int = 3, passives:
                 fast_base = dict(wi.base)
                 full_base, _ = wi.check([])
                 base = full_base or fast_base
+                groups = getattr(wi, "groups", None) or []
+                legacy = "spirit" in wanted and any(
+                    g.get("enabled", True) and any(gem.get("name") == "Enduring Legacy" and gem.get("enabled", True)
+                                                   for gem in g.get("gems") or []) for g in groups)
+                game: Dict[str, Any] = {}
+                if spirit_free is not None:
+                    if "SpiritUnreserved" not in base:
+                        raise ValueError("PoB reports no Spirit for this build, so spirit_free cannot be compared")
+                    offset = spirit_free - base["SpiritUnreserved"]
+                    _spirit_from_game(kinds["spirit"], offset, spirit_free)
+                    game = {"in_game_free": spirit_free, "pob_free": base["SpiritUnreserved"]}
+                drops = _GroupDrops(wi, base)
                 found = [g for g in wanted if all(s in base for s in kinds[g]["stats"])
                          and not kinds[g]["meets"](base)]
                 answer: Dict[str, Any] = {"source": "Path of Building",
@@ -351,9 +519,25 @@ def fix_gaps(gaps: Optional[List[str]] = None, max_path_cost: int = 3, passives:
                     answer["fast_differs"] = {"note": "PoB's fast calculation of the build differs from its full one "
                                                       "for these stats; gaps are read from the full one",
                                               "fields": differs}
-                if not found:
-                    answer.update(gaps=[], note="PoB shows none of these gaps: " + ", ".join(wanted))
-                    return answer
+                if game:
+                    answer["spirit"] = dict(game, note="the spirit gap is judged by the game's number; every other "
+                                                       "number is PoB's own")
+                if legacy:
+                    answer["spirit_warning"] = _ENDURING_LEGACY + (
+                        "" if spirit_free is not None else " Give spirit_free, the free Spirit the game shows, to "
+                                                           "have the gap judged by the game.")
+                crowded = None
+                if "gem_groups" in asked and drops.groups:
+                    try:
+                        crowded = _gem_group_gap(drops, wi.gem_groups())
+                    except common.PoBCalcError as exc:
+                        answer.setdefault("not_reported", []).append("gem_groups")
+                        answer["gem_groups_note"] = (f"the running bridge cannot check the gem group limit ({exc}); "
+                                                     "restart Path of Building (pob2-mcp restart)")
+                if not found and not crowded:
+                    answer.update(gaps=[], note="no gap found among: " + ", ".join(asked) if spirit_free is not None
+                                  else "PoB shows none of these gaps: " + ", ".join(asked))
+                    return common._clean(answer)
                 rows: Dict[str, Dict[str, Any]] = {}
                 for g in found:
                     kind = kinds[g]
@@ -361,6 +545,8 @@ def fix_gaps(gaps: Optional[List[str]] = None, max_path_cost: int = 3, passives:
                                "stats": {s: base[s] for s in kind["stats"]},
                                "modifier": _gap_solve(_solve(wi, kind["modifier"], kind["meets"],
                                                              MAX_SOLVE_AMOUNT // 10, verify), kind["stats"], base)}
+                if "spirit" in rows:
+                    rows["spirit"].update(_spirit_drops(drops, kinds["spirit"]["meets"]))
                 together = []
                 for label, members, lever in (
                         ("elemental", [g for g in found if kinds[g].get("element")],
@@ -372,9 +558,9 @@ def fix_gaps(gaps: Optional[List[str]] = None, max_path_cost: int = 3, passives:
                         keep = [s for m in members for s in kinds[m]["stats"]]
                         together.append({"gaps": members, "modifier": _gap_solve(
                             _solve(wi, lever, meets_all, MAX_SOLVE_AMOUNT // 10, verify), keep, base)})
-                if max_path_cost and passives > 0:
+                if found and max_path_cost and passives > 0:
                     _gap_passives(bridge, wi, kinds, found, rows, fast_base, max_path_cost, passives, verify)
-        answer["gaps"] = list(rows.values())
+        answer["gaps"] = list(rows.values()) + ([crowded] if crowded else [])
         if together:
             answer["together"] = together
         answer["note"] = ("a modifier amount is what an item, rune or other source must add (find_mods lists "

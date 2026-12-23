@@ -12,7 +12,7 @@
 --           disable | quit | lib_list | lib_open | lib_new | lib_save_as |
 --           lib_move | lib_delete | lib_new_folder | lib_delete_folder |
 --           look_* / code_* (lua/lookup.lua) | char_* (lua/character.lua) |
---           wi_links | wi_steps | lvl_check | party_export (lua/plan.lua)
+--           wi_links | wi_steps | wi_gem_groups | lvl_check | party_export (lua/plan.lua)
 --
 -- Loaded by the hook `pob2-mcp inject` adds to Modules/Main.lua:
 --   pcall(dofile, "C:/.../lua/bridge.lua")
@@ -1684,8 +1684,8 @@ end
 
 -- More commands live next to this file: lua/lookup.lua (look_*, code_*: game
 -- data and build codes), lua/character.lua (char_*: PoB's character import) and
--- lua/plan.lua (wi_links, wi_steps, lvl_check, party_export: leveling plans and
--- party play), which uses the what-if helpers below.
+-- lua/plan.lua (wi_links, wi_steps, wi_gem_groups, lvl_check, party_export: leveling
+-- plans, the gem group limit and party play), which uses the what-if helpers below.
 M.shared = { session = wiSession, pick = pickFields, restore = restoreVisible, buildMode = buildMode,
              hidden = hiddenBuild, calculator = wiCalculator, gemLevel = wiGemLevel, fullCalc = wiFullCalc }
 do
