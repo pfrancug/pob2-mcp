@@ -2,7 +2,7 @@
 
 PoB does every calculation; this package drives it through the bridge
 (:mod:`pob2_mcp.live`, :mod:`pob2_mcp.pob_calc`), controls it (:mod:`pob2_mcp.control`)
-and exposes all of that as MCP tools (:mod:`pob2_mcp.server`).
+and exposes all of that as MCP tools (:mod:`pob2_mcp.tools`).
 
 The file layer reads and edits build XML without PoB::
 

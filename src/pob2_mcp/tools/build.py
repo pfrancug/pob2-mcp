@@ -1,0 +1,455 @@
+"""Build tools: read, edit and save the open build, sets, Configuration, build codes and
+character import."""
+
+from __future__ import annotations
+
+from typing import Any, Dict, List, Optional
+
+from .. import live_gems, undo
+from ..api import Build
+from ..live import LiveSession
+from . import changes as changes_tools, common
+from .common import mcp
+
+
+@mcp.tool()
+def get_build() -> Dict[str, Any]:
+    """The open build: file, name, class, ascendancy, level, unsaved changes, skill groups and item slots."""
+    def run() -> Dict[str, Any]:
+        with LiveSession() as session:
+            info = session.info()
+            build = Build.loads(session.read_xml())
+        items = {}
+        for slot, item_id in build.items.slots().items():
+            item = build.items.get_item(slot) if item_id not in ("0", "") else None
+            if item is not None:
+                items[slot] = " / ".join(
+                    x for x in (getattr(item, "name", None), getattr(item, "base_type", None)) if x)
+        out = {"info": info.raw, "skills": live_gems.read_skill_groups(build),
+               "items": items, "passive_nodes": len(build.tree.nodes())}
+        sets: Dict[str, List[int]] = {}
+        for node, number in sorted(build.tree.weapon_sets().items()):
+            sets.setdefault(str(number), []).append(node)
+        if sets:
+            out["weapon_set_passives"] = sets
+        return out
+    return common._safe(run)
+
+
+@mcp.tool()
+def get_build_xml() -> Dict[str, Any]:
+    """The open build as the XML PoB would save."""
+    return common._safe(lambda: {"xml": common._open_xml()})
+
+
+@mcp.tool()
+def get_item(slot: str) -> Dict[str, Any]:
+    """The full item text in a slot of the open build (e.g. "Helmet", "Weapon 1", "Ring 2")."""
+    def run() -> Dict[str, Any]:
+        item = Build.loads(common._open_xml()).items.get_item(slot)
+        return {"slot": slot, "text": common._item_text(item.raw_text) if item else None}
+    return common._safe(run)
+
+
+@mcp.tool()
+def get_stats(fields: Optional[List[str]] = None, xml: str = "", skills: bool = True) -> Dict[str, Any]:
+    """PoB's numbers for the open build (or for build XML you pass).
+
+    fields: keys of PoB's output (e.g. ["TotalDPS", "Life"]); default is a headline
+    set; ["*"] returns everything.
+    skills: also return each skill group's own numbers (damage, speed, hit chance, cost)
+    under "skills", so a build with several attacks shows what each one does.
+    """
+    return common._safe(lambda: {"source": "Path of Building",
+                                 **common._calc(xml or common._open_xml(), fields, skills)})
+
+
+@mcp.tool()
+def edit_build(changes: List[Dict[str, Any]], save: bool = False) -> Dict[str, Any]:
+    """Apply changes to the open build in PoB, then return PoB's new numbers.
+
+    Each change is one of:
+      {"type": "item", "slot": "Helmet", "text": "<full item text>"}
+      {"type": "equip", "slot": "Ring 2", "item_id": 7}: wear an item the build already
+          stores, by its id (optimize_build gives it); the item that was in the slot stays stored
+      {"type": "remove_item", "slot": "Ring 2"}
+      {"type": "level", "value": 90}
+      {"type": "allocate" | "deallocate", "nodes": [12345, ...]}
+      {"type": "allocate", "nodes": [...], "weapon_set": 1}: take passives into weapon set
+          1-3 (PoB's weapon-set points; they count only while that set is in use). PoB keeps
+          ascendancy passives, keystones and jewel sockets in the main tree; the Master at
+          Arms passives that only work in a weapon set need weapon_set
+      {"type": "weapon_set", "nodes": [...], "weapon_set": 2}: move allocated passives to
+          another weapon set, or back to the main tree with 0
+      {"type": "quest_rewards"}: take every quest reward passive with a single reward
+          (free, standing alone on the tree); pick-one rewards come back in `choose_next`
+      {"type": "choose", "nodes": {"22820": "Kabala Clan Relic"}}: take a pick-one passive
+          (quest rewards such as Clan Relics or the Tattoos) with that option, by its name,
+          effect id or a word of its stats (build_warnings lists the options)
+      {"type": "attributes", "nodes": {"12345": "Dexterity"}}: the attribute an
+          Attribute passive gives (Strength, Dexterity or Intelligence)
+      {"type": "config", "name": "enemyLevel", "value": 84}
+      {"type": "add_gem", "group": 1, "name": "Martial Tempo", "level": 20, "quality": 0}
+      {"type": "replace_gem", "group": 1, "index": 2, "name": "...", "level": 20}
+      {"type": "remove_gem", "group": 1, "index": 3}
+      {"type": "main_group", "group": 2}
+    Groups and indexes are 1-based (see get_build). save=true also writes the file.
+    """
+    return common._safe(lambda: _edit_live(changes, save))
+
+
+def _edit_live(changes: List[Dict[str, Any]], save: bool = False) -> Dict[str, Any]:
+    """Apply a change list to the open build in PoB, with an undo step and PoB's before/after."""
+    common._guard()
+    with LiveSession() as session:
+        original = session.read_xml()
+        before = common._calc(original)["stats"]
+        build = Build.loads(original)
+        applied = changes_tools._apply_changes(build, changes, session.bridge)
+        info = session.info()
+        try:
+            pushed = session.push(build, save=save)
+        except Exception:
+            _rollback(session, original)
+            raise
+        snapshot = undo.push(original, file=info.file, name=info.name, changes=applied)
+        after = common._calc(session.read_xml())["stats"]
+    return {"applied": applied, "saved": bool(pushed.saved), "notes": pushed.notes,
+            "undo": f"undo_edit restores the build as it was (step {snapshot})",
+            "stats": common._delta(before, after)}
+
+
+def _rollback(session: LiveSession, original: str) -> None:
+    """Put the build back after a failed push, so a half-applied edit never stays."""
+    try:
+        session.push(Build.loads(original), save=False, verify=False)
+    except Exception:  # noqa: BLE001 - the original error is the one to report
+        pass
+
+
+def _apply_winner(answer: Dict[str, Any], apply: int) -> None:
+    """optimize_*'s `apply`: put result number `apply` into the open build (not saved) and
+    add PoB's before/after and the undo step to the answer."""
+    if not apply:
+        return
+    results = answer.get("results") or []
+    if not results:
+        answer["applied"] = {"error": "nothing was applied: the search found no change that helps"}
+        return
+    if not 1 <= apply <= len(results):
+        answer["applied"] = {"error": f"nothing was applied: apply is a rank from 1 to {len(results)}"}
+        return
+    result = _edit_live(results[apply - 1]["changes"], save=False)
+    result["rank"] = apply
+    answer["applied"] = result
+
+
+@mcp.tool()
+def undo_edit() -> Dict[str, Any]:
+    """Undo the last edit_build / set_config on the open build (several steps are kept).
+
+    Restores the build as it was before that edit, in PoB; not written to disk.
+    Refuses if a different build is open now.
+    """
+    def run() -> Dict[str, Any]:
+        step = undo.peek()
+        if step is None:
+            return {"error": "nothing to undo"}
+        common._guard()
+        with LiveSession() as session:
+            info = session.info()
+            if (info.file or None) != (step.get("file") or None):
+                return {"error": f"the last edit was made to {step.get('name') or 'another build'}, "
+                                 f"but {info.name or 'a different build'} is open now; open that build first"}
+            current = session.read_xml()
+            before = common._calc(current)["stats"]
+            session.push(Build.loads(step["xml"]), save=False)
+            undo.pop()
+            after = common._calc(session.read_xml())["stats"]
+        return {"undone": step.get("changes"), "steps_left": undo.count(), "stats": common._delta(before, after)}
+    return common._safe(run)
+
+
+@mcp.tool()
+def save_build() -> Dict[str, Any]:
+    """Write the open build to its file (PoB's own save; a backup copy is kept)."""
+    def run() -> Dict[str, Any]:
+        common._guard()
+        with LiveSession() as session:
+            return session.save()
+    return common._safe(run)
+
+
+def _http(url: str, data: Optional[bytes] = None) -> str:
+    import urllib.request
+
+    request = urllib.request.Request(url, data=data, headers={"User-Agent": "pob2-mcp"})
+    if data is not None:
+        request.add_header("Content-Type", "application/x-www-form-urlencoded")
+    import urllib.error
+
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310 - https sites from PoB's list
+            return response.read().decode("utf-8", errors="replace").strip()
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            raise ValueError(f"the site has no build at {url} (it may have been removed or the link is wrong)") from exc
+        raise ValueError(f"the site answered {exc.code} {exc.reason} for {url}") from exc
+    except urllib.error.URLError as exc:
+        raise ValueError(f"could not reach {url}: {exc.reason}") from exc
+
+
+def _code_from(code_or_link: str) -> str:
+    text = code_or_link.strip()
+    if not text.lower().startswith(("http://", "https://")):
+        return text
+    site = common._request("code_site", link=text)
+    if not site.get("download_url"):
+        raise ValueError("Path of Building does not know that site; it reads links from: "
+                         + ", ".join(site.get("sites") or []))
+    return _http(site["download_url"])
+
+
+@mcp.tool()
+def export_build_code(path: str = "") -> Dict[str, Any]:
+    """The build code (as PoB's Import/Export tab makes it) for the open build, or for a
+    saved build given its path in PoB's build folder. Paste it into PoB or a build site."""
+    def run() -> Dict[str, Any]:
+        if path:
+            return {"path": path, **common._request("code_encode", xml=common._library_file(path))}
+        return common._request("code_encode")
+    return common._safe(run)
+
+
+@mcp.tool()
+def import_build(code_or_link: str, name: str = "Imported build", save_as: str = "",
+                 discard_unsaved: bool = False) -> Dict[str, Any]:
+    """Open a build from a build code or a link from a build site PoB knows (pobb.in,
+    poe.ninja, Maxroll, pob.codes, poe2db, pastebin, ...). It opens as a new build in PoB;
+    save_as also saves it into PoB's build folder (e.g. "guides/Ice Shot")."""
+    def run() -> Dict[str, Any]:
+        code = _code_from(code_or_link)
+        xml = common._request("code_decode", code=code)["xml"]
+        opened = common._request("lib_new", name=name, xml=xml, discard=discard_unsaved)
+        result: Dict[str, Any] = {"opened": opened}
+        if save_as:
+            result["saved"] = common._request("lib_save_as", path=save_as)
+        with common.Bridge() as bridge:
+            result["build"] = {k: v for k, v in bridge.info().items() if k in ("name", "class", "ascendancy", "level")}
+        return result
+    return common._safe(run)
+
+
+@mcp.tool()
+def share_build(site: str = "pobb.in", confirm: bool = False) -> Dict[str, Any]:
+    """Upload the open build to a build site and return its public link (as PoB's
+    Export does). Anyone with the link can see the build: ask the user, then pass confirm=true."""
+    if not confirm:
+        return {"error": "not uploaded: the link is public; ask the user, then pass confirm=true"}
+
+    def run() -> Dict[str, Any]:
+        target = common._request("code_site", label=site)
+        if not target.get("post_url"):
+            raise ValueError(f"PoB has no upload address for {site}")
+        code = common._request("code_encode")["code"]
+        reply = _http(target["post_url"], data=(target.get("post_fields") or "").encode() + code.encode())
+        return {"site": target["label"], "link": (target.get("code_out") or "") + reply}
+    return common._safe(run)
+
+
+def _wait_import_tab(done, timeout: float = 45.0) -> Dict[str, Any]:
+    """Poll PoB's Import tab until done(status) is true; PoB works in the background."""
+    import time
+
+    deadline = time.monotonic() + timeout
+    status = common._request("char_status")
+    while not done(status):
+        if time.monotonic() > deadline:
+            raise RuntimeError(f"Path of Building did not finish in time: {status.get('status')}")
+        time.sleep(0.4)
+        status = common._request("char_status")
+    return status
+
+
+def _wait_out_rate_limit(status: Dict[str, Any]) -> bool:
+    """The game's API limits how often PoB may ask; PoB says how long to wait."""
+    import re
+    import time
+
+    match = re.search(r"try again in (\d+) seconds", str(status.get("status") or ""))
+    if not match:
+        return False
+    time.sleep(min(int(match.group(1)), 60) + 1)
+    return True
+
+
+def _character_list() -> Dict[str, Any]:
+    status = _wait_import_tab(lambda st: st["mode"] not in ("AUTHENTICATION",) or not st["logged_in"], 10)
+    if not status["logged_in"]:
+        raise RuntimeError("not logged in to the Path of Exile API: call character_login, let the user log in "
+                           "on pathofexile.com in the browser, then try again")
+    for _attempt in range(3):
+        if status["mode"] == "SELECTCHAR":
+            break
+        common._request("char_list")
+        status = _wait_import_tab(lambda st: not st["busy"] and st["mode"] != "DOWNLOADCHARLIST")
+        _wait_out_rate_limit(status)
+    if status["mode"] != "SELECTCHAR":
+        raise RuntimeError(f"Path of Building could not get the character list: {status.get('status')}")
+    return status
+
+
+@mcp.tool()
+def character_login() -> Dict[str, Any]:
+    """Log Path of Building in to the Path of Exile API (needed once for character import;
+    PoB keeps the login). Opens pathofexile.com in the user's browser: the user must log
+    in there and allow Path of Building. Then call list_characters."""
+    return common._safe(common._request, "char_login")
+
+
+@mcp.tool()
+def list_characters() -> Dict[str, Any]:
+    """The characters on the logged-in Path of Exile account (name, class, level, league),
+    fetched by Path of Building's Import tab."""
+    def run() -> Dict[str, Any]:
+        status = _character_list()
+        return {"characters": status.get("characters", []), "status": status.get("status")}
+    return common._safe(run)
+
+
+@mcp.tool()
+def import_character(name: str, tree: bool = True, items: bool = True, new_build: bool = True,
+                     save_as: str = "", delete_jewels: bool = True, delete_skills: bool = True,
+                     delete_equipment: bool = True, ignore_weapon_swap: bool = False,
+                     discard_unsaved: bool = False) -> Dict[str, Any]:
+    """Import a character from the game, as PoB's Import tab does ("Passive Tree and Jewels",
+    "Items and Skills", the same tick boxes). The quest reward passives come in with the tree.
+
+    new_build=true (default) opens a fresh build named after the character first, so no
+    saved build is touched; false imports into the open build (undo_edit can revert it).
+    save_as saves the result into PoB's build folder (e.g. "imports/MyChar"). Needs
+    character_login once.
+    """
+    def run() -> Dict[str, Any]:
+        common._guard()
+        original = None
+        if new_build:
+            common._request("lib_new", name=name, discard=discard_unsaved)
+        else:
+            with LiveSession() as session:
+                original, info = session.read_xml(), session.info()
+        status = _character_list()
+        names = {c["name"].lower(): c for c in status.get("characters", [])}
+        if name.lower() not in names:
+            raise ValueError(f"no character called {name!r}; the account has: "
+                             + ", ".join(c["name"] for c in status.get("characters", [])))
+        steps = []
+        for part, wanted in (("tree", tree), ("items", items)):
+            if not wanted:
+                continue
+            for _attempt in range(3):
+                started = common._request("char_import", name=name, part=part, delete_jewels=delete_jewels,
+                                   delete_skills=delete_skills, delete_equipment=delete_equipment,
+                                   ignore_weapon_swap=ignore_weapon_swap)
+                finished = _wait_import_tab(lambda st: not st["busy"])
+                if (finished.get("last_import") or {}).get("done") or not _wait_out_rate_limit(finished):
+                    break
+                _character_list()  # a rate-limited import leaves the tab without its list
+            record = finished.get("last_import") or {}
+            if not record.get("done"):
+                raise RuntimeError(f"Path of Building could not import the {part}: {finished.get('status')}")
+            steps.append({"part": part, "character": started.get("character"), "pob_says": finished.get("status")})
+        result: Dict[str, Any] = {"imported": steps, "character": names[name.lower()]}
+        if original is not None:
+            undo.push(original, file=info.file, name=info.name, changes=[{"import_character": name}])
+            result["undo"] = "undo_edit restores the build as it was before the import"
+        if save_as:
+            result["saved"] = common._request("lib_save_as", path=save_as)
+        result["stats"] = common._calc(common._open_xml())["stats"]
+        return result
+    return common._safe(run)
+
+
+@mcp.tool()
+def list_sets() -> Dict[str, Any]:
+    """The open build's passive trees, item sets, skill sets and config sets, and which
+    one is active in each. A tree also shows its class, ascendancy, tree version and the
+    points it uses. `loadouts` are PoB's named loadouts (a tree, item set, skill set and
+    config set that share a name); switch with switch_set."""
+    return common._look("set_list")
+
+
+@mcp.tool()
+def switch_set(tree: str = "", items: str = "", skills: str = "", config: str = "",
+               loadout: str = "") -> Dict[str, Any]:
+    """Make another passive tree, item set, skill set or config set of the open build the
+    active one, as PoB's own dropdowns do, or switch a whole loadout. Give a name (exact,
+    or a part that matches one set) or the id from list_sets. Several can be given at once.
+
+    Returns the lists again and PoB's headline numbers for the build as it is now. The
+    switch changes the open build only; save_build writes it. Switch back the same way.
+    """
+    def run() -> Dict[str, Any]:
+        common._guard()
+        wanted = {key: value for key, value in (("tree", tree), ("items", items), ("skills", skills),
+                                                ("config", config), ("loadout", loadout)) if value != ""}
+        answer = common._request("set_switch", **wanted)
+        answer["stats"] = common._calc(common._open_xml())["stats"]
+        return answer
+    return common._safe(run)
+
+
+@mcp.tool()
+def list_config(query: str = "", relevant_only: bool = True, changed_only: bool = False,
+                limit: int = 60) -> Dict[str, Any]:
+    """The open build's Configuration options as PoB lists them: enemy (boss, level,
+    resistances), charges, conditions ("always moving", "on full life"), ... (quest rewards
+    are passives on the tree since PoB 0.27: build_warnings lists them)
+
+    Each has var (pass it to set_config), label, section, value, default and, for lists,
+    the options. relevant_only keeps what PoB shows for this build; changed_only keeps
+    options that differ from the default.
+    """
+    return common._look("look_config", query=query, relevant_only=relevant_only, changed_only=changed_only, limit=limit)
+
+
+def _config_value(option: Dict[str, Any], value: Any) -> Any:
+    kind = option.get("type")
+    if kind == "check":
+        if isinstance(value, str):
+            if value.lower() not in ("true", "false", "yes", "no", "on", "off", "1", "0"):
+                raise ValueError(f"{option['var']} is a tick box: give true or false")
+            return value.lower() in ("true", "yes", "on", "1")
+        return bool(value)
+    if kind == "list":
+        for entry in option.get("options") or []:
+            if value == entry["value"] or str(value).lower() in (str(entry["value"]).lower(), entry["label"].lower()):
+                return entry["value"]
+        choices = ", ".join(f"{e['label']} ({e['value']})" for e in option.get("options") or [])
+        raise ValueError(f"{option['var']} has no option {value!r}; choose one of: {choices}")
+    if kind in ("count", "integer", "countAllowZero", "float"):
+        number = float(value)
+        return int(number) if number.is_integer() else number
+    return value
+
+
+@mcp.tool()
+def set_config(settings: Dict[str, Any], save: bool = False) -> Dict[str, Any]:
+    """Change Configuration options of the open build, e.g.
+    {"enemyIsBoss": "Uber", "conditionMoving": true, "conditionFullLife": true}.
+
+    Keys are vars from list_config; list options take their value or label. Returns
+    PoB's numbers before and after. Not written to disk unless save=true.
+    """
+    def changes() -> List[Dict[str, Any]]:
+        known = common._request("look_config", vars=list(settings), limit=200)
+        options = {option["var"]: option for option in known.get("options", [])}
+        unknown = [var for var in settings if var not in options]
+        if unknown:
+            raise ValueError(f"PoB has no config option {', '.join(unknown)}; use list_config to find the var")
+        return [{"type": "config", "name": var, "value": _config_value(options[var], value)}
+                for var, value in settings.items()]
+    prepared = common._safe(lambda: {"changes": changes()})
+    if "error" in prepared:
+        return prepared
+    return edit_build(prepared["changes"], save=save)

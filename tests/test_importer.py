@@ -2,7 +2,8 @@
 
 import pytest
 
-from pob2_mcp import importer, server
+from pob2_mcp import importer
+from pob2_mcp.tools import common
 from pob2_mcp.live import BridgeClosedError
 
 XML = '<PathOfBuilding2><Build level="92" className="Witch" ascendClassName="Lich"/></PathOfBuilding2>'
@@ -24,7 +25,7 @@ def pob(tmp_path, monkeypatch):
                 {"kind": "build", "name": "x", "path": "x.xml"}]}
         raise AssertionError(command)
 
-    monkeypatch.setattr(server, "_request", fake)
+    monkeypatch.setattr(common, "_request", fake)
     return tmp_path
 
 
@@ -62,7 +63,7 @@ def test_pob_not_connected(monkeypatch, tmp_path):
     def closed(*a, **k):
         raise BridgeClosedError("closed")
 
-    monkeypatch.setattr(server, "_request", closed)
+    monkeypatch.setattr(common, "_request", closed)
     with pytest.raises(RuntimeError, match="not connected"):
         importer.import_code("abc", "c")
     assert not list(tmp_path.iterdir())

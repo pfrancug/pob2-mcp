@@ -9,7 +9,7 @@ import pytest
 
 from pob2_mcp.api import Build
 from pob2_mcp.objective import Objective
-from pob2_mcp.server import _apply_changes
+from pob2_mcp.tools.changes import _apply_changes
 from pob2_mcp import tree_opt
 
 #        start(1) - 2 - 3 - 4(notable, 50)
@@ -231,12 +231,12 @@ def test_attributes_change_writes_pob_override(minimal_xml):
 
 
 def test_optimize_tree_checks_its_arguments_before_reaching_pob():
-    from pob2_mcp import server
+    from pob2_mcp.tools import optimise as optimise_tools
 
-    assert "candidates" in server.optimize_tree(candidates=9)["error"]
-    assert "max_path_cost" in server.optimize_tree(max_path_cost=0)["error"]
-    assert "unknown passive type" in server.optimize_tree(types=["Wheel"])["error"]
-    assert "goals" in server.optimize_tree(goals={"CombinedDPS": 0})["error"]
+    assert "candidates" in optimise_tools.optimize_tree(candidates=9)["error"]
+    assert "max_path_cost" in optimise_tools.optimize_tree(max_path_cost=0)["error"]
+    assert "unknown passive type" in optimise_tools.optimize_tree(types=["Wheel"])["error"]
+    assert "goals" in optimise_tools.optimize_tree(goals={"CombinedDPS": 0})["error"]
 
 
 def test_unspent_points_uses_character_level():

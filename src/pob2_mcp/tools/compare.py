@@ -1,0 +1,197 @@
+"""Compare tools: changes side by side, many trials, and what differs between two builds."""
+
+from __future__ import annotations
+
+from typing import Any, Dict, List, Optional, Tuple
+
+from ..api import Build
+from ..build_diff import describe_diff
+from ..objective import Objective
+from . import changes as changes_tools, common, evaluate as evaluate_tools
+from .common import mcp
+
+
+@mcp.tool()
+def compare_changes(changes: List[Dict[str, Any]], fields: Optional[List[str]] = None) -> Dict[str, Any]:
+    """What-if: PoB's numbers for the open build before and after `changes` (same shapes as edit_build).
+
+    The open build is not changed; PoB calculates a hidden copy.
+    """
+    def run() -> Dict[str, Any]:
+        with common.Bridge() as bridge:
+            xml = bridge.read()
+            build = Build.loads(xml)
+            applied = changes_tools._apply_changes(build, changes, bridge)
+        before = common._calc(xml, fields)["stats"]
+        after = common._calc(build.to_xml(), fields)["stats"]
+        return {"source": "Path of Building", "applied": applied, "stats": common._delta(before, after)}
+    return common._safe(run)
+
+
+@mcp.tool()
+def compare_options(options: Dict[str, List[Dict[str, Any]]], fields: Optional[List[str]] = None,
+                    sort_by: str = "") -> Dict[str, Any]:
+    """Try several alternatives at once: {"option name": [changes...], ...} (shapes as edit_build).
+
+    PoB calculates each on a hidden copy of the open build; nothing is changed. Returns
+    the current numbers and each option's numbers and difference, best first when
+    sort_by names a stat (e.g. "CombinedDPS", "Life").
+    """
+    def run() -> Dict[str, Any]:
+        with common.Bridge() as bridge:
+            xml = bridge.read()
+            variants = {}
+            for name, changes in options.items():
+                build = Build.loads(xml)
+                variants[name] = (changes_tools._apply_changes(build, changes, bridge), build.to_xml())
+        current = common._calc(xml, fields)["stats"]
+        results = []
+        for name, (applied, variant_xml) in variants.items():
+            stats = common._calc(variant_xml, fields)["stats"]
+            results.append({"option": name, "applied": applied, "stats": common._delta(current, stats)})
+        if sort_by:
+            def key(row: Dict[str, Any]) -> float:
+                value = row["stats"].get(sort_by, {}).get("after")
+                return value if isinstance(value, (int, float)) else float("-inf")
+            results.sort(key=key, reverse=True)
+        return {"source": "Path of Building", "current": current, "options": results}
+    return common._safe(run)
+
+
+@mcp.tool()
+def evaluate_many(trials: List[Dict[str, Any]], fields: Optional[List[str]] = None,
+                  config: Optional[Dict[str, Any]] = None, sort_by: str = "",
+                  limit: int = 0, verify: int = 0, goals: Optional[Dict[str, float]] = None,
+                  limits: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+    """Try many independent changes to the open build at once with PoB's fast calculator
+    (the one behind its node power and gem sorting): about 5 ms per passive, 9 ms per gem
+    swap. The open build is not changed; nothing is saved.
+
+    Each trial is measured on its own against the build as it is now. Keys (all optional
+    except that a trial must change something):
+      name         label echoed back
+      allocate     passive node ids to add (see find_passives / passive_path)
+      weapon_set   1-3: the allocate passives go into that weapon set (as PoB's tree puts them)
+      deallocate   allocated node ids to remove; passives that would lose their connection
+                   to the tree go too and are listed in `orphaned`. A node that is not
+                   allocated is refused
+      attributes   {"node id": "Strength"|"Dexterity"|"Intelligence"} for an added Attribute
+                   node (otherwise PoB's own default, Strength)
+      gems         [{"group": 1, "slot": 2, "gem": "Spark", "level": 18}]: put the gem in that
+                   socket group slot (1-based; one past the end adds; "gem": null removes)
+      new_groups   [["Spark", "Added Cold Damage"]]: add socket groups; later trials in the
+                   same list address them as the next group number
+      item         {"slot": "Helmet", "text": "<item text>"}: replace the item in that slot
+      remove_item  "Helmet": empty that item slot (equipment or jewel socket)
+      anoint       "Notable name" or node id, or {"node": ..., "slot": "Amulet"}: anoint the
+                   item in that slot (default Amulet) with the notable, replacing its anoint
+      mods         ["+100 to maximum Life"]: add these modifier lines, as PoB's
+                   Configuration tab "Custom Modifiers" does (a line PoB does not
+                   understand is refused)
+    `fields` are PoB stat names (default: the get_stats headline list). `config` is
+    {"var": value} Configuration options for the measurement only (e.g. {"enemyIsBoss":
+    "None"}), checked like set_config. `sort_by` orders trials best first by that stat (PoB's value, so a trial that
+    leaves it unchanged ranks by base);
+    `limit` keeps the first N after sorting (0 = all, at most 1000 trials per call).
+    `verify` re-checks the first N trials (best first with sort_by) with PoB's full
+    calculation on a fresh copy of the build, about 0.5 s each (0 = off, at most 25).
+    `goals` ranks by several stats at once instead of sort_by: {"CombinedDPS": 1,
+    "TotalEHP": 0.5} scores each trial as the sum of each stat's percent change times its
+    weight (negative weight: less is better); rows get `score`, best first.
+    `limits` are conditions a trial must keep, each one of
+      {"stat": "Life", "at_least": 4000}      (or "at_most"; the bound may be a stat name)
+      {"stat": "TotalEHP", "max_drop_percent": 5}   (or "max_drop": an amount)
+      {"capped": "elemental"}                 resistances at their cap ("all" adds chaos,
+                                              or a list such as ["Fire", "Cold"])
+    Rows get `meets_limits` and, when false, `breaks`; sorted rows that break a limit come
+    last. A limit the build already breaks only asks that a trial does not make it worse.
+
+    Returns the current numbers (`base`) and, per trial, only the stats that differ from base
+    (`change`: after and change). A trial PoB cannot calculate has `ok: false` and the reason.
+    Trials on identical passives share one result (`same_as`). A re-checked trial has
+    `verified` (`matches`, and when they differ the full numbers and their `change`), and
+    `verification` sums it up.
+    """
+    def run() -> Dict[str, Any]:
+        if sort_by and goals:
+            raise ValueError("give sort_by (one stat) or goals (several), not both")
+        objective = Objective.parse(sort_by or None, goals, limits)
+
+        def score(i: int, stats: Dict[str, Any], base: Dict[str, Any]) -> Optional[float]:
+            if objective.limits and objective.breaks(stats, base):
+                return None
+            if goals:
+                return objective.score(stats, base)
+            if sort_by:
+                value = stats.get(sort_by)
+                return value if isinstance(value, (int, float)) else None
+            return -i
+        answer = evaluate_tools._evaluate(trials, fields, config, verify=verify, score=score, objective=objective)
+        rows = answer.pop("rows")
+        for row in rows:
+            row.pop("stats", None)
+        if sort_by or goals:
+            def key(row: Dict[str, Any]) -> Tuple[bool, float]:
+                if not row.get("ok"):
+                    return (False, float("-inf"))
+                if goals:
+                    value = row.get("score")
+                else:
+                    value = row.get("change", {}).get(sort_by, {}).get("after", answer["base"].get(sort_by))
+                return (row.get("meets_limits", True),
+                        value if isinstance(value, (int, float)) else float("-inf"))
+            rows.sort(key=key, reverse=True)
+        if limit and limit > 0:
+            rows = rows[:limit]
+        return {**answer, "results": rows}
+    return common._safe(run)
+
+
+def _passive_names() -> Dict[int, Dict[str, Any]]:
+    """Node id -> name and type from PoB's tree; empty when PoB cannot say."""
+    try:
+        reply = common._request("look_passives", limit=5000, rank=True)
+        return {int(n["id"]): n for n in reply.get("passives", [])}
+    except Exception:  # noqa: BLE001 - names are a nicety, the ids still stand
+        return {}
+
+
+def _differences(xml_a: str, xml_b: str) -> Dict[str, Any]:
+    return describe_diff(Build.loads(xml_a), Build.loads(xml_b), _passive_names())
+
+
+def _build_xml(ref: str) -> str:
+    return common._open_xml() if ref == "open" else common._library_file(ref)
+
+
+@mcp.tool()
+def diff_builds(a: str, b: str = "open") -> Dict[str, Any]:
+    """What differs between two builds, in plain terms: gear, passives, gems, configuration.
+
+    a, b: a path in PoB's build folder, or "open" for the build open in PoB. Nothing is
+    changed. Shows items per slot (name and modifier lines only on one side), allocated
+    passives only in a or only in b (with names), gem differences per socket group, and
+    Configuration differences. For the numbers, use compare_builds.
+    """
+    def run() -> Dict[str, Any]:
+        return {"source": "Path of Building", "a": a, "b": b,
+                **_differences(_build_xml(a), _build_xml(b))}
+    return common._safe(run)
+
+
+@mcp.tool()
+def compare_builds(a: str, b: str = "open", fields: Optional[List[str]] = None,
+                   differences: bool = True) -> Dict[str, Any]:
+    """PoB's numbers for two builds side by side, and what differs between them.
+
+    Each is a path in PoB's build folder, or "open". differences=false leaves out the
+    gear, passive, gem and configuration differences (see diff_builds).
+    """
+    def run() -> Dict[str, Any]:
+        xml_a, xml_b = _build_xml(a), _build_xml(b)
+        first, second = common._calc(xml_a, fields), common._calc(xml_b, fields)
+        out = {"source": "Path of Building", "a": a, "b": b, "stats": common._delta(first["stats"], second["stats"])}
+        if differences:
+            out["differences"] = _differences(xml_a, xml_b)
+        return out
+    return common._safe(run)

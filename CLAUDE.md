@@ -73,9 +73,15 @@ Targets Path of Building for Path of Exile 2 ("Path of Building 2", 0.27+) and P
 * **Plugin** (`lua/plugin/main.lua`): the "pob2-mcp" button in PoB's build tab (status,
   on/off, build summary).
 * **Python** (`src/pob2_mcp`):
-  * Server and app: `server.py` MCP tools (`analyze_build` composes `build_warnings`,
-    `fix_gaps`, `rank_items`, `rank_allocated` and `evaluate_scenarios`); `prompts.py` MCP
-    prompts; `cli.py` + `core_cli.py` the command line; `app.py` the window (tkinter, closes
+  * MCP tools: `tools/`, one module per docs page (`setup`, `build`, `compare`,
+    `rankings`, `optimise`, `game_data`); the compare group also has `solve` (`solve_for`,
+    `fix_gaps`) and `checks` (`analyze_build` composes `build_warnings`, `fix_gaps`,
+    `rank_items`, `rank_allocated` and `evaluate_scenarios`). Shared parts: `common` (the
+    `mcp` object, instructions, bridge request, `_safe`), `changes` (applying `edit_build`
+    changes), `evaluate` (trials with the fast calculator). Call another module's function
+    through the module (`common._request`, `rankings_tools.rank_items`), and use
+    `common.Bridge` / `common.WhatIf`, so tests can replace them in one place.
+  * Server and app: `server.py` starts the MCP server; `prompts.py` MCP prompts; `cli.py` + `core_cli.py` the command line; `app.py` the window (tkinter, closes
     to a pystray tray icon, settings in `.state/app-settings.json`, shows the pob2-mcp,
     installed bridge and running bridge versions); `importer.py` the window's "Import a
     build" box; `agents.py` the HTTP link server (127.0.0.1:49572), "Add to Claude" and the
@@ -121,7 +127,7 @@ Targets Path of Building for Path of Exile 2 ("Path of Building 2", 0.27+) and P
   the hooks.
 * Runtime state is in `.state/` (ignored): the repo's in development, the exe's in
   `%LOCALAPPDATA%\pob2-mcp\.state`.
-* **Adding or changing a tool**: document it on its group page in `docs/tools/`, add it to
+* **Adding or changing a tool**: put it in its group's module in `tools/`, document it on its group page in `docs/tools/`, add it to
   the overview table in `docs/tools.md`, keep the tool count in the README's MCP shield
   right, and add a line under `[Unreleased]` in `CHANGELOG.md`.
 * **Releasing**: set the version in `pyproject.toml` and `src/pob2_mcp/__init__.py`, turn

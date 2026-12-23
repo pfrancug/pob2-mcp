@@ -1,0 +1,306 @@
+"""Check tools: warnings, where a number comes from, scenarios, Configuration audit and the
+one-call analysis."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Dict, List, Optional
+
+from . import build as build_tools, common, rankings as rankings_tools, solve as solve_tools
+from .common import mcp
+
+
+@mcp.tool()
+def build_warnings() -> Dict[str, Any]:
+    """What PoB itself flags about the open build: the lines of its red "Warnings" badge
+    (a Strength, Dexterity or Intelligence requirement you do not meet, too many passive
+    or ascendancy points, an unreserved Life, Mana or Spirit pool below zero, damage over
+    the game's limit, jewel or socket limits, ...), plus PoB's own numbers for each
+    resistance (value, how much is missing to the cap, how much is over it) and for each
+    reservation pool (total, unreserved, reserved).
+
+    `quest_rewards` lists PoB's quest reward passives (free passives standing alone on the
+    tree; PoB 0.27 moved quest rewards there from the Configuration tab) with whether each
+    is taken and, for pick-one rewards, the options and the one chosen.
+
+    `attention` lists the resistances below their cap, the pools with nothing unreserved
+    and quest reward passives not taken, so the problems are easy to spot. The open build
+    is not changed.
+    """
+    def run() -> Dict[str, Any]:
+        answer = common._request("look_warnings")
+        attention = []
+        for res in answer.get("resists", []):
+            if (res.get("missing") or 0) > 0:
+                attention.append(f"{res['type']} resistance is {res['value']}%, {res['missing']}% below its cap")
+        for pool in answer.get("reservation", []):
+            if pool["unreserved"] < 0:
+                attention.append(f"{pool['pool']} is over-reserved (unreserved {pool['unreserved']})")
+            elif pool["total"] and pool["unreserved"] == 0:
+                attention.append(f"{pool['pool']} is fully reserved")
+        rewards = answer.get("quest_rewards") or []
+        missing = [r["name"] for r in rewards if not r.get("allocated")]
+        unchosen = [r["name"] for r in rewards if r.get("allocated") and r.get("options") and not r.get("chosen")]
+        if missing:
+            attention.append(f"{len(missing)} of {len(rewards)} quest reward passives are not taken: "
+                             + ", ".join(missing) + " (edit_build {\"type\": \"quest_rewards\"} and "
+                             "\"choose\" take them; a character still in the campaign may not have them yet)")
+        if unchosen:
+            attention.append("quest reward passives taken without choosing an option give nothing: "
+                             + ", ".join(unchosen) + " (edit_build \"choose\")")
+        answer["attention"] = attention
+        answer["source"] = "Path of Building"
+        return answer
+    return common._safe(run)
+
+
+@mcp.tool()
+def explain_stat(stat: str = "", minion: bool = False, limit: int = 6, max_rows: int = 40) -> Dict[str, Any]:
+    """How PoB arrived at a number: the rows of PoB's Calcs tab that show the stat, each
+    with the value PoB displays there and the breakdown PoB pops up when you hover the
+    row: its formula lines (e.g. "5 (base) x 1.18 (increased/reduced) = 5.90%"), its
+    per-source tables, and the modifiers with their value, notes and where each comes
+    from (item name, passive, gem, base, ...). Use it to answer "why is X this number"
+    and "where does X come from".
+
+    `stat` is a PoB stat name as get_stats returns it (Life, FireResist, CritChance,
+    TotalDPS, AverageDamage, ...); rows that show that stat or read its modifiers come
+    first. Plain words ("crit chance", "fire resist") match the Calcs tab's row labels
+    instead. Without a match (or with no `stat`) `available` lists the rows the Calcs tab
+    shows, with the stat names each one uses. `minion` explains the minion's numbers.
+    `limit` caps the rows, `max_rows` the lines of each table (`total_rows` gives the full
+    count).
+
+    The Calcs tab explains the skill selected in that tab (`calcs_skill`), which can
+    differ from the main skill of the sidebar (`main_skill`). The build is not changed.
+    """
+    def run() -> Dict[str, Any]:
+        answer = common._request("look_breakdown", stat=stat, minion=minion, limit=limit, max_rows=max_rows)
+        answer["source"] = "Path of Building"
+        if answer.get("calcs_skill") and answer.get("main_skill") and answer["calcs_skill"] != answer["main_skill"]:
+            answer["note"] = (f"PoB's Calcs tab shows {answer['calcs_skill']}, the sidebar's main skill is "
+                              f"{answer['main_skill']}; skill numbers here are for {answer['calcs_skill']}")
+        if not answer.get("rows"):
+            answer["note"] = (f"PoB's Calcs tab shows no row for {stat!r}; " if stat else "") + \
+                "pick a row from `available` and pass one of its stat names"
+        return common._clean(answer)
+    return common._safe(run)
+
+
+#: PoB's own enemy presets of the Configuration tab (the "Is the enemy a Boss?" list)
+SCENARIOS = {
+    "mapping": {"enemyIsBoss": "None"},
+    "boss": {"enemyIsBoss": "Boss"},
+    "pinnacle": {"enemyIsBoss": "Pinnacle"},
+    "uber": {"enemyIsBoss": "Uber"},
+}
+
+
+@mcp.tool()
+def evaluate_scenarios(scenarios: Optional[Dict[str, Dict[str, Any]]] = None,
+                       fields: Optional[List[str]] = None) -> Dict[str, Any]:
+    """PoB's numbers for the open build against different enemies, side by side. Each
+    scenario is the Configuration options to measure with (checked like set_config);
+    the build and its own configuration are not changed.
+
+    Without `scenarios` it runs PoB's enemy presets: mapping (not a boss), boss,
+    pinnacle and uber. A scenario may be any {"var": value} set, e.g.
+    {"pinnacle, 84": {"enemyIsBoss": "Pinnacle", "enemyLevel": 84}}. `fields` are PoB stat
+    names (default: the get_stats headline list). Returns the stats per scenario, and for
+    each one how it differs from the first.
+    """
+    def run() -> Dict[str, Any]:
+        chosen = scenarios or SCENARIOS
+        keys = list(fields) if fields else list(common.HEADLINE)
+        with common.Bridge(timeout=120.0) as bridge:
+            xml = bridge.read()
+            rows: Dict[str, Any] = {}
+            for name, config in chosen.items():
+                known = common._request("look_config", vars=list(config), limit=200)
+                options = {option["var"]: option for option in known.get("options", [])}
+                unknown = [var for var in config if var not in options]
+                if unknown:
+                    raise ValueError(f"scenario {name!r}: PoB has no config option {', '.join(unknown)}; "
+                                     "use list_config to find the var")
+                settings = {var: build_tools._config_value(options[var], value) for var, value in config.items()}
+                with common.WhatIf(xml, fields=keys, bridge=bridge, config=settings) as wi:
+                    rows[name] = {"config": settings, "stats": common._clean(dict(wi.base))}
+        first = next(iter(rows.values()))["stats"]
+        for index, row in enumerate(rows.values()):
+            if index:
+                row["vs_first"] = {k: {"after": v, "change": v - first[k]} for k, v in row["stats"].items()
+                                   if k in first and v != first[k]}
+        return {"source": "Path of Building", "scenarios": rows}
+    return common._safe(run)
+
+
+@mcp.tool()
+def audit_config(limit: int = 80) -> Dict[str, Any]:
+    """What the open build's Configuration tab assumes: every option that differs from PoB's
+    default (enemy type and level, charges, conditions, ...) with its
+    value and default, grouped by section, so a number is not read without knowing what it
+    was measured against. `enemy` lists the enemy options with the value PoB applies, also
+    those still at their default (`is_default`); options PoB leaves empty are left out. The build is not changed."""
+    def run() -> Dict[str, Any]:
+        changed = common._request("look_config", relevant_only=False, changed_only=True, limit=limit)
+        enemy = common._request("look_config", relevant_only=False, query="enemy", limit=200)
+        sections: Dict[str, List[Dict[str, Any]]] = {}
+        for option in changed.get("options", []):
+            sections.setdefault(option.get("section") or "Other", []).append(
+                {k: option[k] for k in ("var", "label", "value", "default") if k in option})
+        return {"source": "Path of Building", "changed_total": changed.get("total", 0),
+                "changed_by_section": sections,
+                "enemy": [{"var": o["var"], "label": o["label"],
+                           "value": o["value"] if o.get("value") is not None else o.get("default"),
+                           "is_default": o.get("value") is None or o.get("value") == o.get("default")}
+                          for o in enemy.get("options", []) if (o.get("section") or "").startswith("Enemy")
+                          and (o.get("value") is not None or o.get("default") is not None)]}
+    return common._safe(run)
+
+
+def _num(value: Any) -> str:
+    """A PoB number for reading: no trailing zeros, at most 2 decimals."""
+    if not isinstance(value, (int, float)):
+        return str(value)
+    return f"{value:,.2f}".rstrip("0").rstrip(".") if abs(value) < 1000 else f"{value:,.0f}"
+
+
+def _moves(changes: Optional[Dict[str, Any]], skip: str = "", limit: int = 3, sign: int = 1) -> str:
+    """'TotalEHP +115, Life -20': the biggest stat moves PoB reported (`sign` -1 reads a
+    removal as what the removed thing gives)."""
+    rows = [(k, sign * v.get("change")) for k, v in (changes or {}).items()
+            if k != skip and isinstance(v, dict) and isinstance(v.get("change"), (int, float)) and v["change"]]
+    rows.sort(key=lambda r: -abs(r[1]))
+    return ", ".join(f"{k} {'+' if c > 0 else '-'}{_num(abs(c))}" for k, c in rows[:limit])
+
+
+def _advice_gaps(out: Dict[str, Any]) -> List[Dict[str, Any]]:
+    gaps = []
+    for gap in out.get("gaps", []):
+        row: Dict[str, Any] = {"gap": gap["gap"], "problem": gap["problem"]}
+        modifier = gap.get("modifier") or {}
+        if modifier.get("reachable") and modifier.get("line"):
+            row["fix_with_gear"] = modifier["line"]
+            moves = _moves(modifier.get("other_changes"))
+            row["why"] = (f"PoB shows this as a problem; closing it with that modifier also moves {moves}"
+                          if moves else "PoB shows this as a problem; closing it moves no other headline stat")
+        else:
+            row["why"] = "PoB shows this as a problem"
+        passives = gap.get("passives") or []
+        if passives:
+            best = passives[0]
+            row["fix_with_passives"] = {"name": best.get("name"), "points": best.get("points"),
+                                        "allocate": best.get("allocate"), "after": best.get("after"),
+                                        "closes": best.get("closes")}
+            moves = _moves(best.get("other_changes"))
+            if moves:
+                row["fix_with_passives"]["also_moves"] = moves
+        gaps.append(row)
+    return gaps
+
+
+def _advice_goals(metric: str) -> Dict[str, float]:
+    """What 'weakest' means in the advisor: damage and survivability weigh the same."""
+    return {metric: 1.0, "TotalEHP": 1.0} if metric != "TotalEHP" else {"TotalEHP": 1.0}
+
+
+def _advice_why(row: Dict[str, Any], what: str) -> str:
+    """PoB's own account of a ranked row: what the build loses without it."""
+    loss = _moves(row.get("without"), sign=1)
+    behind = len(row.get("also_removed") or [])
+    tail = f" (with the {behind} passives behind it)" if behind else ""
+    if loss:
+        return f"PoB: without {what}{tail} the build changes by {loss}"
+    return f"PoB: removing {what}{tail} changes none of the reported stats"
+
+
+def _advice_items(top: int, metric: str, config: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    goals = _advice_goals(metric)
+    ranked = rankings_tools.rank_items(config=config, verify=0, goals=goals)
+    if "error" in ranked:
+        return ranked
+    weakest = [r["slot"] for r in ranked.get("results", [])[::-1][:top]]
+    if not weakest:
+        return {"weakest": []}
+    checked = rankings_tools.rank_items(slots=weakest, config=config, verify=len(weakest), goals=goals)
+    if "error" in checked:
+        return checked
+    rows = []
+    for r in sorted(checked["results"], key=lambda r: r["worth"]):
+        verified = r.get("verified") or {}
+        rows.append({"slot": r["slot"], "item": r.get("item"), "worth": verified.get("worth", r["worth"]),
+                     "why": _advice_why(r, "it"),
+                     "checked_with_full_calculation": bool(verified.get("ok") and verified.get("matches"))})
+    return {"weakest": rows}
+
+
+def _advice_passives(top: int, metric: str, config: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    ranked = rankings_tools.rank_allocated(config=config, limit=top, verify=top, goals=_advice_goals(metric))
+    if "error" in ranked:
+        return ranked
+    rows = []
+    for r in ranked.get("results", []):
+        verified = r.get("verified") or {}
+        row: Dict[str, Any] = {"name": r["name"], "node": r["node"], "type": r["type"], "stats": r.get("stats"),
+                               "worth": verified.get("worth", r["worth"]), "why": _advice_why(r, "it"),
+                               "checked_with_full_calculation": bool(verified.get("ok") and verified.get("matches"))}
+        if r.get("also_removed"):
+            row["also_removed"] = len(r["also_removed"])
+        rows.append(row)
+    return {"least_valuable": rows}
+
+
+@mcp.tool()
+def analyze_build(metric: str = "CombinedDPS", top: int = 3, config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """One-call report on the open build, made only of PoB's own numbers (it runs
+    build_warnings, fix_gaps, rank_items, rank_allocated and evaluate_scenarios and
+    condenses them; nothing is changed or saved):
+
+    * `warnings`: PoB's red-badge lines and what is below its cap or over-reserved.
+    * `gaps`: each problem with what closes it (the smallest modifier an item or rune must
+      add, and the best unallocated passive path), each with `why`.
+    * `weakest_items`: the `top` equipped items worth least, each re-checked with PoB's full
+      calculation, with `why` (what the build loses without it).
+    * `wasted_passives`: the `top` allocated passives worth least, with `why`; one that
+      changes none of PoB's stats is a wasted point. `worth` for both is the weighted percent
+      score of `metric` and TotalEHP lost without the thing (equal weights).
+    * `scenarios`: `metric` and TotalEHP against PoB's mapping, boss, pinnacle and uber enemies.
+
+    A part PoB could not answer shows under `could_not_answer` with the reason. About 20 to 40 s.
+    Apply a fix with edit_build; measure alternatives with compare_options or optimize_build.
+    """
+    def run() -> Dict[str, Any]:
+        if top < 1:
+            raise ValueError("top is 1 or more")
+        started = datetime.now()
+        answer: Dict[str, Any] = {"source": "Path of Building", "metric": metric}
+        failed: Dict[str, str] = {}
+
+        def part(name: str, call, build) -> None:
+            try:
+                reply = call()
+            except Exception as exc:  # noqa: BLE001 - one part failing must not drop the others
+                failed[name] = f"{type(exc).__name__}: {exc}"
+                return
+            if isinstance(reply, dict) and "error" in reply:
+                failed[name] = reply["error"]
+                return
+            answer.update(build(reply))
+
+        part("warnings", build_warnings, lambda r: {"warnings": {
+            "pob_lines": r.get("warnings", []), "attention": r.get("attention", [])}})
+        part("gaps", lambda: solve_tools.fix_gaps(config=config), lambda r: {"gaps": _advice_gaps(r)})
+        part("weakest_items", lambda: _advice_items(top, metric, config), lambda r: {
+            "weakest_items": r["weakest"]})
+        part("wasted_passives", lambda: _advice_passives(top, metric, config),
+             lambda r: {"wasted_passives": r["least_valuable"]})
+
+        def scenarios(reply: Dict[str, Any]) -> Dict[str, Any]:
+            return {"scenarios": {name: {k: row["stats"][k] for k in (metric, "TotalEHP") if k in row["stats"]}
+                                  for name, row in reply["scenarios"].items()}}
+        part("scenarios", lambda: evaluate_scenarios(fields=list(dict.fromkeys([metric, "TotalEHP"]))), scenarios)
+        if failed:
+            answer["could_not_answer"] = failed
+        answer["seconds"] = round((datetime.now() - started).total_seconds(), 1)
+        return answer
+    return common._safe(run)

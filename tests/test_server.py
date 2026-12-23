@@ -7,6 +7,17 @@ import asyncio
 import pytest
 
 from pob2_mcp import server
+from pob2_mcp.tools import (
+    build as build_tools,
+    changes as changes_tools,
+    checks as checks_tools,
+    common,
+    compare as compare_tools,
+    evaluate as evaluate_tools,
+    game_data,
+    rankings as rankings_tools,
+    solve as solve_tools,
+)
 
 LOOKUPS = {"find_gems", "gem_info", "find_uniques", "find_mods", "find_passives", "passive_path",
            "find_routes", "find_spectres", "spectre_info"}
@@ -27,8 +38,8 @@ def test_lookups_send_only_given_arguments(monkeypatch):
         sent.update(command=command, **params)
         return {"total": 0, "gems": []}
 
-    monkeypatch.setattr(server, "_request", fake_request)
-    assert server.find_gems("cold", limit=5) == {"total": 0, "gems": []}
+    monkeypatch.setattr(common, "_request", fake_request)
+    assert game_data.find_gems("cold", limit=5) == {"total": 0, "gems": []}
     assert sent == {"command": "look_gems", "query": "cold", "in_description": False, "limit": 5}
 
 
@@ -39,10 +50,10 @@ def test_spectre_lookups_send_only_given_arguments(monkeypatch):
         sent.append((command, params))
         return {"total": 0, "spectres": []}
 
-    monkeypatch.setattr(server, "_request", fake_request)
-    server.find_spectres("fire", category="Beast", limit=3)
-    server.find_spectres()
-    server.spectre_info("Lightless Abomination")
+    monkeypatch.setattr(common, "_request", fake_request)
+    game_data.find_spectres("fire", category="Beast", limit=3)
+    game_data.find_spectres()
+    game_data.spectre_info("Lightless Abomination")
     assert sent == [
         ("look_spectres", {"query": "fire", "category": "Beast", "limit": 3}),
         ("look_spectres", {"query": "", "limit": 30}),
@@ -56,25 +67,25 @@ def test_bridge_unreachable_is_reported_not_raised(monkeypatch):
     def closed(*_args, **_kwargs):
         raise BridgeClosedError("closed")
 
-    monkeypatch.setattr(server, "_request", closed)
-    assert "not reachable" in server.find_passives("life")["error"]
+    monkeypatch.setattr(common, "_request", closed)
+    assert "not reachable" in game_data.find_passives("life")["error"]
 
 
 def test_config_values_are_checked_against_pob_options():
     import pytest
 
     tick = {"var": "conditionMoving", "type": "check"}
-    assert server._config_value(tick, "yes") is True
-    assert server._config_value(tick, False) is False
+    assert build_tools._config_value(tick, "yes") is True
+    assert build_tools._config_value(tick, False) is False
     with pytest.raises(ValueError):
-        server._config_value(tick, "maybe")
+        build_tools._config_value(tick, "maybe")
     boss = {"var": "enemyIsBoss", "type": "list",
             "options": [{"value": "None", "label": "No"}, {"value": "Uber", "label": "Uber Pinnacle Boss"}]}
-    assert server._config_value(boss, "uber pinnacle boss") == "Uber"
-    assert server._config_value(boss, "Uber") == "Uber"
+    assert build_tools._config_value(boss, "uber pinnacle boss") == "Uber"
+    assert build_tools._config_value(boss, "Uber") == "Uber"
     with pytest.raises(ValueError, match="choose one of"):
-        server._config_value(boss, "banana")
-    assert server._config_value({"var": "x", "type": "count"}, "84") == 84
+        build_tools._config_value(boss, "banana")
+    assert build_tools._config_value({"var": "x", "type": "count"}, "84") == 84
 
 
 def test_undo_steps_are_kept_newest_last(tmp_path, monkeypatch):
@@ -96,9 +107,9 @@ def test_rate_limit_wait_reads_pobs_message(monkeypatch):
 
     slept = []
     monkeypatch.setattr(time, "sleep", lambda s: slept.append(s))
-    assert server._wait_out_rate_limit({"status": "Requests are being sent too fast, try again in 5 seconds."})
+    assert build_tools._wait_out_rate_limit({"status": "Requests are being sent too fast, try again in 5 seconds."})
     assert slept == [6]
-    assert not server._wait_out_rate_limit({"status": "Character list successfully retrieved."})
+    assert not build_tools._wait_out_rate_limit({"status": "Character list successfully retrieved."})
 
 
 def test_character_tools_are_registered():
@@ -167,9 +178,9 @@ def test_evaluate_many_sends_trials_and_reports_only_changes(monkeypatch):
                     {"ok": True, "out": {"Life": 90.0, "TotalDPS": 10.0},
                      "orphaned": [{"id": 4, "name": "Dexterity"}]}]
 
-    monkeypatch.setattr(server, "Bridge", FakeBridge)
-    monkeypatch.setattr(server, "WhatIf", FakeWhatIf)
-    out = server.evaluate_many(
+    monkeypatch.setattr(common, "Bridge", FakeBridge)
+    monkeypatch.setattr(common, "WhatIf", FakeWhatIf)
+    out = compare_tools.evaluate_many(
         [{"name": "a", "allocate": ["5"]}, {"allocate": [9], "attributes": {"9": "int"}},
          {"deallocate": [3]}, {"deallocate": [3], "remove_item": " Helmet "}],
         fields=["Life", "TotalDPS"], sort_by="TotalDPS")
@@ -222,9 +233,9 @@ def test_evaluate_many_verifies_the_best_with_a_full_calculation(monkeypatch):
                     [{"ok": True, "out": {"Life": 100.0, "TotalDPS": 20.0}},   # trial 2: fast said 30
                      {"ok": True, "out": {"Life": 100.0, "TotalDPS": 15.00001}}])  # trial 1 agrees
 
-    monkeypatch.setattr(server, "Bridge", FakeBridge)
-    monkeypatch.setattr(server, "WhatIf", FakeWhatIf)
-    out = server.evaluate_many([{"allocate": [1]}, {"allocate": [2]}, {"allocate": [3]}],
+    monkeypatch.setattr(common, "Bridge", FakeBridge)
+    monkeypatch.setattr(common, "WhatIf", FakeWhatIf)
+    out = compare_tools.evaluate_many([{"allocate": [1]}, {"allocate": [2]}, {"allocate": [3]}],
                                fields=["Life", "TotalDPS"], sort_by="TotalDPS", verify=2)
     assert "error" not in out, out
     assert checked["changes"] == [{"add": [2]}, {"add": [1]}]  # the two best, best first
@@ -235,19 +246,19 @@ def test_evaluate_many_verifies_the_best_with_a_full_calculation(monkeypatch):
     assert second["verified"] == {"ok": True, "matches": True} and "verified" not in third
     assert out["verification"]["checked"] == 2 and out["verification"]["mismatched"] == 1
     assert out["verification"]["base_matches"] is True and "Trust the full numbers" in out["verification"]["note"]
-    assert "0 to 25" in server.evaluate_many([{"allocate": [1]}], verify=26)["error"]
+    assert "0 to 25" in compare_tools.evaluate_many([{"allocate": [1]}], verify=26)["error"]
 
 
 def test_evaluate_many_rejects_bad_trials(monkeypatch):
     fake = _fake_bridge(lambda c, p: {})  # no live PoB needed
     fake.read = lambda self: "<PathOfBuilding2/>"
-    monkeypatch.setattr(server, "Bridge", fake)
-    assert "unknown key" in server.evaluate_many([{"alocate": [1]}])["error"]
-    assert "changes nothing" in server.evaluate_many([{"name": "x"}])["error"]
-    assert "not more than one" in server.evaluate_many([{"remove_item": "Helmet", "anoint": "X"}])["error"]
-    assert "slot name" in server.evaluate_many([{"remove_item": ["Helmet"]}])["error"]
-    assert "at least one" in server.evaluate_many([])["error"]
-    assert "at most" in server.evaluate_many([{"allocate": [1]}] * 1001)["error"]
+    monkeypatch.setattr(common, "Bridge", fake)
+    assert "unknown key" in compare_tools.evaluate_many([{"alocate": [1]}])["error"]
+    assert "changes nothing" in compare_tools.evaluate_many([{"name": "x"}])["error"]
+    assert "not more than one" in compare_tools.evaluate_many([{"remove_item": "Helmet", "anoint": "X"}])["error"]
+    assert "slot name" in compare_tools.evaluate_many([{"remove_item": ["Helmet"]}])["error"]
+    assert "at least one" in compare_tools.evaluate_many([])["error"]
+    assert "at most" in compare_tools.evaluate_many([{"allocate": [1]}] * 1001)["error"]
 
 
 def _fake_bridge(replies):
@@ -289,30 +300,30 @@ def test_rank_passives_measures_paths_and_ranks(monkeypatch):
             {"index": 1, "name": "Near", "ok": True, "change": {"CombinedDPS": {"after": 120.0, "change": 20.0}}},
             {"index": 2, "name": "Mid", "ok": True, "change": {"CombinedDPS": {"after": 130.0, "change": 30.0}}}]}
 
-    monkeypatch.setattr(server, "Bridge", _fake_bridge(replies))
-    monkeypatch.setattr(server, "_evaluate", fake_evaluate)
-    out = server.rank_passives(metric="CombinedDPS", max_path_cost=3)
+    monkeypatch.setattr(common, "Bridge", _fake_bridge(replies))
+    monkeypatch.setattr(evaluate_tools, "_evaluate", fake_evaluate)
+    out = rankings_tools.rank_passives(metric="CombinedDPS", max_path_cost=3)
     assert sent["trials"] == [{"name": "Near", "allocate": [1]}, {"name": "Mid", "allocate": [30, 3]}]
     assert [r["name"] for r in out["results"]] == ["Mid", "Near"]
     assert out["results"][0]["gain"] == 30.0 and out["results"][0]["per_point"] == 15.0
     assert out["results"][0]["allocate"] == [30, 3] and out["results"][0]["gain_percent"] == 30.0
-    by_point = server.rank_passives(max_path_cost=3, rank_by="per_point")
+    by_point = rankings_tools.rank_passives(max_path_cost=3, rank_by="per_point")
     assert [r["name"] for r in by_point["results"]] == ["Near", "Mid"]
 
 
 def test_rank_passives_rejects_bad_input():
-    assert "at least 1" in server.rank_passives(max_path_cost=0)["error"]
-    assert "rank_by" in server.rank_passives(rank_by="x")["error"]
-    assert "unknown passive type" in server.rank_passives(types=["Wheel"])["error"]
+    assert "at least 1" in rankings_tools.rank_passives(max_path_cost=0)["error"]
+    assert "rank_by" in rankings_tools.rank_passives(rank_by="x")["error"]
+    assert "unknown passive type" in rankings_tools.rank_passives(types=["Wheel"])["error"]
 
 
 def test_rank_supports_adds_each_support_and_drops_no_ops(monkeypatch):
     skills = {"skill_sets": [{"active": True, "groups": [
         {"index": 1, "gem_count": 2, "gems": [{"name": "Spark"}, {"name": "Chain I"}]}]}]}
-    monkeypatch.setattr(server.live_gems, "read_skill_groups", lambda build: skills)
-    monkeypatch.setattr(server, "_open_xml", lambda: "<PathOfBuilding2/>")
-    monkeypatch.setattr(server.Build, "loads", staticmethod(lambda xml: object()))
-    monkeypatch.setattr(server, "Bridge", _fake_bridge(lambda c, p: {"gems": [
+    monkeypatch.setattr(rankings_tools.live_gems, "read_skill_groups", lambda build: skills)
+    monkeypatch.setattr(common, "_open_xml", lambda: "<PathOfBuilding2/>")
+    monkeypatch.setattr(rankings_tools.Build, "loads", staticmethod(lambda xml: object()))
+    monkeypatch.setattr(common, "Bridge", _fake_bridge(lambda c, p: {"gems": [
         {"name": "Chain I"}, {"name": "Brutality I"}, {"name": "Ballistics"}, {"name": "Dud"}]}))
     sent = {}
 
@@ -323,13 +334,13 @@ def test_rank_supports_adds_each_support_and_drops_no_ops(monkeypatch):
             {"index": 2, "name": "Ballistics", "ok": True, "change": {"CombinedDPS": {"after": 250.0, "change": 50.0}}},
             {"index": 3, "name": "Dud", "ok": True, "change": {}}]}
 
-    monkeypatch.setattr(server, "_evaluate", fake_evaluate)
-    out = server.rank_supports(group=1)
+    monkeypatch.setattr(evaluate_tools, "_evaluate", fake_evaluate)
+    out = rankings_tools.rank_supports(group=1)
     assert [t["name"] for t in sent["trials"]] == ["Brutality I", "Ballistics", "Dud"]  # Chain I already there
     assert sent["trials"][0]["gems"] == [{"group": 1, "slot": 3, "gem": "Brutality I"}]
     assert [r["support"] for r in out["results"]] == ["Ballistics", "Brutality I"]
     assert out["results"][0]["gain_percent"] == 25.0 and out["that_change_something"] == 2
-    assert "no socket group 5" in server.rank_supports(group=5)["error"]
+    assert "no socket group 5" in rankings_tools.rank_supports(group=5)["error"]
 
 
 def _anoint_replies(has_list, item=None):
@@ -355,9 +366,9 @@ def test_rank_anoints_uses_pobs_list_and_drops_no_ops(monkeypatch):
             {"index": 1, "name": "Alpha", "ok": True, "change": {"CombinedDPS": {"after": 110.0, "change": 10.0}}},
             {"index": 2, "name": "Beta", "ok": True, "change": {}}]}
 
-    monkeypatch.setattr(server, "Bridge", _fake_bridge(_anoint_replies(True)))
-    monkeypatch.setattr(server, "_evaluate", fake_evaluate)
-    out = server.rank_anoints()
+    monkeypatch.setattr(common, "Bridge", _fake_bridge(_anoint_replies(True)))
+    monkeypatch.setattr(evaluate_tools, "_evaluate", fake_evaluate)
+    out = rankings_tools.rank_anoints()
     assert sent["trials"][0] == {"name": "Alpha", "anoint": {"node": 1, "slot": "Amulet"}}
     assert out["anoint_list"] is True and "note" not in out
     assert [r["name"] for r in out["results"]] == ["Alpha"] and out["results"][0]["recipe"] == ["Ire", "Guilt"]
@@ -371,26 +382,26 @@ def test_rank_anoints_without_pob_list_measures_notables_and_says_so(monkeypatch
         sent["trials"] = trials
         return {"base": {"CombinedDPS": 100.0}, "rows": []}
 
-    monkeypatch.setattr(server, "Bridge", _fake_bridge(_anoint_replies(False)))
-    monkeypatch.setattr(server, "_evaluate", fake_evaluate)
-    out = server.rank_anoints()
+    monkeypatch.setattr(common, "Bridge", _fake_bridge(_anoint_replies(False)))
+    monkeypatch.setattr(evaluate_tools, "_evaluate", fake_evaluate)
+    out = rankings_tools.rank_anoints()
     assert [t["name"] for t in sent["trials"]] == ["Alpha", "Beta"]  # the current anoint is skipped
     assert out["anoint_list"] is False and "no anoint list" in out["note"]
-    picked = server.rank_anoints(nodes=["beta", 1])
+    picked = rankings_tools.rank_anoints(nodes=["beta", 1])
     assert picked["candidates"] == 2 and [t["name"] for t in sent["trials"]] == ["Beta", "Alpha"]
-    assert "no notable Nope" in server.rank_anoints(nodes=["Nope"])["error"]
+    assert "no notable Nope" in rankings_tools.rank_anoints(nodes=["Nope"])["error"]
 
 
 def test_rank_anoints_needs_an_anointable_item(monkeypatch):
-    monkeypatch.setattr(server, "Bridge", _fake_bridge(_anoint_replies(True, item={})))
-    assert "no item in Amulet" in server.rank_anoints()["error"]
-    monkeypatch.setattr(server, "Bridge", _fake_bridge(_anoint_replies(True, item={"name": "Ring", "anointable": False})))
-    assert "cannot be anointed" in server.rank_anoints()["error"]
+    monkeypatch.setattr(common, "Bridge", _fake_bridge(_anoint_replies(True, item={})))
+    assert "no item in Amulet" in rankings_tools.rank_anoints()["error"]
+    monkeypatch.setattr(common, "Bridge", _fake_bridge(_anoint_replies(True, item={"name": "Ring", "anointable": False})))
+    assert "cannot be anointed" in rankings_tools.rank_anoints()["error"]
 
 
 def test_lua_trial_anoint_shapes():
-    assert server._lua_trial(None, 1, {"anoint": "Alpha"}) == {"anoint": {"slot": "Amulet", "node": "Alpha"}}
-    assert server._lua_trial(None, 1, {"anoint": {"node": "12", "slot": "Ring 1"}}) == {"anoint": {"slot": "Ring 1", "node": 12}}
+    assert evaluate_tools._lua_trial(None, 1, {"anoint": "Alpha"}) == {"anoint": {"slot": "Amulet", "node": "Alpha"}}
+    assert evaluate_tools._lua_trial(None, 1, {"anoint": {"node": "12", "slot": "Ring 1"}}) == {"anoint": {"slot": "Ring 1", "node": 12}}
 
 
 def test_whatif_eval_sends_large_requests_with_global_dedupe(monkeypatch):
@@ -429,11 +440,11 @@ def test_switch_set_sends_only_given_names(monkeypatch):
         sent.update(command=command, **params)
         return {"changed": ["tree"]}
 
-    monkeypatch.setattr(server, "_guard", lambda: None)
-    monkeypatch.setattr(server, "_request", fake_request)
-    monkeypatch.setattr(server, "_open_xml", lambda: "<xml/>")
-    monkeypatch.setattr(server, "_calc", lambda xml, fields=None: {"stats": {"Life": 1}})
-    answer = server.switch_set(tree="Boss tree", config="2")
+    monkeypatch.setattr(common, "_guard", lambda: None)
+    monkeypatch.setattr(common, "_request", fake_request)
+    monkeypatch.setattr(common, "_open_xml", lambda: "<xml/>")
+    monkeypatch.setattr(common, "_calc", lambda xml, fields=None: {"stats": {"Life": 1}})
+    answer = build_tools.switch_set(tree="Boss tree", config="2")
     assert sent == {"command": "set_switch", "tree": "Boss tree", "config": "2"}
     assert answer["stats"] == {"Life": 1}
 
@@ -444,8 +455,8 @@ def test_build_warnings_points_out_problems(monkeypatch):
                          {"type": "Cold", "value": 75, "missing": 0, "over_cap": 5}],
              "reservation": [{"pool": "Spirit", "total": 100, "unreserved": -29, "reserved": 129},
                              {"pool": "Mana", "total": 456, "unreserved": 456, "reserved": 0}]}
-    monkeypatch.setattr(server, "_request", lambda command, timeout=20.0, **params: dict(reply))
-    answer = server.build_warnings()
+    monkeypatch.setattr(common, "_request", lambda command, timeout=20.0, **params: dict(reply))
+    answer = checks_tools.build_warnings()
     assert answer["attention"] == ["Fire resistance is 69%, 6% below its cap",
                                    "Spirit is over-reserved (unreserved -29)"]
     assert answer["warnings"] == reply["warnings"]
@@ -459,8 +470,8 @@ def test_explain_stat_passes_the_stat_and_flags_a_different_calcs_skill(monkeypa
         return {"stat": "CritChance", "calcs_skill": "Spark", "main_skill": "Arc", "value": 5.9,
                 "rows": [{"row": "Crit Chance", "shows": "5.9%", "breakdown": []}]}
 
-    monkeypatch.setattr(server, "_request", fake_request)
-    answer = server.explain_stat("CritChance", limit=2)
+    monkeypatch.setattr(common, "_request", fake_request)
+    answer = checks_tools.explain_stat("CritChance", limit=2)
     assert sent == {"command": "look_breakdown", "stat": "CritChance", "minion": False, "limit": 2, "max_rows": 40}
     assert "Spark" in answer["note"] and answer["source"] == "Path of Building"
     assert "explain_stat" in _tool_names()
@@ -477,9 +488,9 @@ def test_find_routes_sends_via_and_avoid_and_draws_the_route(monkeypatch, tmp_pa
         sent.update(command=command, **params)
         return {"reachable": True, "points_needed": 1, "path": [{"id": 2}], "shape": shape}
 
-    monkeypatch.setattr(server, "_request", fake_request)
-    monkeypatch.setattr(server.control, "STATE_DIR", tmp_path)
-    answer = server.find_routes("B", via=["X"], avoid=["D"], render=True)
+    monkeypatch.setattr(common, "_request", fake_request)
+    monkeypatch.setattr(common.control, "STATE_DIR", tmp_path)
+    answer = game_data.find_routes("B", via=["X"], avoid=["D"], render=True)
     assert sent == {"command": "look_route", "node": "B", "via": ["X"], "avoid": ["D"], "render": True}
     assert "shape" not in answer
     svg = open(answer["render"], encoding="utf-8").read()
@@ -544,30 +555,30 @@ def _fake_session(monkeypatch, fast, full=None, requests=None):
     def amount(trial):
         return sum(int(re.search(r"\d+", line).group()) for line in trial.get("mods", []))
 
-    monkeypatch.setattr(server, "Bridge", FakeBridge)
-    monkeypatch.setattr(server, "WhatIf", FakeWhatIf)
+    monkeypatch.setattr(common, "Bridge", FakeBridge)
+    monkeypatch.setattr(common, "WhatIf", FakeWhatIf)
     return seen, amount
 
 
 def test_solve_for_finds_the_smallest_amount_and_checks_it(monkeypatch):
     seen, amount = _fake_session(monkeypatch, lambda t: {"FireResist": min(75, 69 + amount(t)), "Life": 100})
-    out = server.solve_for("FireResist", 75, "+#% to Fire Resistance", fields=["Life"])
+    out = solve_tools.solve_for("FireResist", 75, "+#% to Fire Resistance", fields=["Life"])
     assert "error" not in out, out
     assert out["amount"] == 6 and out["line"] == "+6% to Fire Resistance"
     assert out["one_less"]["stats"]["FireResist"] == 74
     assert out["verified"] == {"matches": True, "amount": 6}
     assert seen["evals"][0][0] == {"mods": ["+1% to Fire Resistance"]}
     assert seen["checks"][0] == [{"mods": ["+6% to Fire Resistance"]}, {"mods": ["+5% to Fire Resistance"]}]
-    assert server.solve_for("FireResist", 60, "+#% to Fire Resistance")["already_met"] is True
-    assert '"#"' in server.solve_for("FireResist", 75, "+10% to Fire Resistance")["error"]
-    far = server.solve_for("FireResist", 90, "+#% to Fire Resistance", max_amount=50)
+    assert solve_tools.solve_for("FireResist", 60, "+#% to Fire Resistance")["already_met"] is True
+    assert '"#"' in solve_tools.solve_for("FireResist", 75, "+10% to Fire Resistance")["error"]
+    far = solve_tools.solve_for("FireResist", 90, "+#% to Fire Resistance", max_amount=50)
     assert far["reachable"] is False and far["at_max"]["FireResist"] == 75
 
 
 def test_solve_for_trusts_the_full_calculation_when_they_disagree(monkeypatch):
     _, amount = _fake_session(monkeypatch, lambda t: {"Life": 1000 + 10 * amount(t)},
                               full=lambda c: {"Life": 1000 + 9 * amount(c)})
-    out = server.solve_for("Life", 1450, "+# to maximum Life", fields=["Life"])
+    out = solve_tools.solve_for("Life", 1450, "+# to maximum Life", fields=["Life"])
     assert "error" not in out, out
     assert out["fast_amount"] == 45 and out["amount"] == 50  # 9 x 50 = 450
     assert out["verified"]["matches"] is False and "trust the full numbers" in out["verified"]["note"]
@@ -586,7 +597,7 @@ def test_fix_gaps_reports_modifier_amounts_and_passives(monkeypatch):
         "look_path": lambda **p: {"paths": [{"path": [{"id": 3, "attribute": True}, {"id": 7}]}]},
     }
     seen, amount = _fake_session(monkeypatch, fast, requests=requests)
-    out = server.fix_gaps(gaps=["fire", "lightning", "cold", "strength"])
+    out = solve_tools.fix_gaps(gaps=["fire", "lightning", "cold", "strength"])
     assert "error" not in out, out
     gaps = {g["gap"]: g for g in out["gaps"]}
     assert set(gaps) == {"fire", "lightning", "strength"}
@@ -639,16 +650,16 @@ def _worth_rows_for(trials, changes, base=200.0, orphaned=None):
 def test_rank_items_measures_each_slot_without_its_item(monkeypatch):
     items = {"Helmet": "Rarity: RARE\nCorpse Glance\nPlumed Cap\nImplicits: 0\n+1 to Life",
              "Ring 1": "Rarity: RARE\nGale\nRing\nImplicits: 0\n+1 to Life", "Ring 2": None}
-    monkeypatch.setattr(server, "_open_xml", lambda: "<PathOfBuilding2/>")
-    monkeypatch.setattr(server.Build, "loads", staticmethod(lambda xml: _FakeBuild(items)))
+    monkeypatch.setattr(common, "_open_xml", lambda: "<PathOfBuilding2/>")
+    monkeypatch.setattr(rankings_tools.Build, "loads", staticmethod(lambda xml: _FakeBuild(items)))
     sent = {}
 
     def fake_evaluate(trials, fields=None, config=None, **kw):
         sent["trials"] = trials
         return _worth_rows_for(trials, [-50.0, 30.0])
 
-    monkeypatch.setattr(server, "_evaluate", fake_evaluate)
-    out = server.rank_items()
+    monkeypatch.setattr(evaluate_tools, "_evaluate", fake_evaluate)
+    out = rankings_tools.rank_items()
     assert sent["trials"] == [{"name": "Helmet", "remove_item": "Helmet"},
                               {"name": "Ring 1", "remove_item": "Ring 1"}]
     assert [r["slot"] for r in out["results"]] == ["Helmet", "Ring 1"]
@@ -656,23 +667,23 @@ def test_rank_items_measures_each_slot_without_its_item(monkeypatch):
     assert out["results"][0]["item"] == "Corpse Glance / Plumed Cap"
     assert out["results"][1]["worth"] == -30.0  # better off without it
     assert [t["name"] for t in sent["trials"]] == ["Helmet", "Ring 1"]
-    server.rank_items(slots=["helmet"])
+    rankings_tools.rank_items(slots=["helmet"])
     assert [t["name"] for t in sent["trials"]] == ["Helmet"]
-    assert "no item in Ring 2" in server.rank_items(slots=["Ring 2"])["error"]
+    assert "no item in Ring 2" in rankings_tools.rank_items(slots=["Ring 2"])["error"]
 
 
 def test_rank_item_mods_takes_each_line_off_on_its_own(monkeypatch):
     raw = "Rarity: RARE\nGale\nRing\nImplicits: 1\n+28% to Cold Resistance\n+19 to maximum Life\n+5 to Dexterity"
-    monkeypatch.setattr(server, "_open_xml", lambda: "<PathOfBuilding2/>")
-    monkeypatch.setattr(server.Build, "loads", staticmethod(lambda xml: _FakeBuild({"Ring 1": raw})))
+    monkeypatch.setattr(common, "_open_xml", lambda: "<PathOfBuilding2/>")
+    monkeypatch.setattr(rankings_tools.Build, "loads", staticmethod(lambda xml: _FakeBuild({"Ring 1": raw})))
     sent = {}
 
     def fake_evaluate(trials, fields=None, config=None, **kw):
         sent["trials"] = trials
         return _worth_rows_for(trials, [0, -40.0, -10.0])
 
-    monkeypatch.setattr(server, "_evaluate", fake_evaluate)
-    out = server.rank_item_mods("Ring 1")
+    monkeypatch.setattr(evaluate_tools, "_evaluate", fake_evaluate)
+    out = rankings_tools.rank_item_mods("Ring 1")
     assert [t["name"] for t in sent["trials"]] == ["+28% to Cold Resistance", "+19 to maximum Life", "+5 to Dexterity"]
     assert "Implicits: 0" in sent["trials"][0]["item"]["text"]
     assert "+19 to maximum Life" not in sent["trials"][1]["item"]["text"]
@@ -680,7 +691,7 @@ def test_rank_item_mods_takes_each_line_off_on_its_own(monkeypatch):
         ("+19 to maximum Life", "explicit", 40.0), ("+5 to Dexterity", "explicit", 10.0),
         ("+28% to Cold Resistance", "implicit", 0)]
     assert out["item"] == "Gale / Ring"
-    assert "no item in Belt" in server.rank_item_mods("Belt")["error"]
+    assert "no item in Belt" in rankings_tools.rank_item_mods("Belt")["error"]
 
 
 def test_rank_allocated_lists_the_least_valuable_first(monkeypatch):
@@ -688,26 +699,26 @@ def test_rank_allocated_lists_the_least_valuable_first(monkeypatch):
              {"id": 2, "name": "Dud", "type": "Normal", "allocated": True},
              {"id": 3, "name": "Gate", "type": "Normal", "allocated": True},
              {"id": 4, "name": "Free", "type": "Notable", "allocated": False}]
-    monkeypatch.setattr(server, "Bridge", _fake_bridge(lambda c, p: {"passives": nodes}))
+    monkeypatch.setattr(common, "Bridge", _fake_bridge(lambda c, p: {"passives": nodes}))
     sent = {}
 
     def fake_evaluate(trials, fields=None, config=None, **kw):
         sent["trials"] = trials
         return _worth_rows_for(trials, [-80.0, 0, -20.0], orphaned={"Gate": [{"id": 9, "name": "Child"}]})
 
-    monkeypatch.setattr(server, "_evaluate", fake_evaluate)
-    out = server.rank_allocated()
+    monkeypatch.setattr(evaluate_tools, "_evaluate", fake_evaluate)
+    out = rankings_tools.rank_allocated()
     assert sent["trials"][0] == {"name": "Big", "deallocate": [1]}
     assert [r["name"] for r in out["results"]] == ["Dud", "Gate", "Big"]
     assert out["results"][1]["also_removed"] == [{"id": 9, "name": "Child"}]
-    server.rank_allocated(types=["Notable"])
+    rankings_tools.rank_allocated(types=["Notable"])
     assert [t["name"] for t in sent["trials"]] == ["Big"]
-    assert "unknown passive type" in server.rank_allocated(types=["Wheel"])["error"]
+    assert "unknown passive type" in rankings_tools.rank_allocated(types=["Wheel"])["error"]
 
 
 def test_analyze_build_condenses_pobs_answers_and_survives_a_failed_part(monkeypatch):
-    monkeypatch.setattr(server, "build_warnings", lambda: {"warnings": ["w"], "attention": ["Fire is low"]})
-    monkeypatch.setattr(server, "fix_gaps", lambda config=None: {"gaps": [{
+    monkeypatch.setattr(checks_tools, "build_warnings", lambda: {"warnings": ["w"], "attention": ["Fire is low"]})
+    monkeypatch.setattr(solve_tools, "fix_gaps", lambda config=None: {"gaps": [{
         "gap": "fire", "problem": "Fire is low",
         "modifier": {"reachable": True, "line": "+6% to Fire Resistance",
                      "other_changes": {"TotalEHP": {"after": 5, "change": 115.0}}},
@@ -722,11 +733,11 @@ def test_analyze_build_condenses_pobs_answers_and_survives_a_failed_part(monkeyp
         rows = [r for r in rows if slots is None or r["slot"] in slots]
         return {"base": {}, "results": rows}
 
-    monkeypatch.setattr(server, "rank_items", fake_items)
-    monkeypatch.setattr(server, "rank_allocated", lambda **kw: {"error": "PoB is busy"})
-    monkeypatch.setattr(server, "evaluate_scenarios", lambda fields=None: {"scenarios": {
+    monkeypatch.setattr(rankings_tools, "rank_items", fake_items)
+    monkeypatch.setattr(rankings_tools, "rank_allocated", lambda **kw: {"error": "PoB is busy"})
+    monkeypatch.setattr(checks_tools, "evaluate_scenarios", lambda fields=None: {"scenarios": {
         "mapping": {"stats": {"CombinedDPS": 10, "TotalEHP": 20, "Life": 1}}}})
-    out = server.analyze_build(top=1)
+    out = checks_tools.analyze_build(top=1)
     assert out["warnings"]["attention"] == ["Fire is low"]
     gap = out["gaps"][0]
     assert gap["fix_with_gear"] == "+6% to Fire Resistance" and "TotalEHP +115" in gap["why"]
@@ -736,22 +747,22 @@ def test_analyze_build_condenses_pobs_answers_and_survives_a_failed_part(monkeyp
     assert calls[1][0] == ["B"] and calls[0][1] == {"CombinedDPS": 1.0, "TotalEHP": 1.0}
     assert out["scenarios"] == {"mapping": {"CombinedDPS": 10, "TotalEHP": 20}}
     assert out["could_not_answer"] == {"wasted_passives": "PoB is busy"}
-    assert "error" in server.analyze_build(top=0)
+    assert "error" in checks_tools.analyze_build(top=0)
 
 
 def test_apply_winner_picks_the_ranked_result(monkeypatch):
     seen = []
-    monkeypatch.setattr(server, "_edit_live", lambda changes, save=False: seen.append((changes, save)) or {"undo": "x"})
+    monkeypatch.setattr(build_tools, "_edit_live", lambda changes, save=False: seen.append((changes, save)) or {"undo": "x"})
     answer = {"results": [{"changes": ["a"]}, {"changes": ["b"]}]}
-    server._apply_winner(answer, 0)
+    build_tools._apply_winner(answer, 0)
     assert "applied" not in answer and not seen
-    server._apply_winner(answer, 2)
+    build_tools._apply_winner(answer, 2)
     assert seen == [(["b"], False)] and answer["applied"]["rank"] == 2
     bad = {"results": [{"changes": ["a"]}]}
-    server._apply_winner(bad, 3)
+    build_tools._apply_winner(bad, 3)
     assert "error" in bad["applied"] and len(seen) == 1
     empty = {"results": []}
-    server._apply_winner(empty, 1)
+    build_tools._apply_winner(empty, 1)
     assert "error" in empty["applied"]
 
 
@@ -761,8 +772,8 @@ def test_build_warnings_points_out_quest_rewards_not_taken(monkeypatch):
                                {"id": 2, "name": "Clan Relics", "allocated": True,
                                 "options": [{"effect_id": 9, "name": "Kabala Clan Relic", "stats": []}]},
                                {"id": 3, "name": "Gemrot Skull", "allocated": True, "stats": ["+30 to Spirit"]}]}
-    monkeypatch.setattr(server, "_request", lambda command, timeout=20.0, **params: dict(reply))
-    attention = server.build_warnings()["attention"]
+    monkeypatch.setattr(common, "_request", lambda command, timeout=20.0, **params: dict(reply))
+    attention = checks_tools.build_warnings()["attention"]
     assert attention[0].startswith("1 of 3 quest reward passives are not taken: Vorana's Boon")
     assert "give nothing: Clan Relics" in attention[1]
 
@@ -785,19 +796,19 @@ def test_quest_rewards_and_choose_write_nodes_and_variant_overrides(minimal_xml)
     from pob2_mcp.api import Build
 
     build = Build.loads(minimal_xml)
-    done = server._apply_changes(build, [{"type": "quest_rewards"}], _QuestBridge())
+    done = changes_tools._apply_changes(build, [{"type": "quest_rewards"}], _QuestBridge())
     assert done[0]["quest_rewards"] == ["Vorana's Boon (10)"]
     assert done[0]["choose_next"][0]["id"] == 11
-    done = server._apply_changes(build, [{"type": "choose", "nodes": {"11": "sun"}}], _QuestBridge())
+    done = changes_tools._apply_changes(build, [{"type": "choose", "nodes": {"11": "sun"}}], _QuestBridge())
     assert done[0]["choose"] == {"11": "Sun Clan Relic: 30% increased Charm Effect Duration, +1 Charm Slot"}
     assert build.tree.is_allocated(10) and build.tree.is_allocated(11)
     assert build.tree.variant_choices() == {11: 502}
     assert '<VariantOverride nodeId="11" effectId="502"/>' in build.serialize()
-    server._apply_changes(build, [{"type": "choose", "nodes": {"11": "charges gained"}}], _QuestBridge())
+    changes_tools._apply_changes(build, [{"type": "choose", "nodes": {"11": "charges gained"}}], _QuestBridge())
     assert build.tree.variant_choices() == {11: 501}
     with pytest.raises(ValueError, match="no single option"):
-        server._apply_changes(build, [{"type": "choose", "nodes": {"11": "charm slot"}}], _QuestBridge())
-    server._apply_changes(build, [{"type": "deallocate", "nodes": [11]}])
+        changes_tools._apply_changes(build, [{"type": "choose", "nodes": {"11": "charm slot"}}], _QuestBridge())
+    changes_tools._apply_changes(build, [{"type": "deallocate", "nodes": [11]}])
     assert build.tree.variant_choices() == {} and "VariantOverride" not in build.serialize()
 
 
@@ -805,7 +816,7 @@ def test_weapon_set_only_passives_are_refused(minimal_xml):
     from pob2_mcp.api import Build
 
     with pytest.raises(ValueError, match="weapon set"):
-        server._apply_changes(Build.loads(minimal_xml), [{"type": "allocate", "nodes": [5, 77]}], _QuestBridge())
+        changes_tools._apply_changes(Build.loads(minimal_xml), [{"type": "allocate", "nodes": [5, 77]}], _QuestBridge())
 
 
 class _WeaponSetBridge:
@@ -827,17 +838,17 @@ def test_allocate_into_a_weapon_set_writes_pobs_weapon_set_lists(minimal_xml):
     from pob2_mcp.api import Build
 
     build = Build.loads(minimal_xml)
-    done = server._apply_changes(build, [{"type": "allocate", "nodes": [5, 6], "weapon_set": 1}], _WeaponSetBridge())
+    done = changes_tools._apply_changes(build, [{"type": "allocate", "nodes": [5, 6], "weapon_set": 1}], _WeaponSetBridge())
     assert done[0]["in_weapon_set"] == [5] and done[0]["main_tree"] == [6]
     assert build.tree.weapon_sets() == {5: 1}
     assert '<WeaponSet1 nodes="5"/>' in build.serialize()
-    server._apply_changes(build, [{"type": "weapon_set", "nodes": [5], "weapon_set": 2}], _WeaponSetBridge())
+    changes_tools._apply_changes(build, [{"type": "weapon_set", "nodes": [5], "weapon_set": 2}], _WeaponSetBridge())
     assert build.tree.weapon_sets() == {5: 2} and "WeaponSet1" not in build.serialize()
     with pytest.raises(ValueError, match="main tree"):
-        server._apply_changes(build, [{"type": "weapon_set", "nodes": [6], "weapon_set": 1}], _WeaponSetBridge())
+        changes_tools._apply_changes(build, [{"type": "weapon_set", "nodes": [6], "weapon_set": 1}], _WeaponSetBridge())
     with pytest.raises(ValueError, match="no weapon set 3"):
-        server._apply_changes(build, [{"type": "allocate", "nodes": [5], "weapon_set": 3}], _WeaponSetBridge())
-    server._apply_changes(build, [{"type": "deallocate", "nodes": [5]}])
+        changes_tools._apply_changes(build, [{"type": "allocate", "nodes": [5], "weapon_set": 3}], _WeaponSetBridge())
+    changes_tools._apply_changes(build, [{"type": "deallocate", "nodes": [5]}])
     assert build.tree.weapon_sets() == {} and "WeaponSet" not in build.serialize()
 
 
@@ -845,14 +856,14 @@ def test_a_weapon_set_only_passive_replaces_its_sibling_in_the_same_set(minimal_
     from pob2_mcp.api import Build
 
     build = Build.loads(minimal_xml)
-    server._apply_changes(build, [{"type": "allocate", "nodes": [77], "weapon_set": 1}], _WeaponSetBridge())
-    server._apply_changes(build, [{"type": "allocate", "nodes": [78], "weapon_set": 2}], _WeaponSetBridge())
-    done = server._apply_changes(build, [{"type": "allocate", "nodes": [78], "weapon_set": 1}], _WeaponSetBridge())
+    changes_tools._apply_changes(build, [{"type": "allocate", "nodes": [77], "weapon_set": 1}], _WeaponSetBridge())
+    changes_tools._apply_changes(build, [{"type": "allocate", "nodes": [78], "weapon_set": 2}], _WeaponSetBridge())
+    done = changes_tools._apply_changes(build, [{"type": "allocate", "nodes": [78], "weapon_set": 1}], _WeaponSetBridge())
     assert done[0]["replaced"] == [77]
     assert build.tree.weapon_sets() == {78: 1} and not build.tree.is_allocated(77)
 
 
 def test_weapon_set_trials_reach_the_bridge_as_alloc_mode():
-    assert server._lua_trial(None, 1, {"allocate": [5], "weapon_set": 2}) == {"add": [5], "alloc_mode": 2}
+    assert evaluate_tools._lua_trial(None, 1, {"allocate": [5], "weapon_set": 2}) == {"add": [5], "alloc_mode": 2}
     with pytest.raises(ValueError, match="1, 2 or 3"):
-        server._lua_trial(None, 1, {"allocate": [5], "weapon_set": 4})
+        evaluate_tools._lua_trial(None, 1, {"allocate": [5], "weapon_set": 4})

@@ -2,7 +2,7 @@
 
 import pytest
 
-from pob2_mcp import server
+from pob2_mcp.tools import common, evaluate as evaluate_tools, rankings as rankings_tools
 from pob2_mcp.objective import Objective
 
 BASE = {"CombinedDPS": 1000.0, "TotalEHP": 5000.0, "Life": 3000.0, "MissingFireResist": 0.0,
@@ -103,13 +103,13 @@ def test_rank_passives_with_goals_and_limits(monkeypatch):
             stats = outs[trial["name"]]
             row = {"index": i, "name": trial["name"], "ok": True, "stats": stats,
                    "change": {k: {"after": v, "change": v - base[k]} for k, v in stats.items() if v != base[k]}}
-            server._judge(row, stats, base, objective)
+            evaluate_tools._judge(row, stats, base, objective)
             rows.append(row)
         return {"base": base, "rows": rows, "objective": objective.summary(base)}
 
-    monkeypatch.setattr(server, "Bridge", FakeBridge)
-    monkeypatch.setattr(server, "_evaluate", fake_evaluate)
-    out = server.rank_passives(goals={"CombinedDPS": 1, "TotalEHP": 0.5},
+    monkeypatch.setattr(common, "Bridge", FakeBridge)
+    monkeypatch.setattr(evaluate_tools, "_evaluate", fake_evaluate)
+    out = rankings_tools.rank_passives(goals={"CombinedDPS": 1, "TotalEHP": 0.5},
                                limits=[{"stat": "TotalEHP", "max_drop_percent": 5}])
     assert "error" not in out, out
     assert sent["fields"][:2] == ["CombinedDPS", "TotalEHP"]

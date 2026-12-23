@@ -21,9 +21,9 @@ _RESERVED = {"con", "prn", "aux", "nul", *(f"com{n}" for n in range(1, 10)), *(f
 
 
 def _request(command: str, **params: Any) -> Dict[str, Any]:
-    from . import server  # heavy import, kept out of the window's start-up
+    from .tools import common  # heavy import, kept out of the window's start-up
 
-    return server._request(command, **params)
+    return common._request(command, **params)
 
 
 def _pob_error(exc: Exception) -> str:
@@ -94,10 +94,10 @@ def import_code(code_or_link: str, catalog: str) -> Dict[str, Any]:
         folder_rel = clean_catalog(catalog)
     except ValueError as exc:
         raise RuntimeError(str(exc)) from exc
-    from . import server
+    from .tools import build as build_tools
 
     try:
-        code = server._code_from(text)
+        code = build_tools._code_from(text)
         xml = _request("code_decode", code=code)["xml"]
         root = Path(_request("lib_list", folder="", recursive=False)["root"])
     except (BridgeCommandError, LiveError) as exc:

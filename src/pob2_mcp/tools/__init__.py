@@ -1,0 +1,17 @@
+"""The MCP tools, one module per group (the pages under ``docs/tools/``). Importing this
+package registers every tool on :data:`common.mcp`."""
+
+from . import common
+from . import setup
+from . import changes
+from . import build
+from . import evaluate
+from . import compare
+from . import rankings
+from . import optimise
+from . import solve
+from . import checks
+from . import game_data
+
+__all__ = ["common", "setup", "changes", "build", "evaluate", "compare", "rankings", "optimise", "solve",
+           "checks", "game_data"]
