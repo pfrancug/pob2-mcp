@@ -113,6 +113,10 @@ Targets Path of Building for Path of Exile 2 ("Path of Building 2", 0.27+) and P
     items and `evaluate_many` trials only: texts from PoB itself stay as they are);
     `party.py` (the Party tab's
     `<ImportedBuffs>` text, written verbatim).
+  * `diagnostics.py`: text notes, never numbers. `EFFECTS` is the table of what PoB does not
+    count, each row with its source, checked with PoB `CHECKED_WITH`: re-check it after a PoB
+    update. `notes(xml, result)` gives a tool's `not_modelled` and `damage_notes` (`get_stats`
+    has them through `common._calc(skills=True)`); `party=True` adds the party-only rows.
   * Byte-faithful file layer: `xmlio.py`, `parser.py`, `models.py`, `api.py`,
     `itemtext.py`, `validation.py`, `diff.py`, `build_diff.py` (`diff_builds`),
     `constants.py`. PoB's `"nil"` values mean "not set".

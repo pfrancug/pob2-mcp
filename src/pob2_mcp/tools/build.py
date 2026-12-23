@@ -63,6 +63,10 @@ def get_stats(fields: Optional[List[str]] = None, xml: str = "", skills: bool = 
     skills: also return each skill group's own numbers (damage, speed, hit chance, cost)
     under "skills", so a build with several attacks shows what each one does. A minion skill has its
     damage under `minion` (one minion; its own stats show 0) and as MinionDPS.
+    With skills the answer also says what the numbers leave out: `not_modelled` lists what the
+    build uses and PoB does not (fully) count, so a 0 there is not "worth nothing", and
+    `damage_notes` explains a 0 (no usable weapon, a skill switched off, a main skill without
+    damage) and what TotalDPS, CombinedDPS and FullDPS each cover. Pass both on to the user.
     expected_build: name or path of the build that must be open; refuses if another one is.
     """
     return common._safe(lambda: {"source": "Path of Building",
