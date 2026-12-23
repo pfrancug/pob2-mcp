@@ -75,14 +75,38 @@ class Settings:
         return self.deadline is not None and time.monotonic() > self.deadline
 
 
-def unspent_points(points: Mapping[str, Any]) -> int:
-    """Passive points the character has but has not allocated, from the bridge's point
-    accounting. ``normal_level_max`` counts the points at the build's character level
-    (bridge 1.30+); an older bridge only gives ``normal_max``, PoB's level 100 ceiling."""
-    available = points.get("normal_level_max")
-    if available is None:
-        available = points.get("normal_max", 0)
-    return max(0, int(available or 0) - int(points.get("normal_used", 0) or 0))
+def point_budget(points: Mapping[str, Any], quest_points: Optional[int] = None) -> Tuple[int, str]:
+    """Unspent passive points and what that number assumes, from the bridge's point
+    accounting. ``normal_level_max`` counts the points at the build's character level with
+    every quest point (``quest_points``) done; an older bridge only gives ``normal_max``,
+    PoB's level 100 ceiling. `quest_points` is how many the character really has."""
+    at_level, every = points.get("normal_level_max"), points.get("quest_points")
+    used = int(points.get("normal_used", 0) or 0)
+    if quest_points is not None:
+        if at_level is None or every is None:
+            raise SearchError("quest_points needs a newer bridge than the one Path of Building is running: "
+                              "restart Path of Building (pob2-mcp restart) and try again, or give points")
+        if not 0 <= quest_points <= int(every):
+            raise SearchError(f"quest_points is 0 to {int(every)}, the quest points PoB counts in all")
+    if at_level is None:
+        available = int(points.get("normal_max", 0) or 0)
+        assumed = ("level 100 and every quest point, because the running bridge is too old to count points "
+                   "at the build's level; restart Path of Building (pob2-mcp restart)")
+    elif quest_points is None:
+        available = int(at_level)
+        count = f" ({int(every)})" if every is not None else ""
+        assumed = f"every quest point done{count}; give quest_points if the character has fewer"
+    else:
+        available = int(at_level) - (int(every) - int(quest_points))
+        assumed = f"{int(quest_points)} of {int(every)} quest points done, as given"
+    if used > available:
+        assumed += f"; the build already uses {used - available} more points than that"
+    return max(0, available - used), assumed
+
+
+def unspent_points(points: Mapping[str, Any], quest_points: Optional[int] = None) -> int:
+    """Passive points the character has but has not allocated (see point_budget)."""
+    return point_budget(points, quest_points)[0]
 
 
 def resolve(wi: Any, settings: Settings) -> Dict[str, Any]:
