@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The server instructions say which tool answers which question (reading, judging, trying a change, searching, reaching a target, applying and saving), with the names checked against the registered tools.
 - `compare_power` runs PoB's Power Report against a saved build; `explain_stat` takes the Calcs tab's `buff_mode`; `find_boss_skills` and `find_crafting` look up boss hits, essences, liquid emotions and runeforging.
 - `remember_builds` stores PoB's numbers for your saved builds, and `compare_pob_versions` lists what a PoB update changed and which of those builds it affects.
 - `edit_build` adds, removes, renames and switches skill groups, switches single gems, picks the spectre or companion, skill part, stages and count, includes a group in Full DPS, and switches flasks and charms. `skill_options` lists what PoB offers for each skill.

@@ -25,7 +25,8 @@ or save_build_as. Deleting builds or folders needs confirm=true: ask the user fi
 A good order for changing a build: inspect (get_build, get_stats, build_warnings,
 audit_config), compare on a hidden copy (compare_options, evaluate_many, rank_*,
 solve_for, fix_gaps, optimize_tree, optimize_build), apply the winner (edit_build),
-verify (get_stats again), undo_edit if it got worse."""
+verify (get_stats again), undo_edit if it got worse.
+""" + prompts.TOOL_GUIDE
 
 mcp = MCPServer(name="pob2-mcp", instructions=INSTRUCTIONS)
 prompts.register(mcp)

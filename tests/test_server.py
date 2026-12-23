@@ -550,6 +550,16 @@ def test_workflow_prompts_only_name_real_tools():
         assert {n for n in named if n in tools or n.split("_")[0] in {"get", "find", "rank", "edit", "save", "undo", "build", "compare", "evaluate", "audit", "passive"}} <= known, named - known
 
 
+def test_tool_guide_names_only_real_tools():
+    import re
+
+    from pob2_mcp import prompts
+
+    named = set(re.findall(r"\b[a-z]+(?:_[a-z]+)+\b", prompts.TOOL_GUIDE))
+    assert named - _tool_names() == set(), named - _tool_names()
+    assert prompts.TOOL_GUIDE in server.mcp.instructions
+
+
 def _fake_session(monkeypatch, fast, full=None, requests=None):
     """Bridge and WhatIf stand-ins whose numbers come from `fast(trial)` / `full(change)`;
     a trial's custom modifier amount is the number in its line."""
