@@ -260,3 +260,14 @@ def test_pob_item_without_drops_one_line_and_fixes_the_implicit_count():
     assert "Implicits: 1" in no_life and "maximum Life" not in no_life and "Fire Resistance" in no_life
     with pytest.raises(ValueError):
         pob_item_without(POB_RING, 0)
+
+
+@pytest.mark.parametrize("rarity, name", [("NORMAL", "Iron Hat"), ("MAGIC", "Hale Iron Hat of the Fox")])
+def test_normal_and_magic_items_in_pobs_own_text_have_a_base(rarity, name):
+    item = ItemText(f"Rarity: {rarity}\n{name}\nUnique ID: abc\nItem Level: 80\nImplicits: 0")
+    assert item.name == ""
+    assert item.base_type == name
+
+
+def test_named_item_in_pobs_own_text_has_its_base():
+    assert ItemText(POB_RING).base_type == "Sapphire Ring"

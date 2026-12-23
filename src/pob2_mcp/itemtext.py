@@ -183,10 +183,20 @@ class ItemText:
 
     @property
     def base_type(self) -> str:
-        lines = [l for l in self.header if l.strip()]
-        if len(lines) >= 3:
-            return lines[2].strip()
-        return lines[1].strip() if len(lines) > 1 else ""
+        """The base: the second name line of a named item. A normal or magic item has
+        one name line (its base, with any affix names), followed at once by properties."""
+        names = self._name_lines()
+        return names[-1] if names else ""
+
+    def _name_lines(self) -> list[str]:
+        lines = [l.strip() for l in self.header if l.strip()]
+        start = next((i + 1 for i, l in enumerate(lines) if l.lower().startswith("rarity:")), 1)
+        names: list[str] = []
+        for line in lines[start:start + 2]:
+            if ":" in line:
+                break
+            names.append(line)
+        return names
 
     def property(self, key: str) -> Optional[str]:
         for block in self.blocks:
