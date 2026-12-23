@@ -25,20 +25,26 @@ a weapon set are offered when they cost less than the same passive in the main t
 two sets both change the numbers, the best paths of each are also tried as a pair. Which
 set a skill uses, and so what a weapon-set passive is worth, is PoB's answer.
 
-Runs after the first start from a different first pick (the next best notable or
-keystone the earlier runs did not take), so the answer offers different trees. If the
-full calculation finds a tree worse than the build as it is, its last steps are dropped
-one at a time until it is not.
+Unless given a path length, optimize_tree searches with short paths, then again with long
+ones (PATH_COST, LONG_PATH_COST). Runs after those start from a different first pick
+(the next best notable or keystone the earlier runs did not take), so the answer offers
+different trees. If the full calculation finds a tree worse than the build as it is, its
+last steps are dropped one at a time until it is not.
 """
 
 from __future__ import annotations
 
+import copy
 import time
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
 from .legality import Checker
 from .objective import Objective
 
+#: longest path a step measures in optimize_tree's first search, and in its second. Neither
+#: length wins on every build, and long paths take longer to measure
+PATH_COST = 4
+LONG_PATH_COST = 8
 #: paths re-measured each step besides new or changed ones (the best by their last gain per point)
 REMEASURE = 60
 #: every this many steps all reachable paths are measured again
@@ -85,6 +91,12 @@ class Settings:
         self.weapon_points_missing = weapon_points_missing
         self.avoid: Set[int] = set()
         self.keep: Set[int] = set()
+
+    def with_path_cost(self, max_path_cost: int) -> "Settings":
+        """The same search with another path length."""
+        other = copy.copy(self)
+        other.max_path_cost = max_path_cost
+        return other
 
     def out_of_time(self) -> bool:
         return self.deadline is not None and time.monotonic() > self.deadline

@@ -273,6 +273,66 @@ def test_optimize_tree_checks_its_arguments_before_reaching_pob():
     assert "goals" in optimise_tools.optimize_tree(goals={"CombinedDPS": 0})["error"]
 
 
+def _optimize_toy_tree(monkeypatch, xml, **kw):
+    """optimize_tree on a toy tree: a good notable 2 points away, a far better one 6 away."""
+    from types import SimpleNamespace
+
+    from pob2_mcp.tools import common, optimise as optimise_tools
+
+    far = {n: 0 for n in range(10, 15)}
+    monkeypatch.setattr(f"{__name__}.EDGES", [(1, 2), (2, 3), (3, 4), (2, 10), (10, 11), (11, 12), (12, 13),
+                                              (13, 14), (14, 15)])
+    monkeypatch.setattr(f"{__name__}.VALUES", {2: 1, 3: 1, 4: 10, **far, 15: 500})
+    monkeypatch.setattr(f"{__name__}.TYPES", {4: "Notable", 15: "Notable"})
+    lengths = []
+
+    class Session(FakeWhatIf):
+        def __init__(self, source, fields=None, bridge=None):
+            super().__init__(allocated=(1, 2))
+
+        def tree(self, max_cost=0, types=None, nodes=None):
+            if max_cost:
+                lengths.append(max_cost)
+            return super().tree(max_cost, types, nodes)
+
+        def close(self):
+            pass
+
+    class FakeBridge:
+        def __init__(self, **_):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            pass
+
+        def read(self, expect=None):
+            return xml
+
+    def value(changes):
+        added = [n for c in changes if c["type"] == "allocate" for n in c["nodes"]]
+        return {"CombinedDPS": 1.0 + sum(VALUES[n] for n in added)}
+    monkeypatch.setattr(common, "Bridge", FakeBridge)
+    monkeypatch.setattr(common, "WhatIf", Session)
+    monkeypatch.setattr(optimise_tools, "calculate", lambda *a, **k: SimpleNamespace(output=value([])))
+    monkeypatch.setattr(optimise_tools, "_full_check", lambda *a, **k: lambda changes: (value(changes), []))
+    out = optimise_tools.optimize_tree(points=6, keep_requirements=False, **kw)
+    assert "error" not in out, out
+    return [r["steps"][0]["take"] for r in out["results"]], max(lengths)
+
+
+def test_optimize_tree_searches_again_with_longer_paths(monkeypatch, minimal_xml):
+    takes, longest = _optimize_toy_tree(monkeypatch, minimal_xml)
+    assert takes == ["n15", "n4"] and longest == 6  # 6: the points there are
+    assert _optimize_toy_tree(monkeypatch, minimal_xml, candidates=1)[0] == ["n15"]
+
+
+def test_optimize_tree_keeps_to_a_path_length_it_is_given(monkeypatch, minimal_xml):
+    assert _optimize_toy_tree(monkeypatch, minimal_xml, max_path_cost=4) == (["n4"], 4)
+
+
 def test_unspent_points_uses_character_level():
     # level 94: 93 + 24 quest points = 117 available, PoB's level-100 ceiling is 123
     pts = {"normal_used": 113, "normal_max": 123, "normal_level_max": 117}
