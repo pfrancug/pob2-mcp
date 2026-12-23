@@ -7,7 +7,7 @@
 -- Loaded by bridge.lua, which passes its handler table in:
 --   dofile(".../lua/lookup.lua")(handlers, shared)
 -- Commands: look_gems | look_gem | look_uniques | look_bases | look_mods | look_passives |
---           look_path | look_route | look_anoints | look_spares | look_crafts | look_spectres | look_spectre | look_config | look_quests | look_runes | look_weapon_set | look_warnings | look_breakdown | set_list | set_switch | code_encode | code_decode | code_site
+--           look_path | look_route | look_anoints | look_spares | look_crafts | look_spectres | look_spectre | look_config | look_quests | look_runes | look_weapon_set | look_warnings | look_breakdown | set_list | set_switch | code_encode | code_decode | code_site | and tabs.lua
 ------------------------------------------------------------------------------
 
 return function(handlers, shared)
@@ -1493,8 +1493,9 @@ local function readBreakdown(calcsTab, envName, colData, forceActor, maxRows)
 end
 
 -- The breakdown of one stat for the main skill of `calcsTab`'s build.
-local function explain(calcsTab, req)
-  local env = calcsTab.mainEnv
+local function explain(calcsTab, req, mainName)
+  mainName = mainName or "mainEnv"
+  local env = calcsTab[mainName]
   local minion = req.minion and true or false
   if minion and not env.minion then
     error((effectName(env.player.mainSkill) or "the main skill") .. " has no minion", 0)
@@ -1552,7 +1553,7 @@ local function explain(calcsTab, req)
   for i, cell in ipairs(picked) do
     if i > limit then break end
     -- PoB lists the active buffs, combat buffs and curses only in the Calcs tab's own calculation
-    local envName = cell.calcSection.id == "SkillSelect" and "calcsEnv" or "mainEnv"
+    local envName = cell.calcSection.id == "SkillSelect" and "calcsEnv" or mainName
     local rowActor = calcsTab[envName][forceActor] or actor
     local ok, shown = pcall(cell.calcSection.FormatStr, cell.calcSection, cell.colData.format, rowActor, cell.colData)
     local ok2, parts = pcall(readBreakdown, calcsTab, envName, cell.colData, forceActor, maxRows)
@@ -1577,6 +1578,37 @@ local function explain(calcsTab, req)
   return result
 end
 
+-- PoB's Calcs tab has its own "Mode" (buffs off, buffs, in combat, effective DPS);
+-- the sidebar and the rows above are always Effective DPS.
+local BUFF_MODES = { { "unbuffed", "UNBUFFED" }, { "buffed", "BUFFED" }, { "combat", "COMBAT" },
+                     { "effective", "EFFECTIVE" } }
+
+local function buffMode(name)
+  for _, mode in ipairs(BUFF_MODES) do
+    if mode[1] == name then return mode[2] end
+  end
+  error("buff_mode is unbuffed, buffed, combat, effective or all", 0)
+end
+
+local function setBuffMode(bm, mode)
+  bm.calcsTab.input.misc_buffMode = mode
+  local fullCalc = shared.fullCalc or function(b) b.calcsTab:BuildOutput() end
+  fullCalc(bm)
+end
+
+-- One stat in each of the Calcs tab's modes, on a hidden copy.
+local function byBuffMode(bm, stat, minion)
+  local out = {}
+  for _, mode in ipairs(BUFF_MODES) do
+    setBuffMode(bm, mode[2])
+    local actor = minion and bm.calcsTab.calcsEnv.minion or bm.calcsTab.calcsEnv.player
+    local value = actor and actor.output[stat]
+    if type(value) == "number" then out[mode[1]] = cellText(value) end
+  end
+  return out
+end
+
+--   req.buff_mode: a Calcs tab mode to explain in, or "all" for the stat in every mode.
 --   req.skill: the skill to explain (a name or part of one); req.group: its group number.
 --   Without either, the sidebar's main skill.
 function handlers.look_breakdown(req)
@@ -1591,12 +1623,29 @@ function handlers.look_breakdown(req)
   if wantedGroup or tostring(req.skill or "") ~= "" then
     groupIndex, name, place, others = pickSkill(visible.skillsTab.socketGroupList, mainGroup, req.skill, wantedGroup)
   end
+  local wantedMode = lower(req.buff_mode)
+  if wantedMode ~= "" and wantedMode ~= "all" then buffMode(wantedMode) end
+  if wantedMode == "all" and tostring(req.stat or "") == "" then error("buff_mode all needs a stat", 0) end
+  local inMode = wantedMode ~= "" and wantedMode ~= "all"
   local result
-  if groupIndex == mainGroup and name == mainSkill then
+  if groupIndex == mainGroup and name == mainSkill and wantedMode == "" then
     result = explain(calcsTab, req)
   else
+    if not place then
+      place = visible.skillsTab.socketGroupList[groupIndex].mainActiveSkill or 1
+    end
     local ok, answer = pcall(function()
-      return explain(hiddenWithMainSkill(groupIndex, name, place).calcsTab, req)
+      local bm = hiddenWithMainSkill(groupIndex, name, place)
+      local found
+      if inMode then
+        setBuffMode(bm, buffMode(wantedMode))
+        found = explain(bm.calcsTab, req, "calcsEnv")
+        found.buff_mode = wantedMode
+      else
+        found = explain(bm.calcsTab, req)
+        if wantedMode == "all" then found.by_buff_mode = byBuffMode(bm, req.stat, req.minion) end
+      end
+      return found
     end)
     if breakdownControl then
       -- do not keep the hidden copy alive
@@ -1766,5 +1815,10 @@ function handlers.code_site(req)
   if req.label then error("PoB knows no build site '" .. tostring(req.label) .. "'; it knows: " .. table.concat(names, ", ")) end
   return { label = nil, sites = names }
 end
+
+-- PoB's remaining tabs: the Compare tab's Power Report, boss skills, crafting.
+local here = debug.getinfo(1, "S").source:match("^@(.*[/\\])") or ""
+dofile(here .. "tabs.lua")(handlers, shared,
+  { lower = lower, plain = plain, matches = matches, page = page, sortedKeys = sortedKeys })
 
 end

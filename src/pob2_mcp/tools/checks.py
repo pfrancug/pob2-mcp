@@ -58,7 +58,7 @@ def build_warnings() -> Dict[str, Any]:
 
 @mcp.tool()
 def explain_stat(stat: str = "", skill: str = "", group: int = 0, minion: bool = False, limit: int = 6,
-                 max_rows: int = 40) -> Dict[str, Any]:
+                 max_rows: int = 40, buff_mode: str = "") -> Dict[str, Any]:
     """How PoB arrived at a number: the rows of PoB's Calcs tab that show the stat, each
     with the value PoB displays there and the breakdown PoB pops up when you hover the
     row: its formula lines (e.g. "5 (base) x 1.18 (increased/reduced) = 5.90%"), its
@@ -83,11 +83,19 @@ def explain_stat(stat: str = "", skill: str = "", group: int = 0, minion: bool =
     `minion` explains the minion's numbers. `limit` caps the rows, `max_rows` the lines of
     each table (`total_rows` gives the full count).
 
+    `buff_mode` is the Calcs tab's "Mode": "unbuffed", "buffed", "combat" (in combat) or
+    "effective" (effective DPS, what get_stats and the sidebar use) explains the numbers of
+    that mode; "all" explains as usual and adds `by_buff_mode`, the stat in each of the
+    four modes. Both are calculated on a hidden copy.
+
     The build is not changed.
     """
     def run() -> Dict[str, Any]:
+        extra = {"buff_mode": buff_mode} if buff_mode else {}
         answer = common._request("look_breakdown", timeout=60.0, stat=stat, skill=skill, group=group,
-                                 minion=minion, limit=limit, max_rows=max_rows)
+                                 minion=minion, limit=limit, max_rows=max_rows, **extra)
+        if buff_mode and "buff_mode" not in answer and "by_buff_mode" not in answer:
+            raise RuntimeError("PoB runs an older bridge that ignores buff_mode; call pob_restart")
         answer["source"] = "Path of Building"
         notes = []
         if answer.get("same_skill_in_groups"):
