@@ -47,6 +47,13 @@ Targets Path of Building for Path of Exile 2 ("Path of Building 2", 0.27+) and P
     object), `wi_*` (what-if with PoB's fast calculator), `lib_*` (build folder via
     `main.buildPath`, `..` refused, unsaved-change guard), `enable`/`disable`, `eval`
     (debug, CPU-limited), `quit`.
+  * `main:SetMode` only queues a build switch. `write`, `reload`, `lib_open` and `lib_new`
+    run as jobs that answer once the build is open (`switchBuild`); other requests wait
+    meanwhile. Any command takes `expect` (build name or path); `write` takes the `open_id`
+    from `read`. Tools expose it as `expected_build`. Load hidden builds with `hiddenBuild`
+    only: a failed load would otherwise close the build on screen.
+  * Stats one level down in PoB's output are named `MainHand.*`, `OffHand.*`, `Minion.*`
+    (`statOf`). Infinity is sent as null and is `math.inf` in Python (`pob_calc.numbers`).
   * `wi_tree` gives a what-if session's own tree (reachable paths, allocated nodes) for the
     tree search. Session full calcs go through `wiFullCalc`, which re-equips charms PoB's
     `ReconcileCharmSlots` took off while a change lowered the charm limit.
