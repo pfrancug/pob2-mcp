@@ -55,7 +55,8 @@ def build_warnings() -> Dict[str, Any]:
 
 
 @mcp.tool()
-def explain_stat(stat: str = "", minion: bool = False, limit: int = 6, max_rows: int = 40) -> Dict[str, Any]:
+def explain_stat(stat: str = "", skill: str = "", group: int = 0, minion: bool = False, limit: int = 6,
+                 max_rows: int = 40) -> Dict[str, Any]:
     """How PoB arrived at a number: the rows of PoB's Calcs tab that show the stat, each
     with the value PoB displays there and the breakdown PoB pops up when you hover the
     row: its formula lines (e.g. "5 (base) x 1.18 (increased/reduced) = 5.90%"), its
@@ -63,26 +64,42 @@ def explain_stat(stat: str = "", minion: bool = False, limit: int = 6, max_rows:
     from (item name, passive, gem, base, ...). Use it to answer "why is X this number"
     and "where does X come from".
 
-    `stat` is a PoB stat name as get_stats returns it (Life, FireResist, CritChance,
-    TotalDPS, AverageDamage, ...); rows that show that stat or read its modifiers come
-    first. Plain words ("crit chance", "fire resist") match the Calcs tab's row labels
-    instead. Without a match (or with no `stat`) `available` lists the rows the Calcs tab
-    shows, with the stat names each one uses. `minion` explains the minion's numbers.
-    `limit` caps the rows, `max_rows` the lines of each table (`total_rows` gives the full
-    count).
+    `skill` picks the skill to explain, by name or part of one ("Ice Shot"); `group` picks
+    it by the skill group number get_stats lists, or tells apart two groups with the same
+    skill. Without either it is the sidebar's main skill, the one get_stats answers for,
+    whatever the Calcs tab has selected. Another skill is calculated by PoB on a hidden
+    copy. The answer names the `skill` and `group` it explains.
 
-    The Calcs tab explains the skill selected in that tab (`calcs_skill`), which can
-    differ from the main skill of the sidebar (`main_skill`). The build is not changed.
+    `stat` is a PoB stat name as get_stats returns it (Life, FireResist, CritChance,
+    TotalDPS, AverageDamage, ...). Each row's `match` says why it is there, best first:
+    "shows" (the row shows that stat, or one hand's share of it), "breakdown" (its
+    breakdown is that stat's), "modifiers" (it reads modifiers of that name),
+    "enemy modifiers" (modifiers on the enemy, e.g. the enemy's own crit chance) or
+    "label". `exact` is false when no row shows the stat itself. Plain words ("cooldown",
+    "stun") match the Calcs tab's row labels instead. Without a match (or with no `stat`)
+    `available` lists the rows PoB has for the skill, with the stat names each one uses.
+    `minion` explains the minion's numbers. `limit` caps the rows, `max_rows` the lines of
+    each table (`total_rows` gives the full count).
+
+    The build is not changed.
     """
     def run() -> Dict[str, Any]:
-        answer = common._request("look_breakdown", stat=stat, minion=minion, limit=limit, max_rows=max_rows)
+        answer = common._request("look_breakdown", timeout=60.0, stat=stat, skill=skill, group=group,
+                                 minion=minion, limit=limit, max_rows=max_rows)
         answer["source"] = "Path of Building"
-        if answer.get("calcs_skill") and answer.get("main_skill") and answer["calcs_skill"] != answer["main_skill"]:
-            answer["note"] = (f"PoB's Calcs tab shows {answer['calcs_skill']}, the sidebar's main skill is "
-                              f"{answer['main_skill']}; skill numbers here are for {answer['calcs_skill']}")
+        notes = []
+        if answer.get("same_skill_in_groups"):
+            others = ", ".join(str(number) for number in answer["same_skill_in_groups"])
+            notes.append(f"{answer['skill']} is also in group {others}; this is group {answer['group']}, "
+                         "pass `group` for another one")
         if not answer.get("rows"):
-            answer["note"] = (f"PoB's Calcs tab shows no row for {stat!r}; " if stat else "") + \
-                "pick a row from `available` and pass one of its stat names"
+            notes.append((f"PoB's Calcs tab shows no row for {stat!r}; " if stat else "")
+                         + "pick a row from `available` and pass one of its stat names")
+        elif stat and not answer.get("exact"):
+            notes.append(f"no row shows a stat named {stat!r}; these rows only use modifiers of that name "
+                         "or match by label")
+        if notes:
+            answer["note"] = ". ".join(notes)
         return common._clean(answer)
     return common._safe(run)
 

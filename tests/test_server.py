@@ -462,19 +462,28 @@ def test_build_warnings_points_out_problems(monkeypatch):
     assert answer["warnings"] == reply["warnings"]
 
 
-def test_explain_stat_passes_the_stat_and_flags_a_different_calcs_skill(monkeypatch):
+def test_explain_stat_passes_the_skill_and_notes_other_groups_with_it(monkeypatch):
     sent = {}
 
     def fake_request(command, timeout=20.0, **params):
         sent.update(command=command, **params)
-        return {"stat": "CritChance", "calcs_skill": "Spark", "main_skill": "Arc", "value": 5.9,
-                "rows": [{"row": "Crit Chance", "shows": "5.9%", "breakdown": []}]}
+        return {"stat": "CritChance", "skill": "Spark", "group": 2, "main_skill": "Arc", "main_group": 1,
+                "same_skill_in_groups": [4], "value": 5.9, "exact": True,
+                "rows": [{"row": "Crit Chance", "match": "shows", "shows": "5.9%", "breakdown": []}]}
 
     monkeypatch.setattr(common, "_request", fake_request)
-    answer = checks_tools.explain_stat("CritChance", limit=2)
-    assert sent == {"command": "look_breakdown", "stat": "CritChance", "minion": False, "limit": 2, "max_rows": 40}
-    assert "Spark" in answer["note"] and answer["source"] == "Path of Building"
+    answer = checks_tools.explain_stat("CritChance", skill="spark", limit=2)
+    assert sent == {"command": "look_breakdown", "stat": "CritChance", "skill": "spark", "group": 0,
+                    "minion": False, "limit": 2, "max_rows": 40}
+    assert "Spark is also in group 4" in answer["note"] and answer["source"] == "Path of Building"
     assert "explain_stat" in _tool_names()
+
+
+def test_explain_stat_says_when_no_row_shows_the_stat(monkeypatch):
+    monkeypatch.setattr(common, "_request", lambda command, timeout=20.0, **params: {
+        "stat": "CritChance", "skill": "Spark", "group": 1, "exact": False,
+        "rows": [{"row": "Enemy Damage", "match": "enemy modifiers"}]})
+    assert "no row shows a stat named 'CritChance'" in checks_tools.explain_stat("CritChance")["note"]
 
 
 def test_find_routes_sends_via_and_avoid_and_draws_the_route(monkeypatch, tmp_path):
