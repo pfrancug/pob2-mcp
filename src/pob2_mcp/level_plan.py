@@ -22,7 +22,7 @@ Each checkpoint level has its own order (`make`). The peel starts at the highest
 checkpoint with the finished tree. For each checkpoint the build is put at that level
 (gems at the highest level the character can use, items that need a higher level taken
 off) and passives go until the level PoB's top bar requires for the rest is met. What is
-left is the checkpoint's tree, and the next lower checkpoint starts from it with its own
+left is the checkpoint's tree (a branch it can only afford in part is started), and the next lower checkpoint starts from it with its own
 gear and gems. So every checkpoint's tree is part of the next one's and nothing is ever
 refunded, and the passives between two checkpoints are ordered by what they are worth
 with the gear and gems of the lower one, which the character wears while taking them.
@@ -83,7 +83,8 @@ def peel(wi: Any, objective: Objective, links: Mapping[int, Sequence[int]], orde
          alive: Set[int], deadline: Optional[float] = None,
          state: Optional[Callable[[], Dict[str, Any]]] = None,
          stop: Optional[Callable[[Dict[str, Any]], bool]] = None,
-         room: Optional[Callable[[Dict[str, Any]], int]] = None) -> Tuple[List[Dict[str, Any]], int, List[int]]:
+         room: Optional[Callable[[Dict[str, Any]], int]] = None,
+         trim: Optional[Callable[[Dict[str, Any]], int]] = None) -> Tuple[List[Dict[str, Any]], int, List[int]]:
     """Take the tree apart, cheapest branch per point first. Returns the units in removal
     order ({"nodes": [leaf .. inwards], "loss": score lost, "per_point": loss / points}),
     the number of trials PoB ran, and the passives that could not be taken out without
@@ -91,7 +92,8 @@ def peel(wi: Any, objective: Objective, links: Mapping[int, Sequence[int]], orde
 
     `state` reads the session before each removal; what it returns is kept with the unit
     (the tree with that unit still in it), and the peel ends once `stop` says so.
-    `room` says how many passives may go at once (default: any number)."""
+    `room` says how many passives a cut may have (default: any number). `trim` does not
+    change which branch goes, only how many of its passives go before `stop` is asked again."""
     removed: List[Dict[str, Any]] = []
     alive = set(alive)
     trials = 0
@@ -128,7 +130,7 @@ def peel(wi: Any, objective: Objective, links: Mapping[int, Sequence[int]], orde
             continue
         singles = False
         per, i = best
-        unit = units[i]
+        unit = units[i][:trim(now)] if trim else units[i]
         wi.apply({"remove": list(unit)})
         alive -= set(unit)
         removed.append({"nodes": list(unit), "loss": per * len(unit), "per_point": per, **now})
@@ -251,9 +253,10 @@ def make(xml: str, tree: Mapping[str, Any], levels: Sequence[int], objective: Ob
         try:
             def take(stop: Optional[Callable[[Dict[str, Any]], bool]], nodes: Set[int] = orderable,
                      into: List[Dict[str, Any]] = removed,
-                     room: Optional[Callable[[Dict[str, Any]], int]] = None) -> List[int]:
+                     room: Optional[Callable[[Dict[str, Any]], int]] = None,
+                     trim: Optional[Callable[[Dict[str, Any]], int]] = None) -> List[int]:
                 nonlocal trials
-                gone, tried, left = peel(wi, objective, links, nodes, have, deadline, wi.level, stop, room)
+                gone, tried, left = peel(wi, objective, links, nodes, have, deadline, wi.level, stop, room, trim)
                 trials += tried
                 for unit in gone:
                     have.difference_update(unit["nodes"])
@@ -268,7 +271,9 @@ def make(xml: str, tree: Mapping[str, Any], levels: Sequence[int], objective: Ob
             if ascendancy and not own:
                 ascend(TRIAL_POINTS * sum(1 for at in trials_at if at <= level))
             if not own:
-                take(lambda now: now["required_level"] <= level)
+                # one passive less lowers the required level by one at most: a branch the
+                # character can only afford in part is cut there, so no points are left over
+                take(lambda now: now["required_level"] <= level, trim=lambda now: now["required_level"] - level)
                 snapshot()
             if lowest:
                 if ascendancy:

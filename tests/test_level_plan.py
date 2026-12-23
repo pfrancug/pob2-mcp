@@ -143,6 +143,12 @@ def test_each_checkpoint_is_ordered_at_its_own_level_without_refunds():
     assert plan["start_level"] == 1 and plan["anchored"] == []
 
 
+def test_a_checkpoint_starts_a_branch_it_cannot_afford_yet():
+    _, plan = _make([6, 7, 9])
+    by_level = {row["level"]: row["have"] for row in plan["checkpoints"]}
+    assert [len(by_level[level]) for level in (6, 7, 9)] == [6, 7, 9]  # every point is spent
+
+
 def test_a_checkpoint_without_damage_is_ordered_with_the_builds_items():
     pob, plan = _make([4, 9])
     assert "whatever level they need" in plan["checkpoints"][0]["ordered_with"]

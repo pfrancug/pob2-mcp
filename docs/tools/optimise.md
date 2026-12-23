@@ -101,7 +101,8 @@ metric nothing still appear when something worth more lies behind them.
 Each checkpoint has its own order. It starts from the tree of the next higher checkpoint,
 puts the build at the checkpoint's level with the gems and gear the character can use
 there, and takes branches out until PoB's own "Required Level" (the one in its top bar,
-with quest points per act and extra points) is low enough. So the passives you take between
+with quest points per act and extra points) is low enough. A branch the character can only
+pay for in part is started, so a checkpoint has no points left over. So the passives you take between
 level 20 and 30 are the ones worth most with level 20 gear, and nothing is ever refunded.
 When that gear does no damage, because the weapon needs a higher level, the passives
 cannot be told apart; the checkpoint is then measured with all of its items on, and if

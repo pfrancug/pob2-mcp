@@ -1036,8 +1036,9 @@ end
 
 -- Passives a deallocate trial takes away: the asked nodes and every node that would
 -- lose its connection to the tree, as PassiveSpec:DeallocNode removes them (each
--- node's `depends`, PoB's list of nodes only connected through it). With several
--- asked nodes, a node reachable only through more than one of them is found with
+-- node's `depends`, PoB's list of nodes only connected through it). A node reachable
+-- only through more than one asked node, and a weapon-set passive whose path a passive
+-- of the main tree carries (PoB drops it, but `depends` does not list it), is found with
 -- PoB's own path search (PassiveSpec:FindStartFromNode) while the taken nodes are
 -- briefly marked unallocated. A node that is not allocated is refused.
 -- Returns the node set (nil if empty) and the orphaned nodes { {id, name} }.
@@ -1053,7 +1054,11 @@ local function wiRemoveSet(spec, ids)
     for _, dep in ipairs(node.depends or {}) do set[dep] = true end
     set[node] = true
   end
-  if nAsked > 1 then
+  local weaponSets = false
+  for _, node in pairs(spec.allocNodes) do
+    if (node.allocMode or 0) > 0 then weaponSets = true break end
+  end
+  if nAsked > 1 or (nAsked > 0 and weaponSets) then
     local function reaches(node)
       local visited = {}
       local found = spec:FindStartFromNode(node, visited, nil, node.allocMode)
