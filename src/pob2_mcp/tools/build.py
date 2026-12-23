@@ -459,16 +459,17 @@ def switch_set(tree: str = "", items: str = "", skills: str = "", config: str = 
 
 @mcp.tool()
 def list_config(query: str = "", relevant_only: bool = True, changed_only: bool = False,
-                limit: int = 60) -> Dict[str, Any]:
+                limit: int = 60, offset: int = 0) -> Dict[str, Any]:
     """The open build's Configuration options as PoB lists them: enemy (boss, level,
     resistances), charges, conditions ("always moving", "on full life"), ... (quest rewards
     are passives on the tree since PoB 0.27: build_warnings lists them)
 
     Each has var (pass it to set_config), label, section, value, default and, for lists,
     the options. relevant_only keeps what PoB shows for this build; changed_only keeps
-    options that differ from the default.
+    options that differ from the default. offset skips options, for the next page.
     """
-    return common._look("look_config", query=query, relevant_only=relevant_only, changed_only=changed_only, limit=limit)
+    return common._look("look_config", query=query, relevant_only=relevant_only, changed_only=changed_only, limit=limit,
+                        offset=offset or None)
 
 
 def _config_value(option: Dict[str, Any], value: Any) -> Any:

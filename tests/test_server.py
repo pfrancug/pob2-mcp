@@ -402,6 +402,33 @@ def test_rank_anoints_needs_an_anointable_item(monkeypatch):
     assert "cannot be anointed" in rankings_tools.rank_anoints()["error"]
 
 
+def test_rank_runes_tries_each_rune_in_one_socket(monkeypatch):
+    sent = {}
+    reply = {"item": "Staff", "sockets": ["Old Rune", "None"], "socket": 2,
+             "too_high": [{"rune": "High", "level": 90}], "at_limit": [],
+             "runes": [{"rune": "Alpha", "type": "Rune", "mods": ["+10% a"], "text": "A", "limit": 1},
+                       {"rune": "Beta", "type": "SoulCore", "mods": ["b"], "text": "B"}]}
+
+    def fake_evaluate(trials, fields=None, config=None, **kw):
+        sent["trials"] = trials
+        return {"base": {"CombinedDPS": 100.0}, "rows": [
+            {"index": 1, "name": "Alpha", "ok": True, "change": {"CombinedDPS": {"after": 110.0, "change": 10.0}}},
+            {"index": 2, "name": "Beta", "ok": True, "change": {}}]}
+
+    class Meta:
+        meta = type("M", (), {"level": 80})
+
+    monkeypatch.setattr(common, "_open_xml", lambda: "<x/>")
+    monkeypatch.setattr(rankings_tools.Build, "loads", staticmethod(lambda xml: Meta()))
+    monkeypatch.setattr(common, "Bridge", _fake_bridge(lambda c, p: sent.update(params=p) or reply))
+    monkeypatch.setattr(evaluate_tools, "_evaluate", fake_evaluate)
+    out = rankings_tools.rank_runes("Weapon 1")
+    assert sent["params"] == {"slot": "Weapon 1", "socket": 0, "level": 80, "query": ""}
+    assert sent["trials"][0] == {"name": "Alpha", "item": {"slot": "Weapon 1", "text": "A"}}
+    assert [r["rune"] for r in out["results"]] == ["Alpha"] and out["results"][0]["limit"] == 1
+    assert out["socket"] == 2 and out["replaces"] is None and out["too_high"]
+
+
 def test_lua_trial_anoint_shapes():
     assert evaluate_tools._lua_trial(None, 1, {"anoint": "Alpha"}) == {"anoint": {"slot": "Amulet", "node": "Alpha"}}
     assert evaluate_tools._lua_trial(None, 1, {"anoint": {"node": "12", "slot": "Ring 1"}}) == {"anoint": {"slot": "Ring 1", "node": 12}}

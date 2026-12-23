@@ -130,7 +130,7 @@ it with Ctrl+Alt+C instead.
 
 | Tool | Does |
 |---|---|
-| `list_config(query="", relevant_only=true, changed_only=false, limit=60)` | PoB's own option list with each option's var, label, section, current value, default, choices and short info. `changed_only` keeps the options that differ from the default. Quest rewards are passives on the tree (see `build_warnings`). |
+| `list_config(query="", relevant_only=true, changed_only=false, limit=60, offset=0)` | PoB's own option list with each option's var, label, section, current value, default, choices and short info. `changed_only` keeps the options that differ from the default. Quest rewards are passives on the tree (see `build_warnings`). |
 | `set_config(settings, save=false, expected_build="")` | `{"var": value, ...}`; values are checked against PoB's options (lists take value or label, tick boxes true/false). Applied like `edit_build`, with PoB's numbers before and after. |
 
 ## Build codes and links

@@ -1,4 +1,4 @@
-"""Game data tools: gems, spectres, uniques, mods, passives and routes, read live from PoB."""
+"""Game data tools: gems, spectres, uniques, bases, mods, passives and routes, read live from PoB."""
 
 from __future__ import annotations
 
@@ -12,74 +12,97 @@ from .common import mcp
 
 @mcp.tool()
 def find_gems(query: str = "", support: Optional[bool] = None, in_description: bool = False,
-              limit: int = 30) -> Dict[str, Any]:
+              limit: int = 30, offset: int = 0) -> Dict[str, Any]:
     """Search PoB's skill and support gems by name, tags or type ("cold projectile", "minion").
 
-    support=true for supports only, false for skills only. Every word must match.
+    support=true for supports only, false for skills only. Every word must match. limit is
+    at most 200; offset skips that many matches for the next page (`total` counts all).
     """
-    return common._look("look_gems", query=query, support=support, in_description=in_description, limit=limit)
+    return common._look("look_gems", query=query, support=support, in_description=in_description, limit=limit,
+                        offset=offset or None)
 
 
 @mcp.tool()
-def gem_info(name: str) -> Dict[str, Any]:
-    """One gem from PoB's data: description, tags, skill types, requirements, max level;
-    for supports, the skill types they support."""
-    return common._look("look_gem", name=name)
+def gem_info(name: str, level: int = 0, quality: int = 0) -> Dict[str, Any]:
+    """One gem from PoB's data: description, tags, skill types, weapons it needs, max level;
+    for supports, the skill types they support.
+
+    level adds `at_level`: the cost, cooldown, level and attribute requirements at that gem
+    level and what PoB's gem tooltip says the skill does (quality applies to that text)."""
+    return common._look("look_gem", name=name, level=level or None, quality=quality or None)
 
 
 @mcp.tool()
 def find_spectres(query: str = "", category: str = "", recommended: bool = False,
-                  limit: int = 30) -> Dict[str, Any]:
+                  limit: int = 30, offset: int = 0) -> Dict[str, Any]:
     """Search PoB's spectre and beast library by name, area, skill or category.
 
     category: Beast, Humanoid, Eldritch, Construct, Demon or Undead. recommended=true
     keeps only the ones PoB's own library marks as recommended spectres or beasts.
-    Every word of query must match.
+    Every word of query must match. offset skips matches, for the next page.
     """
     return common._look("look_spectres", query=query, category=category or None,
-                 recommended=recommended or None, limit=limit)
+                 recommended=recommended or None, limit=limit, offset=offset or None)
 
 
 @mcp.tool()
-def spectre_info(name: str) -> Dict[str, Any]:
+def spectre_info(name: str, level: int = 0) -> Dict[str, Any]:
     """One spectre or beast from PoB's library: life and damage scaling, resistances (as a
-    spectre and as a companion), reservation costs, where it spawns and its skills."""
-    return common._look("look_spectre", name=name)
+    spectre and as a companion), reservation costs, where it spawns and its skills, with
+    what each skill does (`skill_details`) at monster level `level` (default 80)."""
+    return common._look("look_spectre", name=name, level=level or None)
 
 
 @mcp.tool()
-def find_uniques(query: str = "", slot: str = "", full: bool = False, limit: int = 20) -> Dict[str, Any]:
+def find_uniques(query: str = "", slot: str = "", full: bool = False, limit: int = 20,
+                 offset: int = 0) -> Dict[str, Any]:
     """Search PoB's unique items by name, base or mod text ("minion", "spirit").
 
     slot narrows by item type or base ("ring", "bow", "body armour"). full=true adds
     variants, requirements and the item text, which edit_build's item change accepts.
+    offset skips matches, for the next page.
     """
-    return common._look("look_uniques", query=query, slot=slot or None, full=full, limit=limit)
+    return common._look("look_uniques", query=query, slot=slot or None, full=full, limit=limit,
+                        offset=offset or None)
+
+
+@mcp.tool()
+def find_bases(query: str = "", type: str = "", limit: int = 30, offset: int = 0) -> Dict[str, Any]:
+    """Search PoB's item bases by name or implicit ("cuirass", "spirit"), with their
+    requirements and their own armour, evasion, energy shield or weapon damage.
+
+    type: an item type or armour sub type ("Body Armour", "Bow", "Evasion", "Gloves
+    Armour/Evasion"). Sorted by type, then level. offset skips matches, for the next page.
+    """
+    return common._look("look_bases", query=query, type=type or None, limit=limit, offset=offset or None)
 
 
 @mcp.tool()
 def find_mods(query: str = "", item_type: str = "", affix: str = "", kind: str = "",
-              limit: int = 30) -> Dict[str, Any]:
+              limit: int = 30, offset: int = 0) -> Dict[str, Any]:
     """Search the item mods PoB knows ("maximum life", "attack speed"), with tiers and levels.
 
     item_type: e.g. "ring", "boots", "bow"; affix: "Prefix" or "Suffix"; kind: the mod
     list (Item, Jewel, Flask, Charm, Runes, Corruption, Desecrated, ...; default: those).
+    Hand-wrap mods are listed for "Fists of Stone". PoB records no item type for alloy mods:
+    with item_type they are left out and counted (`alloy_mods_left_out`). offset skips
+    matches, for the next page.
     """
     return common._look("look_mods", query=query, item_type=item_type or None, affix=affix or None,
-                 kind=kind or None, limit=limit)
+                 kind=kind or None, limit=limit, offset=offset or None)
 
 
 @mcp.tool()
 def find_passives(query: str = "", type: str = "", ascendancy: str = "", unallocated: bool = False,
-                  limit: int = 25) -> Dict[str, Any]:
+                  limit: int = 25, offset: int = 0) -> Dict[str, Any]:
     """Search the passive tree by name or stat text ("life", "projectile speed").
 
     type: "Notable", "Keystone", "Normal" or "Socket"; ascendancy: an ascendancy name.
     With a build open, each result says whether it is allocated and how many points it
-    needs, nearest first.
+    needs, nearest first. offset skips matches, for the next page.
     """
     return common._look("look_passives", query=query, type=type or None, ascendancy=ascendancy or None,
-                 unallocated=unallocated, limit=limit)
+                 unallocated=unallocated, limit=limit, offset=offset or None)
 
 
 @mcp.tool()
