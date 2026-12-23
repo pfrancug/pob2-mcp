@@ -32,11 +32,11 @@ local LUA = %s
 main = { mode = "BUILD", popups = {} }
 function main:OpenMessagePopup() error("a popup stayed open") end
 local build
-local function spec(title) return { title = title, treeVersion = "0_4", CountAllocNodes = function() return 3 end } end
+local function spec(title) return { title = title, treeVersion = "0_4", allocNodes = {}, tree = {}, CountAllocNodes = function() return 3 end } end
 local Export = {
   DefaultDir = function() return "C:/Planner/" end,
   BuildPath = function(name, version, dir) return dir:match("^(.*[/\\])") .. name .. ".build" end,
-  ResolveSelection = function(_, s) chosen = s; return spec("x") end,
+  ResolveSelection = function(bm, s) return bm.treeTab.specList[s.specIndex] end,
   WriteFile = function(_, path) written = path; return path end,
   ReadFile = function(path) return { name = "n", passives = { { id = "a" } }, skills = {} } end,
   ListBuildFiles = function() return {} end,
@@ -98,3 +98,32 @@ def test_import_returns_pobs_popups_as_warnings():
     assert done["warnings"] == ["Tree Import: 1 unknown passive(s) were skipped."]
     assert done["tree"] == {"id": 1, "name": "Acts", "points_used": 3}
     assert "no skills" in empty["error"] and "no such file" in missing["error"]
+
+
+def test_export_and_import_name_what_the_format_cannot_hold():
+    exported, imported = _planner("""
+      local acts = build.treeTab.specList[1]
+      acts.jewels = { [5] = 1 }
+      acts.allocNodes = { [5] = {}, [7] = {} }
+      acts.hashOverrides = { [7] = { variantEffectId = 9, dn = "Clan Relic" } }
+      build.itemsTab.items = { [1] = { name = "Ruby" } }
+      build.treeTab.specList[2].allocNodes = { [7] = {} }
+      build.importTab.ImportBuildPlannerTree = function() build.treeTab.activeSpec = 2 end
+      return ask("planner_export", {}) .. "," .. ask("planner_import", { file = "there", tree = true })""")
+    lost = {"tree_jewels": ["Ruby"], "pick_one_choices": ["Clan Relic"]}
+    assert exported["files"][0]["not_in_file"] == lost
+    assert imported["lost"] == lost
+
+
+def test_import_gives_attribute_passives_the_attribute_the_file_names():
+    done, = _planner("""
+      local set, acts = {}, build.treeTab.specList[1]
+      Export.ReadFile = function() return { passives = { { id = "str7", additional_text = "Allocate Intelligence" } } } end
+      acts.tree = { nodeIdByStringId = { str7 = 7 } }
+      acts.allocNodes, acts.nodes, acts.hashOverrides = { [7] = {} }, {}, {}
+      acts.nodeNotes = { [7] = "Allocate Intelligence" }
+      acts.GetAttributeIndexForNodeId = function(_, id, name) return name == "Intelligence" and 3 or 0 end
+      acts.SwitchAttributeNode = function(_, id, index) set[id] = index end
+      ask("planner_import", { file = "there", tree = true })
+      return json.encode({ index = set[7], note = acts.nodeNotes[7] or "none" })""")
+    assert done == {"index": 3, "note": "none"}

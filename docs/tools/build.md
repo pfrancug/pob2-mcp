@@ -154,11 +154,23 @@ PoB reads and writes the files of the game's build planner itself
 (`Documents\My Games\Path of Exile 2\BuildPlanner`); these tools call its own export and
 import.
 
+The format does not hold everything, so a file made from a build and imported back can give
+different numbers:
+
+- jewels socketed in the tree and the option taken on a pick-one passive (quest rewards) are
+  not in it; `not_in_file` (export) and `lost` (import) name them;
+- gem level and quality are only note text, so imported gems come at PoB's default level and
+  quality, without Full DPS marks;
+- items are only notes, and an Attribute passive that has its own note loses its attribute.
+
+Attribute passives keep their Strength, Dexterity or Intelligence: PoB's own import button
+gives them all Strength, and `import_planner` sets what the file names afterwards.
+
 | Tool | Does |
 |---|---|
 | `list_planner_files(folder="")` | The `.build` files there, with their full paths. |
 | `export_planner(name="", tree="", skills="", items="", all_loadouts=false, author="", description="", item_text=true, overwrite=false, folder="", expected_build="")` | Writes the open build as a `.build` file: the active passive tree, skill set and item set, or the ones named (see `list_sets`); `all_loadouts` writes one file per loadout. An existing file is only replaced with `overwrite`. The answer counts the passives, skills and items in each file. The build is not changed. |
-| `import_planner(file, tree=true, skills=false, folder="", expected_build="")` | Adds the file's passive tree as a new tree, and with `skills` its skills as a new skill set, and makes them active. PoB takes no items from these files, and they carry no Full DPS marks, so `FullDPS` reads 0 after importing skills until you mark them in PoB. `warnings` lists what PoB skipped, and the answer has the numbers before and after. Not written to disk; `undo_edit` takes it back. |
+| `import_planner(file, tree=true, skills=false, folder="", expected_build="")` | Adds the file's passive tree as a new tree, and with `skills` its skills as a new skill set, and makes them active. PoB takes no items from these files. `warnings` lists what PoB skipped, and the answer has the numbers before and after. Not written to disk; `undo_edit` takes it back. |
 
 ## Character import (PoB's Import tab)
 

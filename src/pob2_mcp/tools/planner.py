@@ -28,6 +28,8 @@ def export_planner(name: str = "", tree: str = "", skills: str = "", items: str 
     you name (name or id, see list_sets). all_loadouts=true writes one file per loadout.
     name: the build name in game and the file name (default: the build's name).
     item_text: items without a note get one listing their mods.
+    The format has no place for jewels in tree sockets, pick-one quest choices, or gem level
+    and quality (only as note text); `not_in_file` names what a file leaves out. Tell the user.
     overwrite: replace a file that is already there; ask the user first.
     The files go to the game's BuildPlanner folder, or to `folder`. The build is not changed.
     """
@@ -48,7 +50,9 @@ def import_planner(file: str, tree: bool = True, skills: bool = False, folder: s
     file: a name from list_planner_files, or a full path. tree=true adds its passive tree as
     a new tree and makes it active; skills=true adds its skills as a new skill set and makes
     it active. PoB takes nothing else from these files (no items). `warnings` is what PoB
-    skipped. Nothing is written to disk until save_build; undo_edit takes the import back.
+    skipped. The new tree has no jewels in its sockets and no pick-one quest choices (`lost`
+    names those the tree before had), and gems come at PoB's default level and quality, so
+    numbers can differ from the build the file was made from. Tell the user. Nothing is written to disk until save_build; undo_edit takes the import back.
     expected_build: name or path of the build that must be open; refuses if another one is.
     """
     def run() -> Dict[str, Any]:

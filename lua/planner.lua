@@ -93,6 +93,59 @@ local function selection(bm, req)
   }
 end
 
+-- What a passive tree has that a .build file has no place for: the jewels in its sockets and
+-- the options taken on pick-one passives (quest rewards). PoB's import leaves both empty.
+local function treeExtras(bm, spec)
+  local jewels, choices = {}, {}
+  for id, itemId in pairs(spec and spec.jewels or {}) do
+    local item = bm.itemsTab.items[itemId]
+    if item and spec.allocNodes[id] then jewels[#jewels + 1] = item.name end
+  end
+  for id, override in pairs(spec and spec.hashOverrides or {}) do
+    if override.variantEffectId and spec.allocNodes[id] then choices[#choices + 1] = { id = id, name = override.dn } end
+  end
+  table.sort(jewels)
+  table.sort(choices, function(a, b) return a.id < b.id end)
+  return jewels, choices
+end
+
+local function names(choices)
+  local out = {}
+  for _, choice in ipairs(choices) do out[#out + 1] = choice.name end
+  return out
+end
+
+local function notInFile(bm, spec)
+  local jewels, choices = treeExtras(bm, spec)
+  if #jewels == 0 and #choices == 0 then return nil end
+  return { tree_jewels = #jewels > 0 and jewels or nil, pick_one_choices = #choices > 0 and names(choices) or nil }
+end
+
+-- The file says which attribute an Attribute passive gives only as a note ("Allocate
+-- Intelligence"). PoB's import looks that word up in lower case, finds nothing and takes
+-- Strength, so set the noted attribute afterwards with PoB's own functions.
+local function setAttributes(spec, passives)
+  local ids, count = spec.tree.nodeIdByStringId or {}, 0
+  for _, passive in ipairs(passives) do
+    local id = type(passive) == "table" and ids[passive.id]
+    local note = id and type(passive.additional_text) == "string" and passive.additional_text
+    -- notes marked by colour are read right by PoB itself
+    if note and spec.allocNodes[id] and not note:match("<rgb%(") then
+      local lower = note:lower()
+      local word = lower:match("strength") or lower:match("dexterity") or lower:match("intelligence")
+      local name = word and word:sub(1, 1):upper() .. word:sub(2)
+      local index = name and spec:GetAttributeIndexForNodeId(id, name) or 0
+      if index > 0 then
+        spec:SwitchAttributeNode(id, index)
+        if spec.hashOverrides[id] then spec:ReplaceNode(spec.nodes[id], spec.hashOverrides[id]) end
+        if spec.nodeNotes and spec.nodeNotes[id] == "Allocate " .. name then spec.nodeNotes[id] = nil end
+        count = count + 1
+      end
+    end
+  end
+  return count
+end
+
 -- What a written file holds, read back with PoB's own reader.
 local function summary(Export, path)
   local t = Export.ReadFile(path)
@@ -141,6 +194,13 @@ function handlers.planner_export(req)
       error("already there, nothing was written (overwrite=true replaces): " .. table.concat(there, ", "), 0)
     end
   end
+  -- PoB names each loadout's file after it, so the sets are matched to files by path
+  local specs = {}
+  if loadouts then
+    for i, loadout in ipairs(loadouts) do specs[paths[i]] = (Export.ResolveSelection(bm, loadout)) end
+  else
+    specs[paths[1]] = (Export.ResolveSelection(bm, chosen))
+  end
   local written, errors = {}, {}
   if loadouts then
     written, errors = Export.WriteAllLoadouts(bm, Export.BuildPath(meta.name, nil, dir), meta, loadouts)
@@ -150,7 +210,11 @@ function handlers.planner_export(req)
   end
   if #written == 0 then error("PoB could not write the file: " .. table.concat(errors, "; "), 0) end
   local files = {}
-  for _, path in ipairs(written) do files[#files + 1] = summary(Export, path) end
+  for _, path in ipairs(written) do
+    local entry = summary(Export, path)
+    entry.not_in_file = notInFile(bm, specs[path])
+    files[#files + 1] = entry
+  end
   return { files = files, errors = #errors > 0 and errors or nil }
 end
 
@@ -173,12 +237,18 @@ function handlers.planner_import(req)
     error("the file has no skills", 0)
   end
 
+  local jewels, choices = {}, {}
+  if req.tree then jewels, choices = treeExtras(bm, bm.treeTab.specList[bm.treeTab.activeSpec]) end
+
   -- PoB reports what it skipped in popups: collect their text instead of leaving them open
   local notes = {}
   local popup = rawget(main, "OpenMessagePopup")
   main.OpenMessagePopup = function(_, title, text) notes[#notes + 1] = plain(title) .. ": " .. plain(text) end
   local ok, failure = pcall(function()
-    if req.tree then bm.importTab:ImportBuildPlannerTree(path) end
+    if req.tree then
+      bm.importTab:ImportBuildPlannerTree(path)
+      setAttributes(bm.treeTab.specList[bm.treeTab.activeSpec], content.passives)
+    end
     if req.skills then bm.importTab:ImportBuildPlannerSkills(path) end
   end)
   main.OpenMessagePopup = popup
@@ -190,6 +260,17 @@ function handlers.planner_import(req)
     local spec = bm.treeTab.specList[bm.treeTab.activeSpec]
     out.tree = { id = bm.treeTab.activeSpec, name = spec.title or "Default", class = spec.curClassName,
                  ascendancy = spec.curAscendClassName, points_used = (spec:CountAllocNodes()) }
+    -- what the tree that was active had and the imported one does not
+    local unchosen = {}
+    for _, choice in ipairs(choices) do
+      if spec.allocNodes[choice.id] and not (spec.hashOverrides or {})[choice.id] then
+        unchosen[#unchosen + 1] = choice.name
+      end
+    end
+    if #jewels > 0 or #unchosen > 0 then
+      out.lost = { tree_jewels = #jewels > 0 and jewels or nil,
+                   pick_one_choices = #unchosen > 0 and unchosen or nil }
+    end
   end
   if req.skills then
     local id = bm.skillsTab.activeSkillSetId
