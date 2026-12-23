@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `compare_power` runs PoB's Power Report against a saved build; `explain_stat` takes the Calcs tab's `buff_mode`; `find_boss_skills` and `find_crafting` look up boss hits, essences, liquid emotions and runeforging.
+- `remember_builds` stores PoB's numbers for your saved builds, and `compare_pob_versions` lists what a PoB update changed and which of those builds it affects.
 - `edit_build` adds, removes, renames and switches skill groups, switches single gems, picks the spectre or companion, skill part, stages and count, includes a group in Full DPS, and switches flasks and charms. `skill_options` lists what PoB offers for each skill.
 - `rank_party` ranks changes to a support build by what they do for the carry, can leave out each effect in turn, and takes the number of curses the enemy can have.
 - `export_planner`, `import_planner` and `list_planner_files`: the `.build` files of the in-game build planner, written and read by PoB itself.
@@ -42,6 +44,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Planner files: `export_planner` and `import_planner` name what a `.build` file cannot hold, such as pick-one quest rewards and jewels in the tree.
+- `import_planner` keeps the attribute the file names on Attribute passives; PoB's own import turns them all into Strength.
 - `find_gems` and `gem_info` call the gem's attribute shares `attribute_percent`, not `requires`: they are not requirement points.
 - `find_mods` returns the text of runes, soul cores and idols, not only their names, and searches it.
 - Searching or ranking by `FullDPS` never found a gain; it is measured now.
@@ -53,7 +57,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Minion skills showed 0 damage, and attacks showed no damage per hit.
 - Numbers without a limit were missing from answers; they are now `null`.
 - Item text that was retyped or pasted without PoB's hidden labels and rolls made affinities and catalysts count less. They are now put back, with a warning for what is still missing.
-- `optimize_tree` and `optimize_build` counted unspent passive points against level 100, so a level 94 character seemed to have 6 more points than it does. They now count the points at the build's character level. Needs bridge 1.33.
+- `optimize_tree` and `optimize_build` counted unspent passive points against level 100, so a level 94 character seemed to have 6 more points than it does. They now count the points at the build's character level. Needs bridge 1.35.
 - Fast results kept charging Spirit for a curse taken out of Blasphemy, and charged none for one put in.
 - A trial PoB could not set up completely could leave part of its change in the trials after it.
 - `gem_info` showed a skill's types as "true" instead of their names.
