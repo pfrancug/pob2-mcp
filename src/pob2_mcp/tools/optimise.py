@@ -786,7 +786,7 @@ def party_apply(support: str = "", apply: bool = False, clear: bool = False,
         before = common._calc(original, fields)["stats"]
         after = common._calc(build.to_xml(), fields)["stats"]
         out: Dict[str, Any] = {"source": "Path of Building", "build": name, "support": None if clear else support,
-                               "buffs": buffs, **change, "stats": common._delta(before, after)}
+                               "buffs": buffs, **change, "stats": common._delta(before, after, fields)}
         if apply:
             common._guard()
             with LiveSession(expect=measured) as session:

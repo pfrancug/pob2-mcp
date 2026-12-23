@@ -21,6 +21,7 @@ then report the numbers as *unknown*, never fall back to a guess.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -40,6 +41,13 @@ class PoBCalcError(RuntimeError):
     """PoB was reached but could not calculate this build (it said why)."""
 
 
+def numbers(raw: Optional[Dict[str, Any]]) -> Dict[str, float]:
+    """PoB's stats from a bridge reply. JSON has no infinity: PoB's "no limit" arrives as
+    null and becomes ``math.inf`` here, so comparisons work (tools answer null again)."""
+    return {k: math.inf if v is None else v for k, v in (raw or {}).items()
+            if v is None or (isinstance(v, (int, float)) and not isinstance(v, bool))}
+
+
 @dataclass
 class PoBGroup:
     index: int
@@ -52,6 +60,7 @@ class PoBGroup:
     superseded: List[str]
     output: Dict[str, float]
     minion_output: Optional[Dict[str, float]] = None
+    minion: Optional[str] = None
     error: Optional[str] = None
 
     @classmethod
@@ -65,8 +74,9 @@ class PoBGroup:
             skill_flags=list(raw.get("skillFlags") or []),
             gems=list(raw.get("gems") or []),
             superseded=list(raw.get("superseded_supports") or []),
-            output={k: float(v) for k, v in (raw.get("output") or {}).items() if isinstance(v, (int, float))},
-            minion_output=raw.get("minion_output") or None,
+            output={k: float(v) for k, v in numbers(raw.get("output")).items()},
+            minion_output=numbers(raw.get("minion_output")) or None,
+            minion=raw.get("minion"),
             error=raw.get("error"),
         )
 
@@ -75,7 +85,7 @@ class PoBGroup:
             "index": self.index, "label": self.label, "enabled": self.enabled, "skill": self.skill,
             "skill_types": self.skill_types, "skill_flags": self.skill_flags, "gems": self.gems,
             "superseded_supports": self.superseded, "output": self.output,
-            "minion_output": self.minion_output, "error": self.error,
+            "minion": self.minion, "minion_output": self.minion_output, "error": self.error,
         }
 
 
@@ -116,15 +126,20 @@ class PoBCalc:
 
 
 def calculate(xml: str, *, groups: bool = True, timeout: float = 60.0,
-              bridge: Optional[Bridge] = None) -> PoBCalc:
-    """Ask the running PoB to calculate ``xml``. Raises PoBUnavailable / PoBCalcError."""
+              bridge: Optional[Bridge] = None, fields: Optional[List[str]] = None) -> PoBCalc:
+    """Ask the running PoB to calculate ``xml``. Raises PoBUnavailable / PoBCalcError.
+
+    ``output`` has every number PoB calculated, each weapon's and the minion's own as
+    ``MainHand.*``, ``OffHand.*`` and ``Minion.*``; ``fields`` adds stats to each group's
+    ``output``, which otherwise has the usual skill stats."""
     if not xml or "<PathOfBuilding" not in xml:
         raise PoBCalcError("this is not a Path of Building build file")
     own = bridge is None
     try:
         if own:
             bridge = Bridge(timeout=timeout).connect()
-        reply = bridge.request("calc", timeout=timeout, xml=xml, groups=groups)
+        reply = bridge.request("calc", timeout=timeout, xml=xml, groups=groups,
+                               **({"fields": list(fields)} if fields else {}))
     except LiveError as exc:
         name = type(exc).__name__
         if name in {"BridgeCommandError"}:
@@ -136,7 +151,7 @@ def calculate(xml: str, *, groups: bool = True, timeout: float = 60.0,
                 bridge.close()
             except Exception:  # noqa: BLE001
                 pass
-    output = {k: float(v) for k, v in (reply.get("output") or {}).items() if isinstance(v, (int, float))}
+    output = {k: float(v) for k, v in numbers(reply.get("output")).items()}
     if not output:
         raise PoBCalcError("Path of Building returned no numbers for this build")
     return PoBCalc(

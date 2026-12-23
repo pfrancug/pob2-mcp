@@ -10,6 +10,7 @@ only weighs and compares them.
 
 from __future__ import annotations
 
+import math
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Union
 
 _KINDS = ("at_least", "at_most", "max_drop", "max_drop_percent")
@@ -22,6 +23,16 @@ Number = Union[int, float]
 
 def _number(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _minus(value: Number, base: Number) -> float:
+    """value - base, where two "no limit" (infinite) values are equal."""
+    return 0.0 if value == base else value - base
+
+
+def _percent(value: Number, base: Number) -> float:
+    change = _minus(value, base)
+    return change if math.isinf(change) else change / abs(base) * 100
 
 
 class Limit:
@@ -179,14 +190,14 @@ class Objective:
             if not self.metric:
                 return 0.0
             value = stats.get(self.metric, base.get(self.metric))
-            return value - base[self.metric] if _number(value) else float("-inf")
+            return _minus(value, base[self.metric]) if _number(value) else float("-inf")
         total = 0.0
         for stat, weight in self.goals.items():
             value = stats.get(stat, base[stat])
             if not _number(value):
                 return float("-inf")
-            total += weight * (value - base[stat]) / abs(base[stat]) * 100
-        return round(total, 4)
+            total += weight * _percent(value, base[stat])
+        return float("-inf") if math.isnan(total) else round(total, 4)
 
     def breaks(self, stats: Mapping[str, Any], base: Mapping[str, Any]) -> List[Dict[str, Any]]:
         """The limits these stats break. A limit the build already breaks only asks that the

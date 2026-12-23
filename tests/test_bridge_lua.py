@@ -124,6 +124,13 @@ def test_a_build_that_does_not_open_is_an_error_and_leaves_none_open():
     assert not write["ok"] and "no build is open" in write["error"]
 
 
+def test_a_second_failure_is_seen_while_pob_still_shows_the_first():
+    first, second, opened = _bridge("""local open = '{"id":1,"cmd":"lib_open","path":"Broken"}'
+      return ask(open, open, '{"id":2,"cmd":"lib_open","path":"A"}')""")
+    assert "bad file" in first["error"] and "bad file" in second["error"]
+    assert opened["ok"]
+
+
 def test_a_build_pob_wants_to_convert_does_not_count_as_open():
     old, info = _bridge("""return ask('{"id":1,"cmd":"lib_open","path":"Old"}', '{"id":2,"cmd":"info"}')""")
     assert not old["ok"] and "convert Old" in old["error"]

@@ -21,12 +21,17 @@ from __future__ import annotations
 from typing import Any, Iterable, Mapping, Sequence
 
 from pob2_mcp.live import Bridge, BridgeCommandError, LiveError
-from pob2_mcp.pob_calc import PoBCalcError, PoBUnavailable
+from pob2_mcp.pob_calc import PoBCalcError, PoBUnavailable, numbers
 
 #: trials sent per bridge request. PoB works through a request a few ms per frame
 #: (a frame-sliced job), so its window keeps redrawing whatever the size; the size
 #: only bounds how long one request may take (gem trials: ~40 ms each).
 BATCH = 250
+
+
+def _results(reply: Mapping[str, Any]) -> list[dict[str, Any]]:
+    return [{**r, "out": numbers(r["out"])} if isinstance(r.get("out"), dict) else r
+            for r in reply.get("results") or []]
 
 
 class WhatIf:
@@ -41,7 +46,7 @@ class WhatIf:
         self.config = dict(config) if config else None
         reply = self._call("wi_open", xml=xml, fields=self.fields, config=self.config)
         self.id: str = reply["session"]
-        self.base: dict[str, float] = reply.get("base") or {}
+        self.base: dict[str, float] = numbers(reply.get("base"))
         self.points_used: int | None = reply.get("points_used")
         #: numbers PoB's first calculation of the freshly loaded build had different from
         #: the second (the baseline): ``{field: [first, second]}``, empty when none
@@ -85,14 +90,14 @@ class WhatIf:
             reply = self._call("wi_eval", session=self.id, trials=chunk, fields=self.fields,
                                dedupe=dedupe or None, offset=start or None,
                                dedupe_keep=(dedupe and start > 0) or None)
-            out += reply.get("results") or []
+            out += _results(reply)
             self.trials += len(chunk)
         return out
 
     def apply(self, change: Mapping[str, Any]) -> dict[str, float]:
         """Make ``change`` permanent in the session; returns PoB's new numbers."""
         reply = self._call("wi_apply", session=self.id, change=dict(change), fields=self.fields)
-        self.base = reply.get("base") or {}
+        self.base = numbers(reply.get("base"))
         self.points_used = reply.get("points_used")
         self.points = reply.get("points") or self.points
         self.groups = reply.get("groups") or self.groups
@@ -108,8 +113,8 @@ class WhatIf:
         batches = [[dict(c)] for c in changes] or [[]]  # one per request: each loads a build (~0.5 s)
         for batch in batches:
             reply = self._call("wi_check", session=self.id, changes=batch, fields=self.fields)
-            base = reply.get("full_base") or base
-            out += reply.get("results") or []
+            base = numbers(reply.get("full_base")) or base
+            out += _results(reply)
         return base, out
 
     def tree(self, max_cost: int = 0, types: Sequence[str] | None = None,

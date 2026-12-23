@@ -236,7 +236,7 @@ end
 -- The error PoB is showing (launch:ShowErrMsg), without colour codes and key hints.
 local function promptText()
   local text = tostring(launch.promptMsg or ""):gsub("%^x%x%x%x%x%x%x", ""):gsub("%^%d", "")
-  text = text:gsub("^%s*Error:%s*", ""):gsub("%s*\n[^\n]*\n?Press Enter.*$", "")
+  text = text:gsub("^%s*Error:%s*", ""):gsub("%s*stack traceback:.*$", ""):gsub("%s*\n[^\n]*\n?Press Enter.*$", "")
   return text
 end
 
@@ -247,13 +247,12 @@ local function hiddenBuild(name, xml)
   local bm = LoadModule("Modules/Build")
   if type(bm) ~= "table" or not bm.Init then error("could not create a build object", 0) end
   local newMode, newModeArgs, prompt, popups = main.newMode, main.newModeArgs, launch.promptMsg, #main.popups
+  launch.promptMsg = nil
   local ok, err = pcall(bm.Init, bm, false, name, xml)
   main.newMode, main.newModeArgs = newMode, newModeArgs
   while #main.popups > popups do table.remove(main.popups, 1) end
-  if launch.promptMsg ~= prompt then
-    ok, err = false, promptText()
-    launch.promptMsg = prompt
-  end
+  if launch.promptMsg then ok, err = false, promptText() end
+  launch.promptMsg = prompt
   if ok and not (bm.calcsTab and bm.calcsTab.mainOutput) then
     ok, err = false, "it produced no output (the file may be damaged or need converting)"
   end
@@ -376,12 +375,16 @@ local function switchBuild(file, name, xml)
   for id, sess in pairs(M.sessions) do
     if sess.bm == buildMode() then M.sessions[id] = nil end
   end
+  -- PoB shows one error at a time and drops the next: take an old one away while it opens
   local before, prompt = openId(), launch.promptMsg
+  launch.promptMsg = nil
   main:SetMode("BUILD", file, name, xml)
   while main.newMode do coroutine.yield() end
+  local failed = launch.promptMsg ~= nil
+  launch.promptMsg = launch.promptMsg or prompt
   local bm = buildMode()
   if main.mode == "BUILD" and not bm.targetVersion then return false, describe().reason end
-  if launch.promptMsg ~= prompt then
+  if failed then
     -- PoB stopped half-way: never leave a mix of two builds open
     local why = promptText()
     if main.mode == "BUILD" then
@@ -516,14 +519,36 @@ end
 -- PoB uses for its own build mode), initialised from the XML, read, and thrown
 -- away. The build the user has open is never touched, and nothing is written
 -- to disk. PoB's own code is used as-is: nothing in PoB is patched.
+-- PoB keeps some stats one level down in its output: each weapon's own numbers, and the
+-- main skill's minion. They are named "MainHand.AverageHit", "Minion.TotalDPS" here.
+local NESTED_OUTPUT = { "MainHand", "OffHand", "Minion" }
+
+-- One stat of a PoB output table, by its plain or dotted name; nil when PoB has no number.
+-- Infinity ("no limit") stays: it is sent as null. MinionDPS is the minion's CombinedDPS.
+local function statOf(out, key)
+  local v = out[key]
+  if v == nil and key == "MinionDPS" then key = "Minion.CombinedDPS" end
+  if v == nil then
+    local part, name = key:match("^(%a+)%.(.+)$")
+    if part and type(out[part]) == "table" then v = out[part][name] end
+  end
+  if type(v) == "number" and v == v then return v end
+end
+
 local function numericTable(t)
   local out = {}
   if type(t) ~= "table" then return out end
   for k, v in pairs(t) do
-    if type(k) == "string" and type(v) == "number" then
-      if v == v and v ~= math.huge and v ~= -math.huge then out[k] = v end
+    if type(k) == "string" and type(v) == "number" and v == v then out[k] = v end
+  end
+  for _, part in ipairs(NESTED_OUTPUT) do
+    if type(t[part]) == "table" then
+      for k, v in pairs(t[part]) do
+        if type(k) == "string" and type(v) == "number" and v == v then out[part .. "." .. k] = v end
+      end
     end
   end
+  out.MinionDPS = statOf(t, "MinionDPS")
   return out
 end
 
@@ -552,18 +577,19 @@ local GROUP_KEYS = {
   "PierceCount", "ChainMax", "ForkCountMax", "SplitCount", "FreezeBuildupAvg", "ShockChance",
   "SpiritUnreserved", "ManaUnreserved", "ManaLeechGainRate", "LifePerSecondCost", "LifeRegenRecovery",
   "LifeLeechGainRate", "ManaCost", "ManaPerSecondCost", "LifeCost", "Cooldown", "Duration",
+  "MainHand.AverageHit", "MainHand.Speed", "MainHand.CritChance", "MainHand.Accuracy",
+  "OffHand.AverageHit", "OffHand.Speed", "OffHand.CritChance", "OffHand.Accuracy", "MinionDPS",
 }
 
-local function describeGroup(bm, index, group)
+-- fields: stats to report for the group next to GROUP_KEYS
+local function describeGroup(bm, index, group, fields)
   local env = bm.calcsTab.mainEnv
   local player = env and env.player
   local skill = player and player.mainSkill
   local out = player and player.output or {}
   local values = {}
-  for _, k in ipairs(GROUP_KEYS) do
-    local v = out[k]
-    if type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge then values[k] = v end
-  end
+  for _, k in ipairs(GROUP_KEYS) do values[k] = statOf(out, k) end
+  for _, k in ipairs(fields or {}) do values[k] = statOf(out, tostring(k)) end
   -- A support is active when it sits in the effect list of one of the group's
   -- active skills (CalcActiveSkill.lua). One left out while another gem of the
   -- same family or effect is in is superseded (CalcSetup.lua); otherwise it
@@ -626,6 +652,7 @@ local function describeGroup(bm, index, group)
     superseded_supports = superseded,
     gems = gems,
     output = values,
+    minion = minion and minion.minionData and minion.minionData.name or nil,
     minion_output = minion and minion.output and numericTable(minion.output) or nil,
   }
 end
@@ -655,7 +682,7 @@ function handlers.calc(req)
       bm.mainSocketGroup = i
       local okRun = pcall(function() bm.calcsTab:BuildOutput() end)
       if okRun then
-        result.groups[#result.groups + 1] = describeGroup(bm, i, group)
+        result.groups[#result.groups + 1] = describeGroup(bm, i, group, req.fields)
       else
         result.groups[#result.groups + 1] = { index = i, label = group.label, error = "PoB failed to calculate this group" }
       end
@@ -691,11 +718,9 @@ local WI_FIELDS = {
 local function pickFields(out, fields)
   local res = {}
   for _, key in ipairs(fields or WI_FIELDS) do
-    local v = out and out[key]
-    if type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge then res[key] = v end
+    res[key] = out and statOf(out, key)
   end
-  local mo = out and out.Minion
-  if type(mo) == "table" and type(mo.CombinedDPS) == "number" then res.MinionDPS = mo.CombinedDPS end
+  res.MinionDPS = out and statOf(out, "MinionDPS")
   return res
 end
 

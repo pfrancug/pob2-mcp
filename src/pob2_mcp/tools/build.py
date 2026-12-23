@@ -56,10 +56,13 @@ def get_stats(fields: Optional[List[str]] = None, xml: str = "", skills: bool = 
               expected_build: str = "") -> Dict[str, Any]:
     """PoB's numbers for the open build (or for build XML you pass).
 
-    fields: keys of PoB's output (e.g. ["TotalDPS", "Life"]); default is a headline
-    set; ["*"] returns everything.
+    fields: keys of PoB's output (e.g. ["TotalDPS", "Life"]); default is what PoB's
+    sidebar shows. Each weapon's own numbers and the main skill's minion are named
+    "MainHand.AverageHit", "OffHand.Speed", "Minion.Life"; "Minion.*" returns all of
+    them, ["*"] everything. null means no limit (infinite).
     skills: also return each skill group's own numbers (damage, speed, hit chance, cost)
-    under "skills", so a build with several attacks shows what each one does.
+    under "skills", so a build with several attacks shows what each one does. A minion skill has its
+    damage under `minion` (one minion; its own stats show 0) and as MinionDPS.
     expected_build: name or path of the build that must be open; refuses if another one is.
     """
     return common._safe(lambda: {"source": "Path of Building",
