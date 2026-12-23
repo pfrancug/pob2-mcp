@@ -89,7 +89,7 @@ socket groups takes about 2 minutes for three candidates. Apply a result with
 
 | Tool | Does |
 |---|---|
-| `leveling_plan(metric="CombinedDPS", goals=None, checkpoints=None, gems=true, items=true, fields=None, max_seconds=180)` | The order to take the open build's passives in while leveling, the character level PoB says each step needs, and PoB's numbers at earlier levels. Class start, ascendancy, weapon-set and quest reward passives are not ordered; they stay as in the build at every checkpoint. `metric` or weighted `goals` (as in the ranking tools) decide what a passive is worth. `checkpoints` are the character levels to show (default 10, 20, ... 90; those below the build's level, plus its level). `gems=true` puts each gem at the highest of its levels (up to the build's own) the character can use at a checkpoint and switches off a gem whose level 1 needs more; `items=true` takes off items that need a higher level (without a weapon a weapon skill shows little or no damage, and the checkpoint says so); `items=false` keeps the build's gear. `fields` are the stats per checkpoint. |
+| `leveling_plan(metric="CombinedDPS", goals=None, checkpoints=None, gems=true, items=true, fields=None, max_seconds=180, item_sets=None)` | The order to take the open build's passives in while leveling, the character level PoB says each step needs, and PoB's numbers at earlier levels. Class start, ascendancy, weapon-set and quest reward passives are not ordered; they stay as in the build at every checkpoint. `metric` or weighted `goals` (as in the ranking tools) decide what a passive is worth. `checkpoints` are the character levels to show (default 10, 20, ... 90; those below the build's level, plus its level). `gems=true` puts each gem at the highest of its levels (up to the build's own) the character can use at a checkpoint and switches off a gem whose level 1 needs more; `items=true` takes off items that need a higher level (without a weapon a weapon skill shows little or no damage, and the checkpoint says so); `items=false` keeps the build's gear. `item_sets` names leveling gear: item sets of the build by the level they are worn from. `fields` are the stats per checkpoint. |
 
 How the order is found: in a hidden copy the finished tree is taken apart, each time
 removing the branch that loses least per point (an end passive and the travel passives
@@ -104,15 +104,21 @@ there, and takes branches out until PoB's own "Required Level" (the one in its t
 with quest points per act and extra points) is low enough. So the passives you take between
 level 20 and 30 are the ones worth most with level 20 gear, and nothing is ever refunded.
 When that gear does no damage, because the weapon needs a higher level, the passives
-cannot be told apart; the checkpoint is then measured with all of the build's items, and if
-that is not enough with its own gem levels too. `ordered_with` says which was used. The
+cannot be told apart; the checkpoint is then measured with all of its items on, and if
+that is not enough with the build's own items and gem levels. `ordered_with` says which was used. The
 checkpoint's `stats` always come from PoB's full calculation with the gear and gems of that
 level.
+
+To plan with real leveling gear, make an item set for it in the build (PoB's Items tab, or
+`manage_set`) and pass `item_sets`, for example `{"1": "Act 1", "33": "Act 4", "65": "Endgame"}`
+(names or ids from `list_sets`). Each checkpoint wears the set with the highest level it has
+reached, both for its order and its `stats`, and its `item_set` names it. Checkpoints before
+the first set wear the build's active set, and so does the build's own level.
 
 Returns `order` (each step: `passives`, `required_level`, `points_used`, `measured_at`, the
 checkpoint level it was measured at, and `gain_per_point`, or `score_per_point` with goals;
 gains measured at different levels cannot be compared), `checkpoints` (`level`, `steps`, `points_used`, `new_passives` since the last
-checkpoint, `stats`, `gems_lowered`, `gems_off`, `items_off`, `ordered_with` and a `note` when the weapon
+checkpoint, `stats`, `gems_lowered`, `gems_off`, `items_off`, `ordered_with`, `item_set` and a `note` when the weapon
 is off), `gems` (per gem: `usable_from`, the level its level 1 needs, and
 `build_level_from`, the level its build level needs), `items` (each item's level
 requirement), `kept` (passives not ordered), `taken_first` (passives that passives which

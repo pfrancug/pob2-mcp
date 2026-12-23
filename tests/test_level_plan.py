@@ -6,6 +6,7 @@ from __future__ import annotations
 from pob2_mcp import level_plan, party
 from pob2_mcp.api import Build
 from pob2_mcp.objective import Objective
+from pob2_mcp.tools import common, optimise
 
 #   start(1) - 2 - 3 - 4(notable, 50)          2, 3: travel, worth nothing
 #              |
@@ -142,11 +143,29 @@ def test_each_checkpoint_is_ordered_at_its_own_level_without_refunds():
 
 def test_a_checkpoint_without_damage_is_ordered_with_the_builds_items():
     pob, plan = _make([4, 9])
-    assert "all of the build's items" in plan["checkpoints"][0]["ordered_with"]
+    assert "whatever level they need" in plan["checkpoints"][0]["ordered_with"]
     # the checkpoint's own numbers still leave the items off
     assert pob.checks[-1]["items"] is True and "export" not in pob.checks[-1]
     _, plan = _make([6, 9])
-    assert "items the character can wear" in plan["checkpoints"][0]["ordered_with"]
+    assert "without those that need a higher level" in plan["checkpoints"][0]["ordered_with"]
+
+
+def test_a_checkpoint_wears_the_item_set_of_its_level():
+    pob, plan = _make([4, 6, 9], gear=lambda level: "<leveling/>" if level < 6 else "<own/>")
+    worn = [(c["level"], c["xml"], c["items"]) for c in pob.checks if "export" not in c]
+    assert worn == [(9, "<own/>", True), (6, "<own/>", True), (4, "<leveling/>", True)]
+    assert "items of the leveling set, whatever level they need" in plan["checkpoints"][0]["ordered_with"]
+    assert level_plan.gear_for({10: "a", 30: "b"}, 29) == "a"
+    assert level_plan.gear_for({10: "a", 30: "b"}, 30) == "b"
+    assert level_plan.gear_for({10: "a"}, 9) is None
+
+
+def test_leveling_sets_are_found_in_the_open_build(monkeypatch):
+    known = [{"id": 1, "name": "Endgame", "active": True}, {"id": 2, "name": "Act 1"}]
+    monkeypatch.setattr(common, "_request", lambda command: {"items": known})
+    assert optimise._leveling_sets({"1": "act 1", "60": 1}) == {1: known[1], 60: known[0]}
+    assert optimise._leveling_sets(None) == {}
+    assert "not a character level" in optimise.leveling_plan(item_sets={"early": "Act 1"})["error"]
 
 
 def test_goals_that_drop_to_zero_do_not_break_the_order():

@@ -14,7 +14,7 @@ from ..live_validate import resolve_gem
 from ..objective import Objective
 from ..pob_calc import calculate
 from . import build as build_tools, changes as changes_tools, common
-from . import evaluate as evaluate_tools, rankings as rankings_tools
+from . import evaluate as evaluate_tools, rankings as rankings_tools, sets as sets_tools
 from .common import mcp
 
 #: most seconds optimize_tree searches by default (the full-calculation checks come after)
@@ -750,10 +750,26 @@ def _named(ids: List[int], names: Dict[int, str]) -> List[Dict[str, Any]]:
     return [{"id": n, "name": names.get(n, "")} for n in ids]
 
 
+def _leveling_sets(item_sets: Optional[Dict[str, Any]]) -> Dict[int, Dict[str, Any]]:
+    """leveling_plan's item_sets with the levels as numbers and the sets found in the open build."""
+    if not item_sets:
+        return {}
+    if not isinstance(item_sets, dict):
+        raise ValueError('item_sets is {"from level": item set}, e.g. {"1": "Leveling"}')
+    known = common._request("set_list")["items"]
+    out: Dict[int, Dict[str, Any]] = {}
+    for start, which in item_sets.items():
+        if not str(start).strip().isdigit() or not 1 <= int(start) <= 100:
+            raise ValueError(f"item_sets: {start!r} is not a character level from 1 to 100")
+        out[int(start)] = sets_tools._pick_set(known, which, "items")
+    return out
+
+
 @mcp.tool()
 def leveling_plan(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]] = None,
                   checkpoints: Optional[List[int]] = None, gems: bool = True, items: bool = True,
-                  fields: Optional[List[str]] = None, max_seconds: int = LEVELING_SECONDS) -> Dict[str, Any]:
+                  fields: Optional[List[str]] = None, max_seconds: int = LEVELING_SECONDS,
+                  item_sets: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """A leveling plan for the open build: the order to take its passives in, the character
     level PoB says each step needs, and PoB's numbers at earlier levels. Works on hidden
     copies; the open build is not changed.
@@ -782,6 +798,10 @@ def leveling_plan(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
       weapon a weapon skill shows no damage); false keeps the build's gear.
     fields: stats per checkpoint (default the get_stats headline list).
     max_seconds: time for ordering the passives (30 to 600).
+    item_sets: leveling gear, as {"from level": item set of the build}, e.g. {"1": "Act 1",
+      "33": "Act 4", "65": "Endgame"} (name or id from list_sets). A checkpoint wears the
+      set with the highest level it has reached, for its order and its numbers; before the
+      first one it wears the build's active set, as the build's own level always does.
 
     Returns `order` (each step: passives, required_level, points_used, what that branch was
     worth per point when it was measured, and measured_at, the checkpoint level that was
@@ -800,6 +820,7 @@ def leveling_plan(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
         objective = Objective.parse(metric, goals, None)
         keys = objective.keys(fields or common.HEADLINE)
         deadline = time.monotonic() + max_seconds
+        worn = _leveling_sets(item_sets)
         xml = common._open_xml()
         with common.WhatIf(xml, fields=keys, timeout=180) as own:
             objective.check(own.base)
@@ -818,7 +839,18 @@ def leveling_plan(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
             def check(**params: Any) -> Dict[str, Any]:
                 return own.bridge.request("lvl_check", fields=keys, timeout=120, **params)
 
-            plan = level_plan.make(xml, tree, levels, objective, open_session, check, gems, items, deadline)
+            wearing: Dict[int, str] = {}
+
+            def gear(level: int) -> str:
+                chosen = level_plan.gear_for(worn, level)
+                if chosen is None or chosen.get("active"):
+                    return xml
+                if chosen["id"] not in wearing:
+                    wearing[chosen["id"]] = own.bridge.request("set_variant", xml=xml, items=chosen["id"],
+                                                               timeout=60)["xml"]
+                return wearing[chosen["id"]]
+
+            plan = level_plan.make(xml, tree, levels, objective, open_session, check, gems, items, deadline, gear)
         gain = "gain_per_point" if not objective.weighted else "score_per_point"
         order = [{"step": i, "passives": _named(unit["nodes"], names), "required_level": unit["required_level"],
                   "points_used": unit["points_used"], gain: round(unit["per_point"], 4) + 0.0,
@@ -833,11 +865,15 @@ def leveling_plan(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
                    "gems_lowered": done.get("gems_lowered") or [],
                    "gems_off": done.get("gems_off") or [],
                    "items_off": done.get("items_off") or []}
+            chosen = level_plan.gear_for(worn, point["level"]) if point["level"] < build_level else None
+            if chosen:
+                row["item_set"] = chosen["name"]
             if point.get("ordered_with"):
                 row["ordered_with"] = point["ordered_with"]
             if any(str(i.get("slot")) in ("Weapon 1", "Weapon 2") for i in row["items_off"]):
-                row["note"] = ("the build's weapon needs a higher level, so it is off here and a "
-                               "weapon skill shows little or no damage; items=false keeps the gear")
+                row["note"] = ("the weapon needs a higher level, so it is off here and a "
+                               "weapon skill shows little or no damage; items=false "
+                               "keeps the gear, item_sets gives leveling gear")
             rows.append(row)
             taken = point["steps"]
         anchored = plan["anchored"]
@@ -852,7 +888,7 @@ def leveling_plan(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
                          "they are taken first, before step 1: " + ", ".join(names.get(n, str(n)) for n in anchored))
         if items:
             notes.append("Items that need a higher level are taken off at each checkpoint; pass items=false to keep "
-                         "the build's gear.")
+                         "the build's gear, or item_sets with leveling gear.")
         return {"source": "Path of Building", **objective.summary(own.base),
                 "build_level": build_level, "start_required_level": plan["start_level"],
                 "kept": kept, "taken_first": _named(anchored, names), "order": order, "checkpoints": rows,

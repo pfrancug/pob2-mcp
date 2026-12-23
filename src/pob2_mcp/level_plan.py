@@ -143,23 +143,38 @@ def _measurable(objective: Objective, base: Mapping[str, Any]) -> bool:
     return True
 
 
-def _ways(gems: bool, items: bool) -> List[Tuple[bool, bool, str]]:
-    """How a level can be measured, most faithful first: (gems, items, what that means)."""
-    ways = [(gems, items)]
+def _ways(xml: str, gear: str, gems: bool, items: bool) -> List[Tuple[str, bool, bool, str]]:
+    """How a level can be measured, most faithful first: (build, gems, items, what that
+    means). `gear` is the build with the item set of that level on (`xml` without one)."""
+    ways = [(gear, gems, items)]
     if items:
-        ways.append((gems, False))
+        ways.append((gear, gems, False))
+    if gear != xml:
+        ways.append((xml, gems, False))
     if gems:
-        ways.append((False, False))
-    return [(g, i, ("gems of this level" if g else "the build's own gem levels") + ", "
-             + ("items the character can wear" if i else "all of the build's items")) for g, i in ways]
+        ways.append((xml, False, False))
+
+    def words(build: str, with_gems: bool, with_items: bool) -> str:
+        return ", ".join(["gems of this level" if with_gems else "the build's own gem levels",
+                          "items of the leveling set" if build != xml else "the build's items",
+                          "without those that need a higher level" if with_items else "whatever level they need"])
+    return [(*way, words(*way)) for way in ways]
+
+
+def gear_for(item_sets: Mapping[int, Any], level: int) -> Any:
+    """The item set worn at `level`: the one with the highest starting level it has reached."""
+    started = [start for start in item_sets if start <= level]
+    return item_sets[max(started)] if started else None
 
 
 def make(xml: str, tree: Mapping[str, Any], levels: Sequence[int], objective: Objective,
          open_session: Callable[[str], Any], check: Callable[..., Dict[str, Any]],
-         gems: bool = True, items: bool = True, deadline: Optional[float] = None) -> Dict[str, Any]:
+         gems: bool = True, items: bool = True, deadline: Optional[float] = None,
+         gear: Optional[Callable[[int], str]] = None) -> Dict[str, Any]:
     """The plan. `tree` is WhatIf.links() of the build; `levels` come from
     `checkpoint_levels` (the last is the build's own). `open_session(xml)` gives a what-if
     session; `check(xml=, level=, remove=, gems=, items=, export=)` is PoB's lvl_check.
+    `gear(level)` is the build with the item set worn at a checkpoint below its own level.
 
     Returns `order` (units first to last: nodes from the tree outwards, per_point,
     required_level, points_used, measured_at), `checkpoints` (level, steps, have, the
@@ -176,18 +191,19 @@ def make(xml: str, tree: Mapping[str, Any], levels: Sequence[int], objective: Ob
     for level in sorted(levels, reverse=True):
         own, lowest = level == max(levels), level == min(levels)
         ordered_with = None
+        worn = gear(level) if gear and not own else xml
 
         def snapshot() -> None:
             rows.append({"level": level, "removed": len(removed), "have": set(have),
-                         "check": check(xml=xml, level=level, remove=sorted(set(links) - have), gems=gems,
+                         "check": check(xml=worn, level=level, remove=sorted(set(links) - have), gems=gems,
                                         items=items)})
 
         if own:
             snapshot()  # the build as it is, whatever PoB says its points need
         if own and not lowest:
             continue
-        for with_gems, with_items, ordered_with in _ways(gems, items):
-            leveled = check(xml=xml, level=level, remove=sorted(set(links) - have), gems=with_gems,
+        for source, with_gems, with_items, ordered_with in _ways(xml, worn, gems, items):
+            leveled = check(xml=source, level=level, remove=sorted(set(links) - have), gems=with_gems,
                             items=with_items, export=True)
             if not leveled.get("xml"):
                 raise PlanError("PoB runs an older bridge that cannot plan per checkpoint: restart PoB")
@@ -225,4 +241,4 @@ def make(xml: str, tree: Mapping[str, Any], levels: Sequence[int], objective: Ob
             "trials": trials}
 
 
-__all__ = ["PlanError", "branches", "peel", "checkpoint_levels", "make", "CHECKPOINTS"]
+__all__ = ["PlanError", "branches", "peel", "checkpoint_levels", "gear_for", "make", "CHECKPOINTS"]
