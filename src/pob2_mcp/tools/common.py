@@ -15,17 +15,11 @@ from ..live import Bridge, BridgeCommandError, LiveError, NoBuildOpenError
 from ..pob_calc import PoBCalcError, PoBUnavailable, calculate
 from ..pob_whatif import WhatIf  # noqa: F401 - the tool modules use common.WhatIf
 
-INSTRUCTIONS = """Drive Path of Building (PoE2), the build planner for Path of Exile 2.
-All numbers come from Path of Building itself; never estimate one. If a tool says
-PoB is not reachable, call pob_status, then pob_inject / pob_start as it advises.
-Edits go to the build open in PoB at that moment. When you know which build that must
-be, pass its name or path as expected_build: the tool refuses if another one is open.
-Edits change the build open in PoB but are not written to disk until save_build
-or save_build_as. Deleting builds or folders needs confirm=true: ask the user first.
-A good order for changing a build: inspect (get_build, get_stats, build_warnings,
-audit_config), compare on a hidden copy (compare_options, evaluate_many, rank_*,
-solve_for, fix_gaps, optimize_tree, optimize_build), apply the winner (edit_build),
-verify (get_stats again), undo_edit if it got worse.
+INSTRUCTIONS = """Drive Path of Building (PoE2). All numbers come from Path of Building; never
+estimate one. If PoB is not reachable, call pob_status, then pob_inject / pob_start as it
+advises. Edits go to the build open in PoB at that moment: pass expected_build (name or
+path) when you know which it must be. They are not written to disk until save_build or
+save_build_as. Deleting builds or folders needs confirm=true: ask the user first.
 """ + prompts.TOOL_GUIDE
 
 mcp = MCPServer(name="pob2-mcp", instructions=INSTRUCTIONS)

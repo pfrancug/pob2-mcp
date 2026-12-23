@@ -66,34 +66,22 @@ Say in plain words whether the build is safe to save, and what to fix first if n
 
 
 TOOL_GUIDE = """\
-Which tool for which question. Every number still comes from Path of Building.
-
-Read the build: get_build (class, skills, items, passives), get_stats (the numbers),
-get_item, get_notes, explain_stat (what a stat means and how PoB builds it), list_builds
-and open_build (the library). build_warnings is PoB's own red-badge list; audit_config
-shows the settings every number was measured with.
-Judge the build: analyze_build (one report: warnings, gaps, weakest items, scenarios),
-evaluate_scenarios (mapping, boss, pinnacle, uber boss), compare_builds and diff_builds
-(two saved builds).
-Try a change without applying it: compare_options (a few named alternatives),
-evaluate_many (many independent trials; verify re-checks the best with a full calculation),
-rank_passives, rank_supports, rank_anoints, rank_runes, rank_spirit, rank_items,
-rank_item_mods, rank_allocated (what each passive, support, anoint, rune, item or item mod
-is worth), rank_party (the Party tab).
-Find the names and node ids to use: find_gems, find_passives, find_uniques, find_mods,
-find_bases, find_boss_skills, find_crafting, find_spectres, gem_info, passive_path (the
-points to a node), find_routes (a route through or around named nodes).
-Reach a target: fix_gaps (uncapped resistances, unmet requirements, over-reserved pools),
-solve_for (how much of one stat is needed).
-Search a whole build or tree: optimize_tree (passives, respec swaps), optimize_build
-(supports, uniques, gems, items, anoints, spares and crafts), leveling_plan (the passive
-order by level). These take a while; they check the result with a full calculation.
-Change the build: edit_build (items, gems, level, passives, configuration, one or many
-changes at once), then get_stats to verify. undo_edit reverts the last edit. Nothing is
-written to disk until save_build (the open build) or save_build_as (a new name).
-Library and PoB: pob_status first when PoB is not reachable, then pob_inject, pob_start or
-pob_restart as it advises. new_build, move_build, delete_build (needs confirm=true; ask
-the user first) and create_folder or delete_folder manage the build folder.
+Which tool:
+Read: get_build, get_stats, get_item, explain_stat (why a number), list_builds, open_build.
+Judge: analyze_build (all in one), build_warnings, audit_config, evaluate_scenarios
+(mapping to uber boss), compare_builds, diff_builds, compare_sets.
+Try on a hidden copy: compare_options (a few alternatives), evaluate_many (many trials).
+Rank what to add: rank_passives, rank_supports, rank_anoints, rank_runes, rank_spirit.
+Rank what is there: rank_allocated (passives), rank_items, rank_item_mods, compare_power.
+Look up: find_gems, find_passives, find_uniques, find_mods, find_bases, find_spectres,
+find_boss_skills, find_crafting, gem_info, skill_options, passive_path, find_routes.
+Reach a target: fix_gaps (resistances, requirements, reservations), solve_for.
+Optimise: optimize_tree, optimize_build (gems, items, passives), leveling_plan.
+Change: edit_build, set_config, switch_set, manage_set; then get_stats; undo_edit reverts.
+Support play: party_export, party_apply, rank_party.
+Bring in or share: import_build, import_character, import_planner, export_planner,
+export_build_code, share_build.
+After a PoB update: compare_pob_versions (remember_builds stores the numbers beforehand).
 """
 
 

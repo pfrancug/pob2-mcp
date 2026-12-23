@@ -558,6 +558,8 @@ def test_tool_guide_names_only_real_tools():
     named = set(re.findall(r"\b[a-z]+(?:_[a-z]+)+\b", prompts.TOOL_GUIDE))
     assert named - _tool_names() == set(), named - _tool_names()
     assert prompts.TOOL_GUIDE in server.mcp.instructions
+    # older Claude Code (before 2.1.296) cuts server instructions off after 2048 characters
+    assert len(server.mcp.instructions) <= 2048
 
 
 def _fake_session(monkeypatch, fast, full=None, requests=None):
