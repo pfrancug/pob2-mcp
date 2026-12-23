@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from pob2_mcp import build_opt, live_edit, live_gems, tree_opt
+from pob2_mcp import build_opt, legality, live_edit, live_gems, tree_opt
 from pob2_mcp.api import Build
 from pob2_mcp.objective import Objective
 
@@ -107,6 +107,37 @@ def test_support_swaps_replace_the_weakest_and_keep_group_size():
         {"type": "replace_gem", "group": 1, "index": 4, "name": "Beta", "level": 20, "quality": 0}]
 
 
+def test_a_support_of_the_same_family_is_only_offered_in_place_of_that_family():
+    groups = [{"index": 1, "enabled": True, "gems": [
+        {"name": "Slam", "support": False}, {"name": "Rapid I", "support": True, "families": ["Rapid"]},
+        {"name": "Heft", "support": True}]}]
+    catalog = build_opt.Catalog()
+    catalog.shortlist = {1: [{"name": "Rapid II", "gem_id": "r2", "families": ["Rapid"]}]}
+    settings = build_opt.Settings(None, None)
+    assert [m["slot"] for m in build_opt.gem_moves(groups, catalog, settings)] == [2]
+
+
+def test_a_swap_pob_flags_is_taken_back_and_reported():
+    wi, _, run = make(supports=("Alpha", "Beta"))
+    line = "You have too many Alpha lineage support gems allocated. Max allowed is 1."
+    run.s.checker = legality.Checker({"warnings": []})
+    start, apply = wi.export(), wi.apply
+
+    def flagged(change):
+        stats = apply(change)
+        wi.flags = {"warnings": [line] if "Alpha" in wi.export() else []}
+        return stats
+
+    def reopen(xml):
+        wi.build, wi.flags = Build.loads(xml), {"warnings": []}
+        return wi
+    wi.apply, run.reopen = flagged, reopen
+    run.run()
+    assert "Alpha" in {t["gem_id"] for t in run.catalog.shortlist[1]} and "Alpha" not in start
+    assert [s["new"] for s in run.steps] == ["Beta"]
+    assert run.refused[0]["why"] == [line] and run.refused[0]["change"].startswith("support Alpha instead of")
+
+
 def test_unique_that_breaks_a_limit_is_not_taken():
     rings = {"Ring 1": [{"name": n, "text": RING.format(name=n)} for n in ITEM_STATS]}
     _, catalog, run = make(limits=[{"stat": "Life", "max_drop_percent": 10}], uniques=rings, supports=())
@@ -146,7 +177,7 @@ def test_verify_drops_last_steps_when_full_calculation_is_worse():
     def full_calc(changes):
         # pretend the full calculation finds Beta harmful
         names = [c["name"] for c in changes if c["type"] == "replace_gem"]
-        return {"CombinedDPS": 100.0 + (49 if "Alpha" in names else 0) - (80 if "Beta" in names else 0)}
+        return {"CombinedDPS": 100.0 + (49 if "Alpha" in names else 0) - (80 if "Beta" in names else 0)}, []
     checked = build_opt.verify_runs([run], [], objective, full_base, full_calc)
     assert len(checked) == 1 and checked[0]["dropped_steps"] == 1
     assert [c["name"] for c in checked[0]["change"]["changes"]] == ["Alpha"]

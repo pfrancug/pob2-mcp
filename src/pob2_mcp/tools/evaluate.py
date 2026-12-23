@@ -154,7 +154,8 @@ def _config_settings(config: Optional[Dict[str, Any]]) -> Dict[str, Any]:
 
 def _evaluate(trials: List[Dict[str, Any]], fields: Optional[List[str]], config: Optional[Dict[str, Any]],
               verify: int = 0, score: Any = None, max_trials: int = MAX_TRIALS,
-              objective: Optional[Objective] = None, typed_items: bool = False) -> Dict[str, Any]:
+              objective: Optional[Objective] = None, typed_items: bool = False,
+              full_dps: bool = False) -> Dict[str, Any]:
     """Run trials with PoB's fast calculator; re-check the `verify` best by `score(index, stats)`
     (None = not a candidate) with PoB's full calculation. Rows keep the trials' order.
     With an active `objective`, each row also gets its `score` and the limits it `breaks`.
@@ -166,6 +167,8 @@ def _evaluate(trials: List[Dict[str, Any]], fields: Optional[List[str]], config:
     if verify < 0 or verify > MAX_VERIFY:
         raise ValueError(f"verify is 0 to {MAX_VERIFY} (each re-check takes about 0.5 s)")
     keys = list(fields) if fields else list(common.HEADLINE)
+    # PoB's Full DPS takes longer, so trials have it only when something asked for it
+    wants_full_dps = full_dps or (objective is not None and objective.full_dps)
     if objective is not None and not objective.active:
         objective = None
     if objective is not None:
@@ -182,6 +185,7 @@ def _evaluate(trials: List[Dict[str, Any]], fields: Optional[List[str]], config:
                 raise ValueError(f"trial {i}: {exc}") from exc
         item_notes = _label_items(bridge, xml, lua_trials) if typed_items else {}
         with common.WhatIf(xml, fields=keys, bridge=bridge, config=settings or None) as wi:
+            wi.full_dps = wants_full_dps
             base = dict(wi.base)
             if objective is not None:
                 objective.check(base)
@@ -242,10 +246,11 @@ def _evaluate(trials: List[Dict[str, Any]], fields: Optional[List[str]], config:
             if diff:
                 mismatched += 1
                 entry["differences"] = diff
-                entry["change"] = {k: {"after": v, "change": v - full_base[k]} for k, v in full.items()
-                                   if k in full_base and v != full_base[k]}
-                if objective is not None and all(k in full_base for k in objective.keys([])):
-                    _judge(entry, full, full_base, objective)
+            # the full numbers are shown even when they agree, next to the fast ones
+            entry["change"] = {k: {"after": v, "change": v - full_base[k]} for k, v in full.items()
+                               if k in full_base and v != full_base[k]}
+            if objective is not None and all(k in full_base for k in objective.keys([])):
+                _judge(entry, full, full_base, objective)
             row["verified"] = entry
         answer["verification"] = {"checked": len(verification["checks"]), "mismatched": mismatched,
                                   "base_matches": not base_diff, "seconds": verification["seconds"],

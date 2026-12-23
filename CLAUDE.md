@@ -60,13 +60,19 @@ Targets Path of Building for Path of Exile 2 ("Path of Building 2", 0.27+) and P
   * `wi_eval` runs as a frame-sliced job (`M.jobHandlers`, `M:runJobs`): a coroutine that
     yields between trials after `M.sliceMs` per frame, with PoB's calc caches swapped for
     its own, so PoB keeps drawing and the build on screen needs no recalc.
+    Trials have `FullDPS` only with `full_dps` (`WhatIf.full_dps`, set when the objective uses
+    it): PoB then calculates every skill marked for it. PoB gives some minions an infinite
+    DPS; `objective.py` never ranks by one.
   * It loads `lua/lookup.lua` (`look_*` game-data searches over PoB's loaded tables: gems,
     uniques, mods, passives, the spectre and beast library, `look_spares`/`look_crafts` for
     `optimize_build`, `look_config`, `look_quests`; `code_*` build codes and PoB's
     build-site list), `lua/character.lua` (`char_*`: drives PoB's Import tab) and
     `lua/plan.lua` (`wi_links`, `wi_steps`: a session's allocated tree and PoB's Required
     Level per step via `EstimatePlayerProgress`; `lvl_check`: full calc at an earlier level;
-    `party_export`: PoB's Export Support text).
+    `party_export`: PoB's Export Support text) and `lua/checks.lua` (`shared.flags`: the lines
+    of PoB's "Warnings" badge for a hidden build, and supports of one family in a group;
+    returned by `wi_open`, `wi_apply` and `calc` with `flags`). PoB counts gems in a global
+    table (`GlobalGemAssignments`), so `countGems` runs before each such calculation.
 * **PoB 0.27 specifics.** Quest rewards are tree nodes (`isQuestReward`, `isFreeAllocate`:
   free, standing alone); they are left out of `wi_tree` and stay fixed in `wi_links`. Seven
   are pick-one (`isMultipleChoiceVariant`), saved as `<Overrides><VariantOverride>` and
@@ -76,7 +82,10 @@ Targets Path of Building for Path of Exile 2 ("Path of Building 2", 0.27+) and P
   `PassiveSpec:AllocNode` (ascendancy passives, keystones, jewel sockets stay in the main
   tree; `look_weapon_set` says which). The 7 Master at Arms `isOnlyWeaponSet` passives are
   also `isFreeAllocate` and need a weapon set; one per parent and set. In `wi_eval` a
-  trial's `alloc_mode` sets `allocMode` on the added nodes around the calculation.
+  trial's `alloc_mode` (one set, or `{nodeId: set}`) sets `allocMode` on the added nodes
+  around the calculation. PoB charges the main tree plus the fullest set, so a set with fewer
+  passives has free room; `wi_tree` with `weapon_sets` offers paths per set and
+  `tree_opt.WeaponSets` prices them.
 * **Plugin** (`lua/plugin/main.lua`): the "pob2-mcp" button in PoB's build tab (status,
   on/off, build summary).
 * **Python** (`src/pob2_mcp`):
@@ -104,7 +113,8 @@ Targets Path of Building for Path of Exile 2 ("Path of Building 2", 0.27+) and P
     new instance waits, deletes `.old` and re-injects).
   * Measuring and searching: `pob_calc.py`, `pob_whatif.py`; `objective.py` (goals and
     limits for `evaluate_many` and `rank_*`: weighted percent score, limit checks);
-    `tree_opt.py` (`optimize_tree`: greedy steps and respec swaps in a what-if session, then
+    `legality.py` (compares those flags with the build's own: a search step that adds or
+    worsens a problem is refused); `tree_opt.py` (`optimize_tree`: greedy steps and respec swaps in a what-if session, then
     the change list checked with PoB's full calculation); `build_opt.py` (`optimize_build`:
     supports, uniques, anoints, spares and crafts measured once and shortlisted, then gem
     and item swaps alternating with `tree_opt` passive phases, full-calc check and trim;

@@ -96,6 +96,8 @@ local function gemSummary(gem)
     tags = gem.tagString,
     max_level = tonumber(gem.naturalMaxLevel),
     tier = tonumber(gem.Tier),
+    families = effect.support and effect.gemFamily or nil,
+    lineage = effect.isLineage and true or nil,
     requires = { str = tonumber(gem.reqStr), dex = tonumber(gem.reqDex), int = tonumber(gem.reqInt) },
   }
 end
@@ -1004,7 +1006,8 @@ function handlers.look_warnings(_req)
       reservation[#reservation + 1] = { pool = pool[1], total = total, unreserved = unreserved, reserved = reserved }
     end
   end
-  return { warnings = lines, resists = resists, reservation = reservation, quest_rewards = questRewards(bm) }
+  return { warnings = lines, resists = resists, reservation = reservation, quest_rewards = questRewards(bm),
+           same_family = shared.sameFamily and shared.sameFamily(bm) or nil }
 end
 
 

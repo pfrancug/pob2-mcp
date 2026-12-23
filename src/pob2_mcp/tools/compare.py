@@ -111,7 +111,7 @@ def evaluate_many(trials: List[Dict[str, Any]], fields: Optional[List[str]] = No
     Returns the current numbers (`base`) and, per trial, only the stats that differ from base
     (`change`: after and change). A trial PoB cannot calculate has `ok: false` and the reason.
     Trials on identical passives share one result (`same_as`). A re-checked trial has
-    `verified` (`matches`, and when they differ the full numbers and their `change`), and
+    `verified` (the full numbers' `change`, `matches`, and `differences` when they differ), and
     `verification` sums it up.
     """
     def run() -> Dict[str, Any]:
@@ -129,7 +129,7 @@ def evaluate_many(trials: List[Dict[str, Any]], fields: Optional[List[str]] = No
                 return value if isinstance(value, (int, float)) else None
             return -i
         answer = evaluate_tools._evaluate(trials, fields, config, verify=verify, score=score, objective=objective,
-                                          typed_items=True)
+                                          typed_items=True, full_dps="FullDPS" in (fields or ()))
         rows = answer.pop("rows")
         for row in rows:
             row.pop("stats", None)

@@ -18,6 +18,13 @@ The search, per run (each run in its own hidden copy of the build):
    would lose its connection) and spending the points on a path elsewhere, while that
    gains.
 
+Weapon-set points: PoB charges a passive in a weapon set to that set only, and the passive
+points spent are those of the set with the most. So a set with fewer passives than another
+has room that costs nothing, and one passive in each of two sets costs one point. Paths into
+a weapon set are offered when they cost less than the same passive in the main tree; when
+two sets both change the numbers, the best paths of each are also tried as a pair. Which
+set a skill uses, and so what a weapon-set passive is worth, is PoB's answer.
+
 Runs after the first start from a different first pick (the next best notable or
 keystone the earlier runs did not take), so the answer offers different trees. If the
 full calculation finds a tree worse than the build as it is, its last steps are dropped
@@ -29,6 +36,7 @@ from __future__ import annotations
 import time
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
+from .legality import Checker
 from .objective import Objective
 
 #: paths re-measured each step besides new or changed ones (the best by their last gain per point)
@@ -40,6 +48,8 @@ ATTRIBUTE_VARIANTS = 10
 #: weakest allocated passives and best paths paired up when looking for a swap
 SWAP_REMOVALS = 8
 SWAP_ADDS = 25
+#: best paths of each weapon set paired up (one passive point pays for both)
+PAIR_ADDS = 6
 #: most steps one run takes
 MAX_STEPS = 60
 #: most full-calculation checks spent dropping steps from a tree that came out worse
@@ -56,7 +66,8 @@ class Settings:
     def __init__(self, objective: Objective, budget: int, respec: int, max_path_cost: int,
                  types: Sequence[str], require: Sequence[Any] = (), avoid: Sequence[Any] = (),
                  keep: Sequence[Any] = (), default_attribute: str = "Strength",
-                 deadline: Optional[float] = None, max_steps: int = MAX_STEPS) -> None:
+                 deadline: Optional[float] = None, max_steps: int = MAX_STEPS,
+                 checker: Optional[Checker] = None, weapon_points_missing: int = 0) -> None:
         self.objective = objective
         self.budget = budget
         self.respec = respec
@@ -68,6 +79,10 @@ class Settings:
         self.default_attribute = default_attribute
         self.deadline = deadline
         self.max_steps = max_steps
+        #: refuses steps after which PoB flags a new problem (None: not checked)
+        self.checker = checker
+        #: weapon-set points PoB counts that the character does not have (quests not done)
+        self.weapon_points_missing = weapon_points_missing
         self.avoid: Set[int] = set()
         self.keep: Set[int] = set()
 
@@ -109,6 +124,50 @@ def unspent_points(points: Mapping[str, Any], quest_points: Optional[int] = None
     return point_budget(points, quest_points)[0]
 
 
+class WeaponSets:
+    """Weapon-set points in use, from the bridge's point accounting."""
+
+    def __init__(self, points: Mapping[str, Any], missing: int = 0) -> None:
+        used = [int(n or 0) for n in points.get("weapon_set_used") or []]
+        self.count = min(int(points.get("weapon_set_count") or 0), len(used))  # 0: an older bridge
+        self.used = {i + 1: n for i, n in enumerate(used)}
+        self.max = max(0, int(points.get("weapon_set_max") or 0) - missing)
+
+    @property
+    def most(self) -> int:
+        return max(self.used.values(), default=0)
+
+    def free(self) -> Dict[int, int]:
+        """Per set: how many more passives it can take without costing a passive point."""
+        return {n: max(0, min(self.most, self.max) - self.used[n]) for n in range(1, self.count + 1)}
+
+    def cost(self, add: Mapping[int, int], remove: Mapping[int, int] = {}) -> Optional[int]:
+        """Passive points a change costs; `add` and `remove` count passives per set (0: the
+        main tree). None when a set would hold more than the character has points for."""
+        after = dict(self.used)
+        for n, count in remove.items():
+            if n:
+                after[n] = after.get(n, 0) - count
+        for n, count in add.items():
+            if n and count:
+                after[n] = after.get(n, 0) + count
+                if after[n] > self.max:
+                    return None
+        return add.get(0, 0) - remove.get(0, 0) + max(after.values(), default=0) - self.most
+
+
+def free_weapon_points(points: Mapping[str, Any], missing: int = 0) -> int:
+    """Weapon-set passives the build can still take without spending a passive point."""
+    return sum(WeaponSets(points, missing).free().values())
+
+
+def _count(sets: Iterable[int]) -> Dict[int, int]:
+    out: Dict[int, int] = {}
+    for n in sets:
+        out[n] = out.get(n, 0) + 1
+    return out
+
+
 def resolve(wi: Any, settings: Settings) -> Dict[str, Any]:
     """Turn `avoid` and `keep` names or ids into node ids (every passive of that name).
     Returns the session's tree with the original allocation and points."""
@@ -142,15 +201,21 @@ class Run:
         self.added: Set[int] = set()
         self.removed: Set[int] = set()
         self.required: Set[int] = set()
-        self.cache: Dict[int, Tuple[Tuple[int, ...], float]] = {}
+        self.cache: Dict[Tuple[int, int], Tuple[Tuple[int, ...], float]] = {}
+        #: weapon sets whose passives change the numbers; None until measured
+        self.live_sets: Optional[Set[int]] = None
+        #: the weapon set of each allocated weapon-set passive
+        self.set_of: Dict[int, int] = {}
         self.tabu: Set[Tuple[Any, ...]] = set()
         self.adds_measured = 0
         self.first_ranking: List[Dict[str, Any]] = []
         #: the first measurement's results, shared with later runs (same starting tree)
-        self.initial_cache: Dict[int, Tuple[Tuple[int, ...], float]] = {}
+        self.initial_cache: Dict[Tuple[int, int], Tuple[Tuple[int, ...], float]] = {}
         self.force: Optional[int] = None
         self.stopped_early = False
         self.trials = 0
+        #: steps taken back because PoB flagged a problem after them
+        self.refused: List[Dict[str, Any]] = []
 
     # -- numbers -----------------------------------------------------------------------
 
@@ -173,31 +238,86 @@ class Run:
         path = cand.get("path") or []
         return bool(path) and not any(int(n) in self.s.avoid or int(n) in self.removed for n in path)
 
-    def _measure_adds(self, max_cost: int, full: bool) -> List[Dict[str, Any]]:
+    def _sets(self) -> WeaponSets:
+        return WeaponSets(self.wi.points or {}, self.s.weapon_points_missing)
+
+    def _tree(self, max_cost: int) -> Dict[str, Any]:
+        """The session's tree, with weapon-set paths when the build can take any."""
+        sets = self._sets()
+        if sets.count and sets.max:
+            tree = self.wi.tree(max_cost, self.s.types, weapon_sets=True)
+        else:
+            tree = self.wi.tree(max_cost, self.s.types)
+        self.set_of = {int(a["id"]): int(a["weapon_set"]) for a in tree.get("allocated") or []
+                       if a.get("weapon_set")}
+        return tree
+
+    @staticmethod
+    def _trial(cand: Mapping[str, Any], add: Sequence[int], attributes: Mapping[str, str]) -> Dict[str, Any]:
+        trial: Dict[str, Any] = {"add": list(add)}
+        if attributes:
+            trial["attributes"] = dict(attributes)
+        if cand.get("modes"):
+            trial["alloc_mode"] = {str(n): w for n, w in cand["modes"].items()}
+        elif cand.get("weapon_set"):
+            trial["alloc_mode"] = int(cand["weapon_set"])
+        return trial
+
+    def _candidates(self, max_cost: int, remaining: Optional[int]) -> List[Dict[str, Any]]:
+        """Reachable paths with their `cost` in passive points. A path into a weapon set that
+        costs no less than the same passive in the main tree (which works in every set) is
+        marked `dearer`: only a swap or a pair can make it worth it. With `remaining`, paths
+        that cost more points than that are left out, except dearer ones."""
+        sets = self._sets()
+        cands, main = [], {}
+        for c in self._tree(max_cost).get("reach") or []:
+            if not self._allowed(c):
+                continue
+            c = dict(c)
+            own = int(c.get("weapon_set") or 0)
+            if own and self.live_sets is not None and own not in self.live_sets:
+                continue
+            cost = sets.cost({own: len(c["path"])})
+            if cost is None and not own:
+                continue
+            c["cost"] = cost
+            if not own:
+                main[int(c["id"])] = cost
+            cands.append(c)
+        out = []
+        for c in cands:
+            if c.get("weapon_set"):
+                other = main.get(int(c["id"]))
+                c["dearer"] = c["cost"] is None or (other is not None and c["cost"] >= other)
+            if remaining is not None and not c.get("dearer") and c["cost"] > remaining:
+                continue
+            out.append(c)
+        return out
+
+    def _measure_adds(self, max_cost: int, full: bool, remaining: Optional[int] = None) -> List[Dict[str, Any]]:
         """Measure reachable paths; returns measured candidates with `gain`, `ratio`, `stats`,
         `ok` (keeps the limits and gains) and the `attributes` used."""
         if max_cost < 1:
             return []
-        tree = self.wi.tree(max_cost, self.s.types)
-        cands = [c for c in tree.get("reach") or [] if self._allowed(c)]
+        cands = self._candidates(max_cost, remaining)
+        if self.live_sets is not None and len(self.live_sets) < 2 and remaining is not None:
+            cands = [c for c in cands if not c.get("dearer")]  # no pair to look for
         if not full:
-            fresh, known = [], []
+            fresh: List[Dict[str, Any]] = []
+            known: Dict[int, List[Tuple[float, Dict[str, Any]]]] = {}
             for c in cands:
-                cached = self.cache.get(int(c["id"]))
+                own = int(c.get("weapon_set") or 0)
+                cached = self.cache.get((int(c["id"]), own))
                 if cached is None or cached[0] != tuple(c["path"]) or int(c["id"]) == self.force:
                     fresh.append(c)
                 else:
-                    known.append((cached[1], c))
-            known.sort(key=lambda t: t[0], reverse=True)
-            cands = fresh + [c for _, c in known[:REMEASURE]]
-        trials = [{"add": [int(n) for n in c["path"]], "attributes": self._attrs(c) or None} for c in cands]
-        for t in trials:
-            if t["attributes"] is None:
-                del t["attributes"]
-        results = self._eval(trials)
-        measured = []
-        for c, t, r in zip(cands, trials, results):
-            measured.append(self._judge(dict(c), t, r))
+                    known.setdefault(own, []).append((cached[1], c))
+            cands = fresh
+            for group in known.values():
+                group.sort(key=lambda t: t[0], reverse=True)
+                cands = cands + [c for _, c in group[:REMEASURE]]
+        trials = [self._trial(c, [int(n) for n in c["path"]], self._attrs(c)) for c in cands]
+        measured = [self._judge(dict(c), t, r) for c, t, r in zip(cands, trials, self._eval(trials))]
         # the best paths that pass Attribute passives: try the other attributes too
         with_attr = sorted((m for m in measured if m.get("attr") and m["measured"]),
                            key=lambda m: m["ratio"], reverse=True)[:ATTRIBUTE_VARIANTS]
@@ -206,54 +326,106 @@ class Run:
             for attribute in ATTRIBUTES:
                 if attribute == self.s.default_attribute:
                     continue
-                variants.append({"add": m["add"], "attributes": self._attrs(m, attribute)})
+                variants.append(self._trial(m, m["add"], self._attrs(m, attribute)))
                 owners.append(m)
         for m, t, r in zip(owners, variants, self._eval(variants)):
             alt = self._judge(dict(m), t, r)
             if alt["measured"] and (alt["ok"], alt["ratio"]) > (m["ok"], m["ratio"]):
                 m.update(alt)
+        if self.live_sets is None:
+            self.live_sets = {int(m["weapon_set"]) for m in measured
+                              if m.get("weapon_set") and m["measured"] and abs(m["gain"]) > EPS}
         for m in measured:
             if m["measured"]:
-                self.cache[int(m["id"])] = (tuple(m["path"]), m["ratio"])
+                self.cache[(int(m["id"]), int(m.get("weapon_set") or 0))] = (tuple(m["path"]), m["ratio"])
         self.adds_measured += 1
         return measured
 
     def _judge(self, cand: Dict[str, Any], trial: Mapping[str, Any], result: Mapping[str, Any]) -> Dict[str, Any]:
         cand["add"] = list(trial.get("add") or [])
         cand["attributes"] = dict(trial.get("attributes") or {})
-        cand["cost"] = len(cand["add"]) - len(cand.get("removed") or [])
+        cand.setdefault("cost", len(cand["add"]))
         if not result.get("ok"):
             cand.update(measured=False, ok=False, gain=float("-inf"), ratio=float("-inf"))
             return cand
         stats = result.get("out") or {}
         gain = self._score(stats) - self.cur
-        cand.update(measured=True, stats=stats, gain=gain,
-                    ratio=gain / max(1, len(cand["add"])),
+        # per point; a path that costs none is compared per passive (and taken first, see _worth)
+        cost = cand["cost"] if cand["cost"] and cand["cost"] > 0 else len(cand["add"])
+        cand.update(measured=True, stats=stats, gain=gain, ratio=gain / max(1, cost),
                     ok=gain > EPS and self._keeps_limits(stats))
         if result.get("orphaned"):
             cand["orphaned"] = result["orphaned"]
         return cand
 
+    @staticmethod
+    def _worth(move: Mapping[str, Any]) -> Tuple[bool, float, int]:
+        """What decides between moves: free ones first, then the gain per point."""
+        return (move["cost"] <= 0, move["ratio"], -len(move["add"]))
+
+    def _tabu(self, move: Mapping[str, Any]) -> Tuple[Any, ...]:
+        if move.get("tabu"):
+            return tuple(move["tabu"])
+        return ("add", tuple(move["add"]), int(move.get("weapon_set") or 0))
+
     def _best_add(self, remaining: int, seed: Optional[int]) -> Optional[Dict[str, Any]]:
         full = self.adds_measured % FULL_REMEASURE_EVERY == 0
-        measured = self._measure_adds(min(self.s.max_path_cost, remaining), full)
+        if self._sets().count:  # a weapon-set path may cost fewer points than it is long
+            longest = self.s.max_path_cost
+        else:
+            longest = min(self.s.max_path_cost, remaining)
+        measured = self._measure_adds(longest, full, remaining)
+        single = [m for m in measured if m["ok"] and not m.get("dearer")]
         if self.adds_measured == 1:
             self.initial_cache = dict(self.cache)
-            self.first_ranking = sorted((m for m in measured if m["ok"]), key=lambda m: m["ratio"], reverse=True)
-        good = [m for m in measured if m["ok"] and len(m["add"]) <= remaining
-                and ("add", tuple(m["add"])) not in self.tabu]
+            self.first_ranking = sorted(single, key=lambda m: m["ratio"], reverse=True)
+        good = [m for m in single if m["cost"] <= remaining and self._tabu(m) not in self.tabu]
         if seed is not None:
             picked = [m for m in good if int(m["id"]) == seed]
-            return picked[0] if picked else None
-        if not good:
+            return max(picked, key=self._worth) if picked else None
+        best = max(good, key=self._worth) if good else None
+        if best is None or best["cost"] > 0:
+            pair = self._best_pair(measured, remaining)
+            if pair is not None and (best is None or self._worth(pair) > self._worth(best)):
+                return pair
+        return best
+
+    def _best_pair(self, measured: Sequence[Mapping[str, Any]], remaining: int) -> Optional[Dict[str, Any]]:
+        """One path into each of two weapon sets, taken together."""
+        live = sorted(self.live_sets or ())
+        if len(live) < 2:
             return None
-        return max(good, key=lambda m: (m["ratio"], -len(m["add"])))
+        sets = self._sets()
+        pool = {n: sorted((m for m in measured if m.get("weapon_set") == n and m["measured"] and m["gain"] > EPS),
+                          key=lambda m: m["gain"] / len(m["add"]), reverse=True)[:PAIR_ADDS] for n in live}
+        pairs, trials = [], []
+        for i, first in enumerate(live):
+            for second in live[i + 1:]:
+                for a in pool[first]:
+                    for b in pool[second]:
+                        if set(a["add"]) & set(b["add"]):
+                            continue
+                        cost = sets.cost({first: len(a["add"]), second: len(b["add"])})
+                        if cost is None or cost > remaining:
+                            continue
+                        move = {"id": a["id"], "name": f"{a.get('name')} + {b.get('name')}", "type": a.get("type"),
+                                "kind": "pair", "path": a["add"] + b["add"], "cost": cost,
+                                "modes": {**{n: first for n in a["add"]}, **{n: second for n in b["add"]}}}
+                        move["tabu"] = ("pair", tuple(a["add"]), tuple(b["add"]), first, second)
+                        if move["tabu"] in self.tabu:
+                            continue
+                        pairs.append(move)
+                        trials.append(self._trial(move, move["path"], {**a["attributes"], **b["attributes"]}))
+        judged = [self._judge(m, t, r) for m, t, r in zip(pairs, trials, self._eval(trials))]
+        good = [m for m in judged if m["ok"]]
+        return max(good, key=self._worth) if good else None
 
     def _best_swap(self, remaining: int) -> Optional[Dict[str, Any]]:
         left = self.s.respec - self.taken_back
         if left < 1:
             return None
-        tree = self.wi.tree(0, self.s.types)
+        tree = self._tree(0)
+        sets, set_of = self._sets(), dict(self.set_of)
         protected = self.s.keep | self.required | self.added
         removable = [a for a in tree.get("allocated") or []
                      if a.get("removable") and int(a["id"]) not in protected]
@@ -276,23 +448,26 @@ class Run:
         removals.sort(key=lambda m: m["ratio"])
         removals = removals[:SWAP_REMOVALS]
         measured = self._measure_adds(self.s.max_path_cost, full=True)
-        pool = sorted((m for m in measured if m["measured"] and m["gain"] > EPS),
-                      key=lambda m: m["gain"], reverse=True)[:SWAP_ADDS]
+        gains = sorted((m for m in measured if m["measured"] and m["gain"] > EPS),
+                       key=lambda m: m["gain"], reverse=True)
+        pool = [m for m in gains if not m.get("dearer")][:SWAP_ADDS]
+        dearer = [m for m in gains if m.get("dearer")]
         pairs, trials = [], []
         for rem in removals:
             gone = set(rem["removed"])
-            for add in pool:
+            back = _count(set_of.get(n, 0) for n in rem["removed"])
+            # a passive given up in a weapon set makes room for another one in that set
+            for add in pool + [m for m in dearer if m["weapon_set"] in back][:SWAP_ADDS]:
                 anchors = {int(n) for n in add.get("anchors") or []}
                 if anchors and anchors <= gone:
                     continue
-                if len(add["add"]) - rem["refund"] > remaining:
+                cost = sets.cost({int(add.get("weapon_set") or 0): len(add["add"])}, back)
+                if cost is None or cost > remaining:
                     continue
-                key = ("swap", int(rem["node"]["id"]), tuple(add["add"]))
+                key = ("swap", int(rem["node"]["id"]), tuple(add["add"]), int(add.get("weapon_set") or 0))
                 if key in self.tabu:
                     continue
-                trial = {"add": add["add"], "remove": [int(rem["node"]["id"])]}
-                if add["attributes"]:
-                    trial["attributes"] = add["attributes"]
+                trial = {**self._trial(add, add["add"], add["attributes"]), "remove": [int(rem["node"]["id"])]}
                 pairs.append((rem, add, key))
                 trials.append(trial)
         best = None
@@ -305,9 +480,13 @@ class Run:
                 continue
             orphans = [int(o["id"]) for o in r.get("orphaned") or []]
             removed = [int(rem["node"]["id"])] + orphans
+            cost = sets.cost({int(add.get("weapon_set") or 0): len(add["add"])},
+                             _count(set_of.get(n, 0) for n in removed))
+            if cost is None or cost > remaining:
+                continue
             move = {**add, "kind": "swap", "remove": [int(rem["node"]["id"])], "removed": removed,
                     "removed_names": [rem["node"].get("name")] + [o.get("name") for o in r.get("orphaned") or []],
-                    "cost": len(add["add"]) - len(removed), "gain": gain, "stats": stats, "tabu": key}
+                    "cost": cost, "gain": gain, "stats": stats, "tabu": key}
             if best is None or gain > best["gain"]:
                 best = move
         return best
@@ -315,9 +494,9 @@ class Run:
     # -- steps -------------------------------------------------------------------------
 
     def _apply(self, move: Dict[str, Any], kind: str = "add") -> bool:
-        change: Dict[str, Any] = {"add": move["add"]}
-        if move.get("attributes"):
-            change["attributes"] = move["attributes"]
+        change = self._trial(move, move["add"], move.get("attributes") or {})
+        modes = move.get("modes") or ({int(n): int(move["weapon_set"]) for n in move["add"]}
+                                      if move.get("weapon_set") else {})
         if move.get("remove"):
             change["remove"] = move["remove"]
         before = int((self.wi.points or {}).get("normal_used") or 0)
@@ -325,11 +504,14 @@ class Run:
         stats = self.wi.apply(change)
         after = int((self.wi.points or {}).get("normal_used") or 0)
         cost = move.get("cost", len(move["add"]))
-        if after - before != cost:
+        problems = self.s.checker.problems(getattr(self.wi, "flags", None)) if self.s.checker else []
+        if problems:
+            self.refused.append({"change": f"passive {move.get('name')}", "why": problems})
+        if after - before != cost or problems:
             # PoB allocated something else than measured (the path no longer connects as
-            # it did): put the session back and never try this move again
+            # it did), or flags a problem: put the session back and never try this move again
             self.wi = self.reopen(snapshot)
-            self.tabu.add(move.get("tabu") or ("add", tuple(move["add"])))
+            self.tabu.add(self._tabu(move))
             return False
         prev = self.cur
         self.cur_stats = dict(stats)
@@ -346,6 +528,7 @@ class Run:
             "type": move.get("type"), "allocate": [int(n) for n in move["add"]],
             "attributes": dict(move.get("attributes") or {}), "deallocate": removed,
             "deallocate_names": list(move.get("removed_names") or []),
+            **({"weapon_sets": {int(n): int(w) for n, w in modes.items()}} if modes else {}),
             "points": cost, "fast_gain": round(self.cur - prev, 4)})
         return True
 
@@ -373,6 +556,8 @@ class Run:
             move = {**best, "add": [int(n) for n in best["path"]], "attributes": self._attrs(best),
                     "cost": len(best["path"]), "kind": "require"}
             if not self._apply(move, "require"):
+                if self.refused:
+                    raise SearchError(f"with {best.get('name')} PoB flags: {'; '.join(self.refused[-1]['why'])}")
                 raise SearchError(f"PoB could not allocate the path to {best.get('name')}")
             self.required.add(int(best["id"]))
 
@@ -383,6 +568,7 @@ class Run:
         if start is not None and start.initial_cache:
             self.cache = dict(start.initial_cache)
             self.adds_measured = 1
+            self.live_sets = start.live_sets
         self.force = seed
         first_add = True
         while len(self.steps) < self.s.max_steps:
@@ -391,7 +577,7 @@ class Run:
                 break
             remaining = self.s.budget - self.used
             move = None
-            if remaining > 0:
+            if remaining > 0 or free_weapon_points(self.wi.points or {}, self.s.weapon_points_missing):
                 move = self._best_add(remaining, seed if first_add else None)
                 if seed is not None and first_add and move is None:
                     return self  # the seed no longer fits: this run adds nothing new
@@ -416,6 +602,7 @@ def net_change(original: Iterable[int], steps: Sequence[Mapping[str, Any]]) -> D
     alloc = set(original)
     order: List[int] = []
     attributes: Dict[str, str] = {}
+    sets: Dict[int, int] = {}
     for step in steps:
         for n in step.get("deallocate") or []:
             alloc.discard(int(n))
@@ -425,6 +612,7 @@ def net_change(original: Iterable[int], steps: Sequence[Mapping[str, Any]]) -> D
             if n not in order:
                 order.append(n)
         attributes.update(step.get("attributes") or {})
+        sets.update(step.get("weapon_sets") or {})
     allocate = [n for n in order if n in alloc and n not in original]
     deallocate = sorted(original - alloc)
     attributes = {k: v for k, v in attributes.items() if int(k) in set(allocate)}
@@ -432,18 +620,24 @@ def net_change(original: Iterable[int], steps: Sequence[Mapping[str, Any]]) -> D
     if deallocate:
         changes.append({"type": "deallocate", "nodes": deallocate})
     if allocate:
-        changes.append({"type": "allocate", "nodes": allocate})
+        for own in sorted({sets.get(n, 0) for n in allocate}):
+            nodes = [n for n in allocate if sets.get(n, 0) == own]
+            changes.append({"type": "allocate", "nodes": nodes, **({"weapon_set": own} if own else {})})
     if attributes:
         changes.append({"type": "attributes", "nodes": attributes})
+    # a weapon-set passive may cost no point, so the steps' own costs are added up
+    counted = all("points" in step for step in steps)
+    points = sum(int(step["points"]) for step in steps) if counted else len(allocate) - len(deallocate)
     return {"allocate": allocate, "deallocate": deallocate, "attributes": attributes, "changes": changes,
-            "points": len(allocate) - len(deallocate)}
+            "weapon_sets": {n: sets[n] for n in allocate if sets.get(n)}, "points": points}
 
 
 def verify_runs(runs: Sequence[Run], original: Iterable[int], objective: Objective, full_base: Mapping[str, Any],
-                full_calc: Callable[[List[Dict[str, Any]]], Dict[str, Any]]) -> List[Dict[str, Any]]:
+                full_calc: Callable[[List[Dict[str, Any]]], Tuple[Dict[str, Any], List[str]]]) -> List[Dict[str, Any]]:
     """Check each run's tree with PoB's full calculation (`full_calc(changes)` returns the
-    stats of the build with that edit_build change list). A tree the full calculation finds
-    worse than the build loses its last steps one at a time (at most TRIM_CHECKS checks).
+    stats of the build with that edit_build change list, and the problems PoB flags in it).
+    A tree the full calculation finds worse than the build, or not allowed, loses its last
+    steps one at a time (at most TRIM_CHECKS checks).
     Distinct trees only; best first."""
     original = list(original)
     seen: Set[Tuple[Any, ...]] = set()
@@ -461,21 +655,21 @@ def verify_runs(runs: Sequence[Run], original: Iterable[int], objective: Objecti
         while steps:
             change = net_change(original, steps)
             key = (tuple(sorted(change["allocate"])), tuple(change["deallocate"]),
-                   tuple(sorted(change["attributes"].items())))
+                   tuple(sorted(change["attributes"].items())), tuple(sorted(change["weapon_sets"].items())))
             if key in seen:
                 break
             seen.add(key)
             if not change["changes"]:
                 break
-            stats = full_calc(change["changes"])
+            stats, problems = full_calc(change["changes"])
             score, broken = judge(stats)
-            if (score > EPS and not broken) or dropped >= TRIM_CHECKS:
+            if (score > EPS and not broken and not problems) or dropped >= TRIM_CHECKS:
                 out.append({"change": change, "steps": steps, "stats": stats, "score": score,
-                            "breaks": broken, "dropped_steps": dropped, "run": run})
+                            "breaks": broken, "problems": problems, "dropped_steps": dropped, "run": run})
                 break
             steps = steps[:-1]
             dropped += 1
-    out.sort(key=lambda c: (not c["breaks"] and c["score"] > EPS, c["score"]), reverse=True)
+    out.sort(key=lambda c: (not c["breaks"] and not c["problems"] and c["score"] > EPS, c["score"]), reverse=True)
     return out
 
 

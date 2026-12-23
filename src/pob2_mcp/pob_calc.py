@@ -109,6 +109,8 @@ class PoBCalc:
     points_used: Optional[int] = None
     ascendancy_points_used: Optional[int] = None
     seconds: Optional[float] = None
+    #: what PoB flags about the build (`legality`), when asked for
+    flags: Optional[Dict[str, Any]] = None
     source: str = SOURCE_LABEL
 
     def get(self, key: str) -> Optional[float]:
@@ -132,12 +134,13 @@ class PoBCalc:
 
 
 def calculate(xml: str, *, groups: bool = True, timeout: float = 60.0,
-              bridge: Optional[Bridge] = None, fields: Optional[List[str]] = None) -> PoBCalc:
+              bridge: Optional[Bridge] = None, fields: Optional[List[str]] = None, flags: bool = False) -> PoBCalc:
     """Ask the running PoB to calculate ``xml``. Raises PoBUnavailable / PoBCalcError.
 
     ``output`` has every number PoB calculated, each weapon's and the minion's own as
     ``MainHand.*``, ``OffHand.*`` and ``Minion.*``; ``fields`` adds stats to each group's
-    ``output``, which otherwise has the usual skill stats."""
+    ``output``, which otherwise has the usual skill stats. With ``flags``, the result's
+    ``flags`` say what PoB warns about for this build."""
     if not xml or "<PathOfBuilding" not in xml:
         raise PoBCalcError("this is not a Path of Building build file")
     own = bridge is None
@@ -145,7 +148,7 @@ def calculate(xml: str, *, groups: bool = True, timeout: float = 60.0,
         if own:
             bridge = Bridge(timeout=timeout).connect()
         reply = bridge.request("calc", timeout=timeout, xml=xml, groups=groups,
-                               **({"fields": list(fields)} if fields else {}))
+                               **({"fields": list(fields)} if fields else {}), **({"flags": True} if flags else {}))
     except LiveError as exc:
         name = type(exc).__name__
         if name in {"BridgeCommandError"}:
@@ -171,6 +174,7 @@ def calculate(xml: str, *, groups: bool = True, timeout: float = 60.0,
         points_used=reply.get("points_used"),
         ascendancy_points_used=reply.get("ascendancy_points_used"),
         seconds=reply.get("seconds"),
+        flags=reply.get("flags"),
     )
 
 

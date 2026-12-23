@@ -244,7 +244,9 @@ def test_evaluate_many_verifies_the_best_with_a_full_calculation(monkeypatch):
     assert best["verified"]["matches"] is False
     assert best["verified"]["differences"] == {"TotalDPS": {"fast": 30.0, "full": 20.0}}
     assert best["verified"]["change"] == {"TotalDPS": {"after": 20.0, "change": 10.0}}
-    assert second["verified"] == {"ok": True, "matches": True} and "verified" not in third
+    # the full numbers are shown when they agree too
+    assert second["verified"]["matches"] is True and "differences" not in second["verified"]
+    assert second["verified"]["change"]["TotalDPS"]["after"] == 15.00001 and "verified" not in third
     assert out["verification"]["checked"] == 2 and out["verification"]["mismatched"] == 1
     assert out["verification"]["base_matches"] is True and "Trust the full numbers" in out["verification"]["note"]
     assert "0 to 25" in compare_tools.evaluate_many([{"allocate": [1]}], verify=26)["error"]
