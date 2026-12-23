@@ -8,7 +8,6 @@ from typing import Any, Callable, Dict, List, Optional
 from .. import undo
 from ..api import Build
 from ..live import LiveSession
-from ..xmlio import set_attribute
 from . import common
 from .common import mcp
 
@@ -51,7 +50,7 @@ def _edit(expected_build: str, change: Dict[str, Any],
 
 
 @mcp.tool()
-def manage_set(kind: str, action: str, which: str = "", name: str = "", activate: bool = True,
+def manage_set(kind: str, action: str, which: str = "", name: str = "", activate: bool = False,
                expected_build: str = "") -> Dict[str, Any]:
     """Create, copy, rename or delete a passive tree, item set, skill set or config set of
     the open build, as PoB's own set lists do.
@@ -59,8 +58,10 @@ def manage_set(kind: str, action: str, which: str = "", name: str = "", activate
     kind: "tree", "items", "skills" or "config". action: "create" (empty; a new tree keeps
     the class and ascendancy), "copy", "rename" or "delete".
     which: the set to copy, rename or delete (name or id from list_sets).
-    name: the new name (create, copy, rename). activate=true makes a new or copied set the
-    active one; false keeps the current one. A build keeps at least one of each.
+    name: the new name (create, copy, rename). activate=true also switches to the new or
+    copied set, to edit it. Switching to an empty tree or item set makes PoB take off what no
+    longer fits (a charm, an off-hand, supports of item skills), as its dropdowns do; deleting
+    the active set switches to the one before it. A build keeps at least one of each.
     Returns list_sets' lists and PoB's headline numbers. Not written to disk (save_build);
     undo_edit reverts it. expected_build: name or path of the build that must be open.
     """
@@ -78,7 +79,7 @@ def manage_set(kind: str, action: str, which: str = "", name: str = "", activate
             params: Dict[str, Any] = {"kind": kind, "action": action}
             if action != "create":
                 entry = _pick_set(common._request("set_list")[kind], which, kind)
-                params["id"] = entry["id"]
+                params["set"] = entry["id"]  # "id" numbers the bridge request itself
             if action != "delete":
                 params.update(name=name.strip(), activate=activate)
             made = common._request("set_manage", **params, **common._expect(expected_build))
@@ -119,10 +120,14 @@ def change_class(class_name: str = "", ascendancy: str = "", reset_tree: bool = 
     return common._safe(run)
 
 
+def _notes(build: Build) -> str:
+    return "".join(build.notes.element.itertext()).strip()
+
+
 @mcp.tool()
 def get_notes() -> Dict[str, Any]:
     """The open build's notes (PoB's Notes tab). Colour codes such as ^7 or ^xAABBCC are PoB's."""
-    return common._safe(lambda: {"notes": Build.loads(common._open_xml()).notes.text})
+    return common._safe(lambda: {"notes": _notes(Build.loads(common._open_xml()))})
 
 
 @mcp.tool()
@@ -133,21 +138,19 @@ def set_notes(text: str, append: bool = False, expected_build: str = "") -> Dict
     def run() -> Dict[str, Any]:
         def change(session: LiveSession) -> Dict[str, Any]:
             build = Build.loads(session.read_xml())
-            old = build.notes.text
+            old = _notes(build)
             new = text.replace("\r\n", "\n")
             if append and old:
                 new = f"{old}\n{new}"
-            build.notes.text = new
+            # written as it is: the handle's own setter indents each line, and PoB would
+            # keep that indentation as part of the notes
+            build.notes.element.text = new
+            build._touch()
             session.push(build, save=False)
-            return {"notes": Build.loads(session.read_xml()).notes.text}
+            return {"notes": _notes(Build.loads(session.read_xml()))}
 
         return _edit(expected_build, {"set_notes": "append" if append else "replace"}, change)
     return common._safe(run)
-
-
-#: where the build XML records the active set of each kind: (Build section, attribute)
-ACTIVE = {"tree": ("tree", "activeSpec"), "items": ("items", "activeItemSet"),
-          "skills": ("skills", "activeSkillSet"), "config": ("config", "activeConfigSet")}
 
 
 def _resolve(option: Dict[str, Any], lists: Dict[str, Any]) -> Dict[str, int]:
@@ -176,8 +179,8 @@ def compare_sets(options: List[Dict[str, Any]], fields: Optional[List[str]] = No
     options: [{"name": "boss", "config": "Boss"}, {"items": "Endgame", "tree": 2}, ...], each
     with any of tree, items, skills, config (name or id from list_sets), loadout (a PoB
     loadout; sets given beside it win) and main_group (the skill group shown as main).
-    What an option leaves out stays as the build has it now. PoB calculates a hidden copy
-    per option. Returns the current numbers and, per option, the sets used and before,
+    What an option leaves out stays as the build has it now. PoB switches and calculates a
+    hidden copy per option, so the numbers are what switch_set would give. Returns the current numbers and, per option, the sets used and before,
     after and difference per stat.
     """
     def run() -> Dict[str, Any]:
@@ -188,19 +191,16 @@ def compare_sets(options: List[Dict[str, Any]], fields: Optional[List[str]] = No
         variants = []
         for number, option in enumerate(options, 1):
             chosen = _resolve(option, lists)
-            build = Build.loads(xml)
-            for kind, set_id in chosen.items():
-                section, attribute = ACTIVE[kind]
-                # not the handle's own set(): the config one writes a Configuration option
-                set_attribute(getattr(build, section).element, attribute, str(set_id))
+            variant = common._request("set_variant", xml=xml, **chosen)["xml"] if chosen else xml
             if option.get("main_group"):
+                build = Build.loads(variant)
                 build.meta.set("mainSocketGroup", int(option["main_group"]))
+                variant = build.to_xml()
             used = {kind: next(e["name"] for e in lists[kind] if e["id"] == set_id)
                     for kind, set_id in chosen.items()}
             name = option.get("name") or ", ".join(f"{kind}: {label}" for kind, label in used.items()) \
                 or f"option {number}"
-            build._touch()
-            variants.append((name, used, build.to_xml()))
+            variants.append((name, used, variant))
         current = common._calc(xml, fields)["stats"]
         rows = []
         for name, used, variant in variants:

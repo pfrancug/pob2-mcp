@@ -5,7 +5,7 @@
 -- PoB's code is changed.
 --
 -- Loaded next to the other modules:  dofile(".../lua/sets.lua")(handlers, shared)
--- Commands: set_manage | set_class | set_loadout
+-- Commands: set_manage | set_class | set_loadout | set_variant
 ------------------------------------------------------------------------------
 
 return function(handlers, shared)
@@ -136,14 +136,38 @@ local KINDS = {
                          activate = function(tab, id) tab:SetActiveConfigSet(id) end }),
 }
 
+-- The XML of `xml` with other sets active, switched on a hidden copy the way PoB's
+-- dropdowns switch them: a tree can take off items it has no room for, which a plain
+-- load of the file would keep.
+function handlers.set_variant(req)
+  if type(req.xml) ~= "string" or #req.xml < 20 then error("xml parameter missing") end
+  local visible = buildMode()
+  local bm = shared.hidden("pob2-mcp-calc", req.xml)
+  local xml
+  local ok, err = pcall(function()
+    for _, name in ipairs({ "tree", "items", "skills", "config" }) do
+      local kind, id = KINDS[name], tonumber(req[name])
+      if id then
+        if not kind.exists(bm, id) then error("the build has no such set", 0) end
+        if kind.active(bm) ~= id then kind.activate(bm, id) end
+      end
+    end
+    bm.calcsTab:BuildOutput()
+    xml = bm:SaveDB("code")
+  end)
+  shared.restore(visible)
+  if not ok then error(err, 0) end
+  return { xml = xml }
+end
+
 -- kind: tree | items | skills | config; action: create | copy | rename | delete;
--- id: the set to copy, rename or delete (from set_list); name: the new name.
--- A new or copied set becomes the active one unless activate is false.
+-- set: the set to copy, rename or delete (from set_list); name: the new name.
+-- A new or copied set becomes the active one only when activate is true.
 function handlers.set_manage(req)
   local bm = openBuild()
   local kind = KINDS[req.kind]
   if not kind then error("kind must be tree, items, skills or config", 0) end
-  local action, id, name = req.action, tonumber(req.id), req.name
+  local action, id, name = req.action, tonumber(req.set), req.name
   if action ~= "create" and (not id or not kind.exists(bm, id)) then
     error("the build has no such set", 0)
   end
@@ -155,12 +179,12 @@ function handlers.set_manage(req)
     local before = kind.active(bm)
     local made
     if action == "create" then made = kind.create(bm, name) else made = kind.copy(bm, id, name) end
-    local want = req.activate == false and before or made
+    local want = req.activate and made or before
     if kind.active(bm) ~= want then kind.activate(bm, want) end
-    result.id = made
+    result.set_id = made
   elseif action == "rename" then
     kind.rename(bm, id, name)
-    result.id = id
+    result.set_id = id
   elseif action == "delete" then
     kind.delete(bm, id)
   else

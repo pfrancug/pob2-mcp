@@ -72,7 +72,8 @@ Targets Path of Building for Path of Exile 2 ("Path of Building 2", 0.27+) and P
     `party_export`: PoB's Export Support text) and `lua/checks.lua` (`shared.flags`: the lines
     of PoB's "Warnings" badge for a hidden build, and supports of one family in a group;
     returned by `wi_open`, `wi_apply` and `calc` with `flags`). `plan.lua` loads `lua/sets.lua`
-    (`set_manage`: PoB's set services and tree list; `set_class`; `set_loadout`). PoB counts gems in a global
+    (`set_manage`: PoB's set services and tree list; `set_class`; `set_loadout`; `set_variant`: sets switched on a hidden copy, because loading XML
+    with other sets active keeps items that switching takes off). PoB counts gems in a global
     table (`GlobalGemAssignments`), so `countGems` runs before each such calculation.
 * **PoB 0.27 specifics.** Quest rewards are tree nodes (`isQuestReward`, `isFreeAllocate`:
   free, standing alone); they are left out of `wi_tree` and stay fixed in `wi_links`. Seven

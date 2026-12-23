@@ -24,28 +24,27 @@ def test_pick_set_by_id_name_and_part():
         sets._pick_set(LIST, "maps", "items")
 
 
-def test_compare_sets_changes_only_the_hidden_copies(monkeypatch):
+def test_compare_sets_has_pob_switch_hidden_copies(monkeypatch):
     lists = {kind: LIST for kind in sets.KINDS}
-    calculated = []
+    calculated, asked = [], []
+
+    def fake_request(command, **params):
+        if command == "set_list":
+            return lists
+        asked.append((command, params))
+        return {"xml": "<PathOfBuilding2/>"}
 
     def fake_calc(xml, fields=None):
         calculated.append(xml)
         return {"stats": {"Life": len(calculated)}, "main_skill_group": 1}
 
     monkeypatch.setattr(common, "_open_xml", lambda: XML)
-    monkeypatch.setattr(common, "_request", lambda command, **params: lists)
+    monkeypatch.setattr(common, "_request", fake_request)
     monkeypatch.setattr(common, "_calc", fake_calc)
     answer = sets.compare_sets([{"config": "boss gear", "items": 4, "tree": 3, "skills": 3}])
     assert answer["options"][0]["sets"]["config"] == "Boss gear"
-    copy = Build.loads(calculated[1])
-    assert copy.tree.element.get("activeSpec") == "3"
-    assert copy.items.element.get("activeItemSet") == "4"
-    assert copy.skills.element.get("activeSkillSet") == "3"
-    assert copy.config.element.get("activeConfigSet") == "3"
-    # no Configuration option was written by mistake
-    assert "activeConfigSet" not in "".join(
-        e.get("name", "") for e in copy.config.element.iter("Input"))
-    assert calculated[0] == XML
+    assert asked == [("set_variant", {"xml": XML, "config": 3, "items": 4, "tree": 3, "skills": 3})]
+    assert calculated == [XML, "<PathOfBuilding2/>"]
 
 
 def test_compare_sets_refuses_an_unknown_key(monkeypatch):
@@ -62,3 +61,38 @@ def test_compare_sets_refuses_an_unknown_key(monkeypatch):
 ])
 def test_manage_set_refuses_before_touching_pob(args, message):
     assert message in sets.manage_set(*args)["error"]
+
+
+def test_manage_set_does_not_send_a_parameter_named_id(monkeypatch):
+    """"id" is the bridge's request number: a set id under that name broke the reply."""
+    sent = {}
+
+    class FakeSession:
+        def __init__(self, expect=""):
+            self.bridge = None
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def info(self):
+            return type("Info", (), {"raw": {}, "file": "x.xml", "name": "x"})()
+
+        def read_xml(self):
+            return "<PathOfBuilding2/>"
+
+    def fake_request(command, **params):
+        if command == "set_list":
+            return {kind: LIST for kind in sets.KINDS}
+        sent.update(params)
+        return {"set_id": 3}
+
+    monkeypatch.setattr(sets, "LiveSession", FakeSession)
+    monkeypatch.setattr(sets.undo, "push", lambda *a, **k: 1)
+    monkeypatch.setattr(common, "_guard", lambda: None)
+    monkeypatch.setattr(common, "_request", fake_request)
+    monkeypatch.setattr(common, "_calc", lambda xml: {"stats": {}})
+    answer = sets.manage_set("items", "delete", which="3")
+    assert answer["set_id"] == 3 and sent["set"] == 3 and "id" not in sent
