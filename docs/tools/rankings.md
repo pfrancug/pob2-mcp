@@ -37,7 +37,18 @@ Without them, everything works as described above.
 Each goal stat's percent change against the build as it is now is multiplied by its
 weight and summed, so stats of very different sizes can be weighed together (+10% DPS
 and -4% EHP at weight 0.5 score 8). A negative weight means less is better
-(`{"ManaCost": -1}`). Rows then carry `score` instead of `gain` (`rank_passives` also
+(`{"ManaCost": -1}`).
+
+`{"mapping": 1}` is a ready-made goal for clearing maps: `CombinedDPS` (weight 1),
+`AreaOfEffectRadiusMetres` (1), `ProjectileCount` (0.25), `ChainMax` (0.1) and
+`EffectiveMovementSpeedMod` (2), all for the main skill. A stat the build does not have, or
+has at 0, is left out and listed under `objective.left_out`, so a change that only adds a
+first chain or projectile type does not score for it. Its number multiplies every weight,
+other goals can be added beside it, and a stat you name yourself replaces the preset's
+weight. Pierce is not part of it, because PoB counts "all targets" as 100; add
+`PierceCount` as a goal or a limit when it matters.
+
+Rows then carry `score` instead of `gain` (`rank_passives` also
 `score_per_point`; with `rank_by="per_point"` rows sort by it), and in `rank_items`,
 `rank_item_mods` and `rank_allocated` `worth` is the score lost without the thing. A
 goal stat must be one PoB reports for the build and not 0.
