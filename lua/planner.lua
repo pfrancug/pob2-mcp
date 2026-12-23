@@ -93,6 +93,34 @@ local function selection(bm, req)
   }
 end
 
+-- What a passive tree has that a .build file has no place for: the jewels in its sockets and
+-- the options taken on pick-one passives (quest rewards). PoB's import leaves both empty.
+local function treeExtras(bm, spec)
+  local jewels, choices = {}, {}
+  for id, itemId in pairs(spec and spec.jewels or {}) do
+    local item = bm.itemsTab.items[itemId]
+    if item and spec.allocNodes[id] then jewels[#jewels + 1] = item.name end
+  end
+  for id, override in pairs(spec and spec.hashOverrides or {}) do
+    if override.variantEffectId and spec.allocNodes[id] then choices[#choices + 1] = { id = id, name = override.dn } end
+  end
+  table.sort(jewels)
+  table.sort(choices, function(a, b) return a.id < b.id end)
+  return jewels, choices
+end
+
+local function names(choices)
+  local out = {}
+  for _, choice in ipairs(choices) do out[#out + 1] = choice.name end
+  return out
+end
+
+local function notInFile(bm, spec)
+  local jewels, choices = treeExtras(bm, spec)
+  if #jewels == 0 and #choices == 0 then return nil end
+  return { tree_jewels = #jewels > 0 and jewels or nil, pick_one_choices = #choices > 0 and names(choices) or nil }
+end
+
 -- What a written file holds, read back with PoB's own reader.
 local function summary(Export, path)
   local t = Export.ReadFile(path)
@@ -141,6 +169,13 @@ function handlers.planner_export(req)
       error("already there, nothing was written (overwrite=true replaces): " .. table.concat(there, ", "), 0)
     end
   end
+  -- PoB names each loadout's file after it, so the sets are matched to files by path
+  local specs = {}
+  if loadouts then
+    for i, loadout in ipairs(loadouts) do specs[paths[i]] = (Export.ResolveSelection(bm, loadout)) end
+  else
+    specs[paths[1]] = (Export.ResolveSelection(bm, chosen))
+  end
   local written, errors = {}, {}
   if loadouts then
     written, errors = Export.WriteAllLoadouts(bm, Export.BuildPath(meta.name, nil, dir), meta, loadouts)
@@ -150,7 +185,11 @@ function handlers.planner_export(req)
   end
   if #written == 0 then error("PoB could not write the file: " .. table.concat(errors, "; "), 0) end
   local files = {}
-  for _, path in ipairs(written) do files[#files + 1] = summary(Export, path) end
+  for _, path in ipairs(written) do
+    local entry = summary(Export, path)
+    entry.not_in_file = notInFile(bm, specs[path])
+    files[#files + 1] = entry
+  end
   return { files = files, errors = #errors > 0 and errors or nil }
 end
 
@@ -173,6 +212,9 @@ function handlers.planner_import(req)
     error("the file has no skills", 0)
   end
 
+  local jewels, choices = {}, {}
+  if req.tree then jewels, choices = treeExtras(bm, bm.treeTab.specList[bm.treeTab.activeSpec]) end
+
   -- PoB reports what it skipped in popups: collect their text instead of leaving them open
   local notes = {}
   local popup = rawget(main, "OpenMessagePopup")
@@ -190,6 +232,17 @@ function handlers.planner_import(req)
     local spec = bm.treeTab.specList[bm.treeTab.activeSpec]
     out.tree = { id = bm.treeTab.activeSpec, name = spec.title or "Default", class = spec.curClassName,
                  ascendancy = spec.curAscendClassName, points_used = (spec:CountAllocNodes()) }
+    -- what the tree that was active had and the imported one does not
+    local unchosen = {}
+    for _, choice in ipairs(choices) do
+      if spec.allocNodes[choice.id] and not (spec.hashOverrides or {})[choice.id] then
+        unchosen[#unchosen + 1] = choice.name
+      end
+    end
+    if #jewels > 0 or #unchosen > 0 then
+      out.lost = { tree_jewels = #jewels > 0 and jewels or nil,
+                   pick_one_choices = #unchosen > 0 and unchosen or nil }
+    end
   end
   if req.skills then
     local id = bm.skillsTab.activeSkillSetId
