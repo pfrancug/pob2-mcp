@@ -93,6 +93,7 @@ it with Ctrl+Alt+C instead.
 | `get_notes()` | The build's notes (PoB's Notes tab), with PoB's colour codes. |
 | `set_notes(text, append=false, expected_build="")` | Replaces the notes, or adds to the end. Not written to disk; `undo_edit` reverts it. |
 
+To measure other sets without switching, use `compare_sets` ([Compare and check](compare.md)).
 
 ## Config (the open build's Configuration tab)
 

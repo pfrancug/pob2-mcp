@@ -92,7 +92,8 @@ Targets Path of Building for Path of Exile 2 ("Path of Building 2", 0.27+) and P
 * **Python** (`src/pob2_mcp`):
   * MCP tools: `tools/`, one module per docs page (`setup`, `build`, `compare`,
     `rankings`, `optimise`, `game_data`); the compare group also has `solve` (`solve_for`,
-    `fix_gaps`), `sets` (`manage_set`, `change_class`, notes) and `checks` (`analyze_build` composes `build_warnings`, `fix_gaps`,
+    `fix_gaps`), `sets` (`manage_set`, `change_class`, notes on the build page, `compare_sets` on
+    the compare page) and `checks` (`analyze_build` composes `build_warnings`, `fix_gaps`,
     `rank_items`, `rank_allocated` and `evaluate_scenarios`). Shared parts: `common` (the
     `mcp` object, instructions, bridge request, `_safe`), `changes` (applying `edit_build`
     changes), `evaluate` (trials with the fast calculator). Call another module's function

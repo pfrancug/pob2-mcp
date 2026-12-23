@@ -1,4 +1,5 @@
-"""Set tools: create, copy, rename and delete trees and sets, notes, class and ascendancy."""
+"""Set tools: create, copy, rename and delete trees and sets, notes, class and ascendancy,
+and measure whole sets side by side without switching the open build."""
 
 from __future__ import annotations
 
@@ -7,6 +8,7 @@ from typing import Any, Callable, Dict, List, Optional
 from .. import undo
 from ..api import Build
 from ..live import LiveSession
+from ..xmlio import set_attribute
 from . import common
 from .common import mcp
 
@@ -140,4 +142,71 @@ def set_notes(text: str, append: bool = False, expected_build: str = "") -> Dict
             return {"notes": Build.loads(session.read_xml()).notes.text}
 
         return _edit(expected_build, {"set_notes": "append" if append else "replace"}, change)
+    return common._safe(run)
+
+
+#: where the build XML records the active set of each kind: (Build section, attribute)
+ACTIVE = {"tree": ("tree", "activeSpec"), "items": ("items", "activeItemSet"),
+          "skills": ("skills", "activeSkillSet"), "config": ("config", "activeConfigSet")}
+
+
+def _resolve(option: Dict[str, Any], lists: Dict[str, Any]) -> Dict[str, int]:
+    """The set ids an option of compare_sets asks for."""
+    unknown = sorted(set(option) - set(KINDS) - {"name", "loadout", "main_group"})
+    if unknown:
+        raise ValueError(f"unknown key {', '.join(unknown)}; give tree, items, skills, config, "
+                         "loadout, main_group or name")
+    chosen: Dict[str, int] = {}
+    if option.get("loadout"):
+        found = common._request("set_loadout", name=str(option["loadout"]))
+        chosen.update({kind: int(found[kind]) for kind in KINDS if found.get(kind) is not None})
+    for kind in KINDS:
+        if option.get(kind) not in (None, ""):
+            chosen[kind] = _pick_set(lists[kind], option[kind], kind)["id"]
+    if not chosen and not option.get("main_group"):
+        raise ValueError("each option needs a tree, items, skills, config, loadout or main_group")
+    return chosen
+
+
+@mcp.tool()
+def compare_sets(options: List[Dict[str, Any]], fields: Optional[List[str]] = None) -> Dict[str, Any]:
+    """PoB's numbers for other combinations of the open build's sets, side by side, without
+    switching the open build (e.g. a planted and an unplanted config set, or two gear sets).
+
+    options: [{"name": "boss", "config": "Boss"}, {"items": "Endgame", "tree": 2}, ...], each
+    with any of tree, items, skills, config (name or id from list_sets), loadout (a PoB
+    loadout; sets given beside it win) and main_group (the skill group shown as main).
+    What an option leaves out stays as the build has it now. PoB calculates a hidden copy
+    per option. Returns the current numbers and, per option, the sets used and before,
+    after and difference per stat.
+    """
+    def run() -> Dict[str, Any]:
+        if not options:
+            raise ValueError("give at least one option")
+        xml = common._open_xml()
+        lists = common._request("set_list")
+        variants = []
+        for number, option in enumerate(options, 1):
+            chosen = _resolve(option, lists)
+            build = Build.loads(xml)
+            for kind, set_id in chosen.items():
+                section, attribute = ACTIVE[kind]
+                # not the handle's own set(): the config one writes a Configuration option
+                set_attribute(getattr(build, section).element, attribute, str(set_id))
+            if option.get("main_group"):
+                build.meta.set("mainSocketGroup", int(option["main_group"]))
+            used = {kind: next(e["name"] for e in lists[kind] if e["id"] == set_id)
+                    for kind, set_id in chosen.items()}
+            name = option.get("name") or ", ".join(f"{kind}: {label}" for kind, label in used.items()) \
+                or f"option {number}"
+            build._touch()
+            variants.append((name, used, build.to_xml()))
+        current = common._calc(xml, fields)["stats"]
+        rows = []
+        for name, used, variant in variants:
+            result = common._calc(variant, fields)
+            rows.append({"option": name, "sets": used, "main_skill_group": result.get("main_skill_group"),
+                         "stats": common._delta(current, result["stats"], fields)})
+        active = {kind: next((e["name"] for e in lists[kind] if e.get("active")), None) for kind in KINDS}
+        return {"source": "Path of Building", "current_sets": active, "current": current, "options": rows}
     return common._safe(run)
