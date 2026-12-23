@@ -984,3 +984,123 @@ def test_skill_group_changes(minimal_xml, gem_bridge):
         ("Spark", 20, True), ("Fireball", 12, False)]
     with pytest.raises(ValueError, match="true or false"):
         changes_tools._apply_changes(build, [{"type": "set_group", "group": 1, "enabled": "maybe"}], gem_bridge)
+
+
+class _SkillBridge(_GemBridge):
+    """PoB's choices: Spark has parts and stages, the spectre gem a library."""
+
+    MONSTERS = {"priest": {"id": "M/Priest", "name": "Bloodrite Priest"}, "bat": {"id": "M/Bat", "name": "Bat"}}
+
+    def eval(self, code, **_kwargs):
+        page = super().eval(code)
+        page["items"].append({"name": "Spectre: {0}", "gem_id": "Gem/Spectre", "variant_id": "SummonSpectre",
+                              "skill_id": "SummonSpectrePlayer", "gem_type": "Minion", "max_level": 20})
+        page["total"], page["next_index"] = 3, 4
+        return page
+
+    def request(self, command, **params):
+        from pob2_mcp.api import Build
+        from pob2_mcp.live_gems import read_skill_groups
+
+        if command == "skill_monster":
+            assert params["library"] == "spectre"
+            return {"monster": self.MONSTERS[params["name"].lower().split()[-1]]}
+        assert command == "skill_options"
+        group = read_skill_groups(Build.loads(params["xml"]))["groups"][params["group"] - 1]
+        skills = []
+        for gem in group["gems"]:
+            skill = {"index": len(skills) + 1, "name": gem["name"], "gem": gem["index"], "effect_id": gem["skill_id"],
+                     "selected": not skills}
+            if gem["name"] == "Spark":
+                skill.update(parts=["Projectile", "Explosion"], part=1, stages=1, max_stages=4)
+            if gem["skill_id"] == "SummonSpectrePlayer":
+                skill["library"] = "spectre"
+                if gem.get("minion"):
+                    skill["minion_skills"] = ["Claw", "Blood Rite"]
+            skills.append(skill)
+        return {"groups": [{"index": group["index"], "gems": [g["skill_id"] for g in group["gems"]], "skills": skills}]}
+
+
+@pytest.fixture()
+def skill_bridge(monkeypatch):
+    from pob2_mcp import live_validate
+
+    monkeypatch.setattr(live_validate, "_gem_cache", live_validate._Cache())
+    return _SkillBridge()
+
+
+def test_spectre_and_its_skill(minimal_xml, skill_bridge):
+    from pob2_mcp.api import Build
+    from pob2_mcp.live_gems import read_skill_groups
+
+    build = Build.loads(minimal_xml)
+    done = changes_tools._apply_changes(build, [
+        {"type": "add_group", "gems": [{"name": "Spectre: Bloodrite Priest", "minion_skill": "rite"}], "full_dps": True},
+        {"type": "add_gem", "group": 1, "name": "Summon Spectre", "minion": "Bat", "count": 3},
+    ], skill_bridge)
+    assert done[0]["gems"] == [{"name": "Spectre: {0}", "minion": {"id": "M/Priest", "name": "Bloodrite Priest"},
+                                "minion_skill": "Blood Rite"}]
+    xml = build.serialize()
+    assert '<Spectre id="M/Priest"/>' in xml and '<Spectre id="M/Bat"/>' in xml
+    group = read_skill_groups(build)["groups"][0]
+    assert group["include_in_full_dps"] is True
+    first, second = group["gems"]
+    assert (first["name"], first["minion"], first["minion_skill"]) == ("Spectre: Bloodrite Priest", "M/Priest", 2)
+    assert (second["name"], second["minion"], second["count"]) == ("Spectre: Bat", "M/Bat", 3)
+    # another monster: the old one's skill choice goes, the library keeps one entry each
+    changes_tools._apply_changes(build, [{"type": "set_gem", "group": 1, "index": 1, "minion": "Bat"}], skill_bridge)
+    first = read_skill_groups(build)["groups"][0]["gems"][0]
+    assert first["minion"] == "M/Bat" and "minion_skill" not in first
+    assert build.serialize().count('<Spectre id="M/Bat"/>') == 1
+
+
+def test_skill_part_and_stages(minimal_xml, skill_bridge):
+    from pob2_mcp.api import Build
+    from pob2_mcp.live_gems import read_skill_groups
+
+    build = Build.loads(minimal_xml)
+    changes_tools._apply_changes(build, [{"type": "add_group", "gems": ["Fireball", "Spark"]}], skill_bridge)
+    done = changes_tools._apply_changes(build, [
+        {"type": "set_gem", "group": 1, "index": 2, "part": "expl", "stages": 9, "level": 3},
+        {"type": "set_group", "group": 1, "skill": "Spark"}], skill_bridge)
+    assert done[0]["part"] == "Explosion" and "at most 4" in done[0]["note"] and done[0]["after"]["level"] == 3
+    assert done[1]["after"]["skill"] == 2
+    gem = read_skill_groups(build)["groups"][0]["gems"][1]
+    assert gem["parts"] == {"SparkPlayer": 2} and gem["stages"] == 9
+    # the Calcs tab, which explain_stat reads, gets the same choice
+    assert '<StatSetCalcsIndex grantedEffect="SparkPlayer" index="2"/>' in build.serialize()
+    changes_tools._apply_changes(build, [{"type": "set_gem", "group": 1, "index": 2, "part": 1}], skill_bridge)
+    assert build.serialize().count("<StatSetIndex ") == 1
+    for change, message in (({"index": 2, "part": 3}, "PoB offers 1: Projectile, 2: Explosion"),
+                            ({"index": 1, "part": 1}, "Fireball has no parts"),
+                            ({"index": 1, "minion": "Bat"}, "Fireball has no minion")):
+        with pytest.raises(ValueError, match=message):
+            changes_tools._apply_changes(build, [{"type": "set_gem", "group": 1, **change}], skill_bridge)
+
+
+def test_choices_are_refused_when_pob_renumbers_the_groups(minimal_xml, skill_bridge):
+    from pob2_mcp.api import Build
+
+    build = Build.loads(minimal_xml)
+    changes_tools._apply_changes(build, [{"type": "add_group", "gems": ["Spark"]}], skill_bridge)
+    answer = skill_bridge.request
+    skill_bridge.request = lambda command, **params: {"groups": [
+        {**answer(command, **params)["groups"][0], "gems": ["FireballPlayer"]}]}
+    with pytest.raises(ValueError, match="renumbers"):
+        changes_tools._apply_changes(build, [{"type": "set_gem", "group": 1, "index": 1, "part": 2}], skill_bridge)
+
+
+def test_flasks_and_charms_switch_on_and_off(fixtures_dir):
+    from pob2_mcp import live_edit
+    from pob2_mcp.api import Build
+
+    build = Build.load(fixtures_dir / "build-008-huntress-amazon-bow.xml")
+    worn = live_edit.flask_states(build)
+    slot = next(iter(worn))
+    for state in (True, False):
+        done = changes_tools._apply_changes(build, [{"type": "flask", "slot": slot.lower(), "active": state}])
+        assert done[0]["new"] is state and live_edit.flask_states(build)[slot] is state
+    with pytest.raises(Exception, match="no flask or charm"):
+        changes_tools._apply_changes(build, [{"type": "flask", "slot": "Helmet", "active": True}])
+    with pytest.raises(ValueError, match="true or false"):
+        changes_tools._apply_changes(build, [{"type": "flask", "slot": slot}])
