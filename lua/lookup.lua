@@ -71,8 +71,9 @@ local function typeNames(types)
     for name, id in pairs(SkillType) do skillTypeNames[id] = name end
   end
   local out = {}
-  if #types > 0 then
-    -- a list (support requirements), possibly with AND/OR/NOT entries: keep the order
+  if type(types[1]) == "number" then
+    -- a list (support requirements), possibly with AND/OR/NOT entries: keep the order.
+    -- A skill's own types are a set ({ [id] = true }), which `#` can also count.
     for _, id in ipairs(types) do
       out[#out + 1] = (skillTypeNames and skillTypeNames[id]) or tostring(id)
     end
