@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional
 
 from mcp.server.mcpserver import MCPServer
 
-from .. import control, prompts
+from .. import control, diagnostics, prompts
 from ..exceptions import PoB2Error
 from ..live import Bridge, BridgeCommandError, LiveError, NoBuildOpenError
 from ..pob_calc import PoBCalcError, PoBUnavailable, calculate
@@ -111,6 +111,8 @@ def _skills(result: Any, fields: Optional[List[str]] = None) -> List[Dict[str, A
             entry["error"] = group.error
         else:
             entry["stats"] = _pick(group.output, fields or SKILL_HEADLINE)
+            if group.disabled_reason:
+                entry["disabled_reason"] = group.disabled_reason
             minion = getattr(group, "minion_output", None)
             if minion:
                 shown = {k: minion[k] for k in MINION_HEADLINE if k in minion}
@@ -126,6 +128,7 @@ def _calc(xml: str, fields: Optional[List[str]] = None, skills: bool = False) ->
               "ascendancy": result.ascendancy, "main_skill_group": result.main_group}
     if skills:
         answer["skills"] = _skills(result, fields)
+        answer.update(diagnostics.notes(xml, result))
     return answer
 
 

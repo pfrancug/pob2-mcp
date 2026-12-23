@@ -62,6 +62,9 @@ class PoBGroup:
     minion_output: Optional[Dict[str, float]] = None
     minion: Optional[str] = None
     error: Optional[str] = None
+    #: why PoB switched the skill off ("Main Hand weapon is not usable with this skill")
+    disabled_reason: Optional[str] = None
+    in_full_dps: bool = False
 
     @classmethod
     def from_reply(cls, raw: Dict[str, Any]) -> "PoBGroup":
@@ -78,6 +81,8 @@ class PoBGroup:
             minion_output=numbers(raw.get("minion_output")) or None,
             minion=raw.get("minion"),
             error=raw.get("error"),
+            disabled_reason=raw.get("disabled_reason"),
+            in_full_dps=bool(raw.get("includeInFullDPS")),
         )
 
     def as_dict(self) -> Dict[str, Any]:
@@ -86,6 +91,7 @@ class PoBGroup:
             "skill_types": self.skill_types, "skill_flags": self.skill_flags, "gems": self.gems,
             "superseded_supports": self.superseded, "output": self.output,
             "minion": self.minion, "minion_output": self.minion_output, "error": self.error,
+            "disabled_reason": self.disabled_reason, "in_full_dps": self.in_full_dps,
         }
 
 
