@@ -3,7 +3,7 @@
 A ranking normally follows one PoB stat (``metric``). ``goals`` replace it with a
 weighted score: each goal stat's percent change against the build as it is now,
 times its weight, summed (``{"CombinedDPS": 1, "TotalEHP": 0.5}``; a negative weight
-means less is better). ``limits`` are conditions a change must keep, e.g. resistances
+means less is better). ``{"mapping": 1}`` stands for the ready-made :data:`MAPPING` goals. ``limits`` are conditions a change must keep, e.g. resistances
 capped or life above a value. Every number compared here is PoB's own; this module
 only weighs and compares them.
 """
@@ -14,6 +14,10 @@ import math
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Union
 
 _KINDS = ("at_least", "at_most", "max_drop", "max_drop_percent")
+#: the ready-made goal {"mapping": 1}: how fast the main skill clears, as PoB shows it. Pierce
+#: is left out: PoB counts "all targets" as 100, which would outweigh everything else
+MAPPING = {"CombinedDPS": 1, "AreaOfEffectRadiusMetres": 1, "ProjectileCount": 0.25, "ChainMax": 0.1,
+           "EffectiveMovementSpeedMod": 2}
 _ELEMENTS = {"fire": "Fire", "cold": "Cold", "lightning": "Lightning", "chaos": "Chaos"}
 _CAPPED = {"elemental": ["Fire", "Cold", "Lightning"], "resistances": ["Fire", "Cold", "Lightning"],
            "all": ["Fire", "Cold", "Lightning", "Chaos"]}
@@ -85,6 +89,9 @@ class Objective:
         self.goals = goals or {}
         self.limits = limits
         self._base_breaks: List[int] = []
+        #: goals of a preset, dropped by :meth:`check` when the build does not have the stat
+        self.optional: set = set()
+        self.left_out: List[str] = []
         #: damage stats PoB gave as infinite for a change (such changes are never ranked)
         self.endless: List[str] = []
 
@@ -92,14 +99,18 @@ class Objective:
     def parse(cls, metric: Optional[str], goals: Optional[Mapping[str, Any]] = None,
               limits: Optional[Iterable[Any]] = None) -> "Objective":
         clean_goals: Dict[str, Number] = {}
+        preset: Dict[str, Number] = {}
         if goals:
             if not isinstance(goals, Mapping):
                 raise ValueError('goals is {"stat": weight}, e.g. {"CombinedDPS": 1, "TotalEHP": 0.5}')
             for stat, weight in goals.items():
                 if not _number(weight):
                     raise ValueError(f"goal {stat}: the weight must be a number (negative means less is better)")
-                if weight:
+                if str(stat).strip().lower() == "mapping":
+                    preset = {s: w * weight for s, w in MAPPING.items() if weight and s not in goals}
+                elif weight:
                     clean_goals[str(stat)] = weight
+            clean_goals.update(preset)
             if not clean_goals:
                 raise ValueError("goals need at least one stat with a weight other than 0")
         parsed: List[Limit] = []
@@ -107,7 +118,9 @@ class Objective:
             limits = [limits]
         for i, entry in enumerate(limits or [], 1):
             parsed += cls._parse_limit(i, entry)
-        return cls(metric, clean_goals, parsed)
+        objective = cls(metric, clean_goals, parsed)
+        objective.optional = set(preset)
+        return objective
 
     @staticmethod
     def _parse_limit(i: int, entry: Any) -> List[Limit]:
@@ -182,6 +195,13 @@ class Objective:
 
     def check(self, base: Mapping[str, Any]) -> None:
         """Refuse stats PoB does not report for this build, and note limits it already breaks."""
+        for stat in [s for s in self.goals if s in self.optional]:
+            value = base.get(stat)
+            if not _number(value) or not value or endless_damage(stat, value):
+                del self.goals[stat]
+                self.left_out.append(stat)
+        if self.optional and not self.goals:
+            raise ValueError(f"the build has none of the mapping stats ({', '.join(MAPPING)}); name goals yourself")
         missing = [s for s in self.keys([]) if not _number(base.get(s))]
         if not self.weighted and self.metric and self.metric in missing:
             raise ValueError(f"PoB has no stat {self.metric} for this build; try CombinedDPS, TotalEHP, Life or "
@@ -245,6 +265,9 @@ class Objective:
         out: Dict[str, Any] = {}
         if self.goals:
             out["goals"] = dict(self.goals)
+            if self.left_out:
+                out["left_out"] = {"stats": list(self.left_out),
+                                   "why": "the build has no such number (or 0), so it cannot be weighed"}
             out["score"] = ("sum of each goal stat's percent change against the build as it is now, "
                             "times its weight")
         elif self.metric:

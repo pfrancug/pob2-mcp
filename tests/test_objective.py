@@ -142,3 +142,20 @@ def test_rankings_set_infinite_damage_aside():
     out = rankings_tools._rank_rows({"base": {"FullDPS": 100.0}, "rows": rows}, "FullDPS", Objective.parse("FullDPS"))
     assert out["rows"][0]["ok"] is False and "infinite FullDPS" in out["rows"][0]["error"]
     assert out["rows"][1]["ok"] is True
+
+
+def test_the_mapping_goal_drops_stats_the_build_does_not_have():
+    objective = Objective.parse("CombinedDPS", {"mapping": 2, "TotalEHP": 1, "ProjectileCount": 1})
+    assert objective.goals["CombinedDPS"] == 2 and objective.goals["ProjectileCount"] == 1
+    base = {"CombinedDPS": 100.0, "TotalEHP": 1000.0, "ProjectileCount": 2, "ChainMax": 0,
+            "EffectiveMovementSpeedMod": 1.0}
+    objective.check(base)
+    assert sorted(objective.left_out) == ["AreaOfEffectRadiusMetres", "ChainMax"]
+    assert objective.score({"CombinedDPS": 110.0}, base) == 20.0
+    assert objective.summary(base)["left_out"]["stats"] == objective.left_out
+
+
+def test_the_mapping_goal_needs_at_least_one_of_its_stats():
+    objective = Objective.parse(None, {"mapping": 1})
+    with pytest.raises(ValueError, match="mapping"):
+        objective.check({})

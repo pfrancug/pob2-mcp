@@ -72,8 +72,10 @@ Targets Path of Building for Path of Exile 2 ("Path of Building 2", 0.27+) and P
     `party_export`: PoB's Export Support text) and `lua/checks.lua` (`shared.flags`: the lines
     of PoB's "Warnings" badge for a hidden build, and supports of one family in a group;
     returned by `wi_open`, `wi_apply` and `calc` with `flags`). `plan.lua` loads `lua/sets.lua`
-    (`set_manage`: PoB's set services and tree list; `set_class`; `set_loadout`; `set_variant`: sets switched on a hidden copy, because loading XML
-    with other sets active keeps items that switching takes off). PoB counts gems in a global
+    (`set_manage`: PoB's set services and tree list; `set_class`; `set_loadout`; `set_variant`:
+    sets switched on a hidden copy, because loading XML with other sets active keeps items that
+    switching takes off). `lua/character.lua` loads `lua/planner.lua` (`planner_*`: PoB's own
+    `.build` export and Import tab functions). PoB counts gems in a global
     table (`GlobalGemAssignments`), so `countGems` runs before each such calculation.
 * **PoB 0.27 specifics.** Quest rewards are tree nodes (`isQuestReward`, `isFreeAllocate`:
   free, standing alone); they are left out of `wi_tree` and stay fixed in `wi_links`. Seven
@@ -92,9 +94,10 @@ Targets Path of Building for Path of Exile 2 ("Path of Building 2", 0.27+) and P
   on/off, build summary).
 * **Python** (`src/pob2_mcp`):
   * MCP tools: `tools/`, one module per docs page (`setup`, `build`, `compare`,
-    `rankings`, `optimise`, `game_data`); the compare group also has `solve` (`solve_for`,
-    `fix_gaps`), `sets` (`manage_set`, `change_class`, notes on the build page, `compare_sets` on
-    the compare page) and `checks` (`analyze_build` composes `build_warnings`, `fix_gaps`,
+    `rankings`, `optimise`, `game_data`); `planner` belongs to the build page; the compare
+    group also has `solve` (`solve_for`, `fix_gaps`), `sets` (`manage_set`, `change_class`,
+    notes on the build page, `compare_sets` on the compare page) and `checks` (`analyze_build`
+    composes `build_warnings`, `fix_gaps`,
     `rank_items`, `rank_allocated` and `evaluate_scenarios`). Shared parts: `common` (the
     `mcp` object, instructions, bridge request, `_safe`), `changes` (applying `edit_build`
     changes), `evaluate` (trials with the fast calculator). Call another module's function
