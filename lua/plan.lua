@@ -4,7 +4,7 @@
 -- nothing of PoB's code is changed; every number is PoB's own.
 --
 -- Loaded by bridge.lua:  dofile(".../lua/plan.lua")(handlers, shared)
--- Commands: wi_links | wi_steps | wi_gem_groups | lvl_check | party_export | wi_party
+-- Commands: wi_links | wi_level | wi_gem_groups | lvl_check | party_export | wi_party
 ------------------------------------------------------------------------------
 
 return function(handlers, shared)
@@ -64,6 +64,7 @@ function handlers.wi_links(req)
   local sess = session(req)
   local bm = sess.bm
   local nodes = {}
+  local second = bm.spec.tree and bm.spec.tree.secondaryAscendNameMap or {}
   for id, node in pairs(bm.spec.allocNodes) do
     if type(node) == "table" and node.id then
       local links = {}
@@ -72,7 +73,8 @@ function handlers.wi_links(req)
       end
       table.sort(links)
       nodes[#nodes + 1] = { id = node.id, name = node.dn or node.name, type = node.type,
-                            fixed = fixedNode(node), ascendancy = node.ascendancyName ~= nil,
+                            fixed = fixedNode(node), ascendancy = node.ascendancyName ~= nil and node.type ~= "AscendClassStart"
+                              and not second[node.ascendancyName],
                             weapon_set = (node.allocMode or 0) ~= 0, links = links }
     end
   end
@@ -122,44 +124,26 @@ local function requiredLevel(bm)
   return bm.characterLevel
 end
 
--- steps: { {ids}, ... } allocated in order in the session (each node next to the tree
--- already allocated); after each step, PoB's required level for the tree so far.
--- `start` (optional) is the required level before the first step.
-function handlers.wi_steps(req)
+-- PoB's required level for the session's tree as it is, and the points used. The level is
+-- put back, so the session's numbers do not change. Ascendancy points are PoB's count too.
+function handlers.wi_level(req)
   local sess = session(req)
-  local visible = buildMode()
   local bm = sess.bm
-  local spec = bm.spec
   local auto, level = bm.characterLevelAutoMode, bm.characterLevel
-  local levels, used = {}, {}
-  local ok, err = pcall(function()
-    levels.start = requiredLevel(bm)
-    for i, ids in ipairs(req.steps or {}) do
-      for _, id in ipairs(ids) do
-        local node = spec.nodes[tonumber(id)]
-        if not node then error("PoB's tree has no node " .. tostring(id), 0) end
-        if not node.alloc then spec:AllocNode(node) end
-      end
-      levels[i] = requiredLevel(bm)
-      used[i] = (spec:CountAllocNodes())
-    end
-  end)
+  local ok, need = pcall(requiredLevel, bm)
   bm.characterLevelAutoMode, bm.characterLevel = auto, level
   pcall(function() bm.controls.characterLevel:SetText(level) end)
   bm.configTab:BuildModList()
-  fullCalc(bm)
-  calculator(sess)
-  restore(visible)
-  if not ok then error(err, 0) end
-  local start = levels.start
-  levels.start = nil
-  return { start = start, levels = levels, points_used = used }
+  if not ok then error(need, 0) end
+  local used, ascendancy = bm.spec:CountAllocNodes()
+  return { required_level = need, points_used = used, ascendancy_points = ascendancy }
 end
 
 -- PoB's full calculation of the build at an earlier character level: a fresh hidden
 -- copy of `xml` with the level set, the passives in `remove` taken out, each gem at the
 -- highest of its levels (up to the build's own) whose requirement the level meets (a gem
 -- whose level 1 needs more is switched off) and items that need a higher level taken off.
+-- `export` adds that copy as XML, for a what-if session at that level.
 function handlers.lvl_check(req)
   if type(req.xml) ~= "string" or #req.xml < 20 then error("xml parameter missing") end
   local L = tonumber(req.level)
@@ -220,7 +204,7 @@ function handlers.lvl_check(req)
   restore(visible)
   if not ok then error(err, 0) end
   local used = bm.spec:CountAllocNodes()
-  return { stats = pick(bm.calcsTab.mainOutput, req.fields), level = bm.characterLevel, points_used = used,
+  return { xml = req.export and bm:SaveDB("code") or nil, stats = pick(bm.calcsTab.mainOutput, req.fields), level = bm.characterLevel, points_used = used,
            gems_lowered = lowered, gems_off = disabled, items_off = removedItems }
 end
 

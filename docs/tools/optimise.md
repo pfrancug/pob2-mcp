@@ -89,27 +89,52 @@ socket groups takes about 2 minutes for three candidates. Apply a result with
 
 | Tool | Does |
 |---|---|
-| `leveling_plan(metric="CombinedDPS", goals=None, checkpoints=None, gems=true, items=true, fields=None, max_seconds=180)` | The order to take the open build's passives in while leveling, the character level PoB says each step needs, and PoB's numbers at earlier levels. Class start, ascendancy, weapon-set and quest reward passives are not ordered; they stay as in the build at every checkpoint. `metric` or weighted `goals` (as in the ranking tools) decide what a passive is worth. `checkpoints` are the character levels to show (default 10, 20, ... 90; those below the build's level, plus its level). `gems=true` puts each gem at the highest of its levels (up to the build's own) the character can use at a checkpoint and switches off a gem whose level 1 needs more; `items=true` takes off items that need a higher level (without a weapon a weapon skill shows little or no damage, and the checkpoint says so); `items=false` keeps the build's gear. `fields` are the stats per checkpoint. |
+| `leveling_plan(metric="CombinedDPS", goals=None, checkpoints=None, gems=true, items=true, fields=None, max_seconds=180, item_sets=None, trials=None)` | The order to take the open build's passives in while leveling, the character level PoB says each step needs, and PoB's numbers at earlier levels. Class start, weapon-set and quest reward passives are not ordered; they stay as in the build at every checkpoint, and so do ascendancy passives unless `trials` is given. `metric` or weighted `goals` (as in the ranking tools) decide what a passive is worth. `checkpoints` are the character levels to show (default 10, 20, ... 90; those below the build's level, plus its level). `gems=true` puts each gem at the highest of its levels (up to the build's own) the character can use at a checkpoint and switches off a gem whose level 1 needs more; `items=true` takes off items that need a higher level (without a weapon a weapon skill shows little or no damage, and the checkpoint says so); `items=false` keeps the build's gear. `item_sets` names leveling gear: item sets of the build by the level they are worn from. `trials` are the character levels at which the ascendancy trials are done. `fields` are the stats per checkpoint. |
 
 How the order is found: in a hidden copy the finished tree is taken apart, each time
 removing the branch that loses least per point (an end passive and the travel passives
-only it needs, whole or cut short), measured with PoB's fast calculator at the build's own
-level with its own gear and gems. Read backwards, that is the order to allocate: the
-branch worth most per point first, each from the tree outwards, so every step keeps the
-tree connected. Passives that cost a point but give the metric nothing still appear when
-something worth more lies behind them. The steps are then taken in that order and, after
-each, PoB's own "Required Level" for that many points is read (the one in its top bar,
-with quest points per act and extra points). A checkpoint gets every step whose required
-level it meets and is PoB's full calculation of a fresh copy at that level.
+only it needs, whole or cut short), measured with PoB's fast calculator. Read backwards,
+that is the order to allocate: the branch worth most per point first, each from the tree
+outwards, so every step keeps the tree connected. Passives that cost a point but give the
+metric nothing still appear when something worth more lies behind them.
 
-Returns `order` (each step: `passives`, `required_level`, `points_used` and
-`gain_per_point`, or `score_per_point` with goals, as measured when the branch was taken
-out), `checkpoints` (`level`, `steps`, `points_used`, `new_passives` since the last
-checkpoint, `stats`, `gems_lowered`, `gems_off`, `items_off` and a `note` when the weapon
+Each checkpoint has its own order. It starts from the tree of the next higher checkpoint,
+puts the build at the checkpoint's level with the gems and gear the character can use
+there, and takes branches out until PoB's own "Required Level" (the one in its top bar,
+with quest points per act and extra points) is low enough. A branch the character can only
+pay for in part is started, so a checkpoint has no points left over. So the passives you take between
+level 20 and 30 are the ones worth most with level 20 gear, and nothing is ever refunded.
+When that gear does no damage, because the weapon needs a higher level, the passives
+cannot be told apart; the checkpoint is then measured with all of its items on, and if
+that is not enough with the build's own items and gem levels. `ordered_with` says which was used. The
+checkpoint's `stats` always come from PoB's full calculation with the gear and gems of that
+level.
+
+To plan with real leveling gear, make an item set for it in the build (PoB's Items tab, or
+`manage_set`) and pass `item_sets`, for example `{"1": "Act 1", "33": "Act 4", "65": "Endgame"}`
+(names or ids from `list_sets`). Each checkpoint wears the set with the highest level it has
+reached, both for its order and its `stats`, and its `item_set` names it. Checkpoints before
+the first set wear the build's active set, and so does the build's own level.
+
+PoB has no levels for the ascendancy trials, so without `trials` the ascendancy passives stay
+in the build at every checkpoint and lower levels look too strong. Give the character level
+you do each trial at, in order, for example `[24, 40, 62, 78]`; each gives two points. A
+checkpoint then has only the points earned by its level, and `ascendancy_order` lists the
+passives to take after each trial (`trial`, `trial_level`, `passives`,
+`ascendancy_points`), found the same way as the main order. The build's own level always
+has all of its ascendancy passives.
+
+Returns `order` (each step: `passives`, `required_level`, `points_used`, `measured_at`, the
+checkpoint level it was measured at, and `gain_per_point`, or `score_per_point` with goals;
+gains measured at different levels cannot be compared), `checkpoints` (`level`, `steps`, `points_used`, `new_passives` since the last
+checkpoint, `stats`, `gems_lowered`, `gems_off`, `items_off`, `ordered_with`, `item_set`, `new_ascendancy` and a `note` when the weapon
 is off), `gems` (per gem: `usable_from`, the level its level 1 needs, and
 `build_level_from`, the level its build level needs), `items` (each item's level
 requirement), `kept` (passives not ordered), `taken_first` (passives that passives which
-stay depend on, taken before step 1) and `notes`. A level 66 build takes about 30 s.
+stay depend on, taken before step 1) and `notes`. Weapon-set passives and
+the path to them stay at every checkpoint, so a low checkpoint of such a build can show more
+passives than the character has; a note says when. Expect half a minute to a minute and a
+half; more checkpoints and passives take longer.
 
 ## Party play (support builds and the Party tab)
 

@@ -12,7 +12,7 @@
 --           disable | quit | lib_list | lib_open | lib_new | lib_save_as |
 --           lib_move | lib_delete | lib_new_folder | lib_delete_folder |
 --           look_* / code_* (lua/lookup.lua) | char_* (lua/character.lua) |
---           wi_links | wi_steps | wi_gem_groups | lvl_check | party_export (lua/plan.lua) |
+--           wi_links | wi_level | wi_gem_groups | lvl_check | party_export (lua/plan.lua) |
 --           skill_options | skill_monster (lua/skills.lua)
 --
 -- Loaded by the hook `pob2-mcp inject` adds to Modules/Main.lua:
@@ -32,7 +32,7 @@
 local M = {
   host = "127.0.0.1",
   port = 49571,
-  version = "1.35",
+  version = "1.36",
   clients = {},
   enabled = true,
   projectDir = "",
@@ -1036,8 +1036,9 @@ end
 
 -- Passives a deallocate trial takes away: the asked nodes and every node that would
 -- lose its connection to the tree, as PassiveSpec:DeallocNode removes them (each
--- node's `depends`, PoB's list of nodes only connected through it). With several
--- asked nodes, a node reachable only through more than one of them is found with
+-- node's `depends`, PoB's list of nodes only connected through it). A node reachable
+-- only through more than one asked node, and a weapon-set passive whose path a passive
+-- of the main tree carries (PoB drops it, but `depends` does not list it), is found with
 -- PoB's own path search (PassiveSpec:FindStartFromNode) while the taken nodes are
 -- briefly marked unallocated. A node that is not allocated is refused.
 -- Returns the node set (nil if empty) and the orphaned nodes { {id, name} }.
@@ -1053,7 +1054,11 @@ local function wiRemoveSet(spec, ids)
     for _, dep in ipairs(node.depends or {}) do set[dep] = true end
     set[node] = true
   end
-  if nAsked > 1 then
+  local weaponSets = false
+  for _, node in pairs(spec.allocNodes) do
+    if (node.allocMode or 0) > 0 then weaponSets = true break end
+  end
+  if nAsked > 1 or (nAsked > 0 and weaponSets) then
     local function reaches(node)
       local visited = {}
       local found = spec:FindStartFromNode(node, visited, nil, node.allocMode)
@@ -1829,7 +1834,7 @@ end
 
 -- More commands live next to this file: lua/lookup.lua (look_*, code_*: game
 -- data and build codes), lua/character.lua (char_*: PoB's character import) and
--- lua/plan.lua (wi_links, wi_steps, wi_gem_groups, lvl_check, party_export: leveling
+-- lua/plan.lua (wi_links, wi_level, wi_gem_groups, lvl_check, party_export: leveling
 -- plans, the gem group limit and party play), which uses the what-if helpers below;
 -- lua/checks.lua says what PoB flags about a hidden build (shared.flags);
 -- lua/skills.lua lists the choices PoB offers for a skill (skill_options, skill_monster);

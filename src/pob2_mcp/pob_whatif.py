@@ -149,10 +149,12 @@ class WhatIf:
         build's `gems` and `items` with PoB's level requirements."""
         return self._call("wi_links", session=self.id)
 
-    def steps(self, steps: Sequence[Sequence[int]]) -> dict[str, Any]:
-        """Allocate each step's passives in order; after each, PoB's required character
-        level for the tree so far (`levels`; `start` before the first step)."""
-        return self._call("wi_steps", session=self.id, steps=[list(s) for s in steps])
+    def level(self) -> dict[str, Any]:
+        """The character level PoB's top bar requires for the session's tree now
+        (`required_level`), its `points_used` and its `ascendancy_points`."""
+        reply = self._call("wi_level", session=self.id)
+        return {"required_level": reply.get("required_level"), "points_used": reply.get("points_used"),
+                "ascendancy_points": reply.get("ascendancy_points")}
 
     def gem_groups(self) -> dict[str, Any]:
         """PoB's gem group limit: `count` (groups PoB counts), `allowed` and `counted`

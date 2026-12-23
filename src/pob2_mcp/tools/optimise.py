@@ -14,7 +14,7 @@ from ..live_validate import resolve_gem
 from ..objective import Objective
 from ..pob_calc import calculate
 from . import build as build_tools, changes as changes_tools, common
-from . import evaluate as evaluate_tools, rankings as rankings_tools
+from . import evaluate as evaluate_tools, rankings as rankings_tools, sets as sets_tools
 from .common import mcp
 
 #: most seconds optimize_tree searches by default (the full-calculation checks come after)
@@ -750,10 +750,27 @@ def _named(ids: List[int], names: Dict[int, str]) -> List[Dict[str, Any]]:
     return [{"id": n, "name": names.get(n, "")} for n in ids]
 
 
+def _leveling_sets(item_sets: Optional[Dict[str, Any]]) -> Dict[int, Dict[str, Any]]:
+    """leveling_plan's item_sets with the levels as numbers and the sets found in the open build."""
+    if not item_sets:
+        return {}
+    if not isinstance(item_sets, dict):
+        raise ValueError('item_sets is {"from level": item set}, e.g. {"1": "Leveling"}')
+    known = common._request("set_list")["items"]
+    out: Dict[int, Dict[str, Any]] = {}
+    for start, which in item_sets.items():
+        if not str(start).strip().isdigit() or not 1 <= int(start) <= 100:
+            raise ValueError(f"item_sets: {start!r} is not a character level from 1 to 100")
+        out[int(start)] = sets_tools._pick_set(known, which, "items")
+    return out
+
+
 @mcp.tool()
 def leveling_plan(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]] = None,
                   checkpoints: Optional[List[int]] = None, gems: bool = True, items: bool = True,
-                  fields: Optional[List[str]] = None, max_seconds: int = LEVELING_SECONDS) -> Dict[str, Any]:
+                  fields: Optional[List[str]] = None, max_seconds: int = LEVELING_SECONDS,
+                  item_sets: Optional[Dict[str, Any]] = None,
+                  trials: Optional[List[int]] = None) -> Dict[str, Any]:
     """A leveling plan for the open build: the order to take its passives in, the character
     level PoB says each step needs, and PoB's numbers at earlier levels. Works on hidden
     copies; the open build is not changed.
@@ -762,14 +779,16 @@ def leveling_plan(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
     branch (an end passive and the travel passives only it needs) that loses least per
     point by `metric` (or weighted `goals`, as evaluate_many), measured with PoB's fast
     calculator. Read backwards, that is the order to allocate: the branch worth most per
-    point first, each from the tree outwards, so every step keeps the tree connected. It
-    is measured at the build's own level with its own gear and gems. Class start,
-    ascendancy, weapon-set and quest reward passives are not ordered; they stay as in the
-    build.
+    point first, each from the tree outwards, so every step keeps the tree connected.
+    Each checkpoint has its own order, measured at its level with the gems and gear the
+    character can use there; each checkpoint's tree is part of the next one's, so nothing
+    is refunded. Where that gear does no damage (the weapon needs a higher level) the
+    checkpoint is measured with the build's items, or its own gem levels too, and
+    `ordered_with` says so. Class start, weapon-set and quest reward passives are not
+    ordered; they stay as in the build, and so do ascendancy passives without `trials`.
 
-    The levels: the steps are taken in that order in the hidden copy and, after each,
-    PoB's own "Required Level" for that many points (its top bar: quest points per act and
-    extra points included) is read.
+    The levels: `required_level` is PoB's own "Required Level" (its top bar: quest points
+    per act and extra points included) for the tree up to and including that step.
 
     checkpoints: character levels to show (default 10, 20, ... 90; those below the build's
       level are used, plus the build's level). Each is PoB's full calculation of a fresh
@@ -780,12 +799,21 @@ def leveling_plan(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
       weapon a weapon skill shows no damage); false keeps the build's gear.
     fields: stats per checkpoint (default the get_stats headline list).
     max_seconds: time for ordering the passives (30 to 600).
+    item_sets: leveling gear, as {"from level": item set of the build}, e.g. {"1": "Act 1",
+      "33": "Act 4", "65": "Endgame"} (name or id from list_sets). A checkpoint wears the
+      set with the highest level it has reached, for its order and its numbers; before the
+      first one it wears the build's active set, as the build's own level always does.
+    trials: the character level at which each ascendancy trial is done, in order (two points
+      each), e.g. [24, 40, 62, 78]. PoB has no levels for them: ask the user, or say which you
+      assumed. A checkpoint then has only the ascendancy points earned by its level, and
+      `ascendancy_order` says which passives to take after each trial.
 
-    Returns `order` (each step: passives, required_level, points_used and what that branch
-    was worth per point when it was measured), `checkpoints` (level, steps and passives
-    by then, the passives new since the last checkpoint, PoB's stats, gems lowered or
-    switched off, items taken off), `gems` (the level each gem can first be used at, and
-    the level its build level needs) and `items` (each item's level requirement).
+    Returns `order` (each step: passives, required_level, points_used, what that branch was
+    worth per point when it was measured, and measured_at, the checkpoint level that was
+    at), `checkpoints` (level, steps and passives by then, the passives new since the last
+    checkpoint, PoB's stats, gems lowered or switched off, items taken off, ordered_with),
+    `gems` (the level each gem can first be used at, and the level its build level needs)
+    and `items` (each item's level requirement).
     """
     def run() -> Dict[str, Any]:
         import time
@@ -797,68 +825,106 @@ def leveling_plan(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
         objective = Objective.parse(metric, goals, None)
         keys = objective.keys(fields or common.HEADLINE)
         deadline = time.monotonic() + max_seconds
+        worn = _leveling_sets(item_sets)
         xml = common._open_xml()
-        with common.WhatIf(xml, fields=keys, timeout=180) as wi:
-            wi.full_dps = objective.full_dps
-            objective.check(wi.base)
-            tree = wi.links()
+        with common.WhatIf(xml, fields=keys, timeout=180) as own:
+            objective.check(own.base)
+            trials_at = level_plan.trial_levels(trials, int(own.points.get("ascendancy_max") or 8))
+            tree = own.links()
             names = {n["id"]: n["name"] for n in tree["nodes"]}
-            links = {n["id"]: n["links"] for n in tree["nodes"]}
-            fixed = [n["id"] for n in tree["nodes"] if n["fixed"]]
-            orderable = {n["id"] for n in tree["nodes"] if not n["fixed"]}
-            if not orderable:
+            if all(n["fixed"] for n in tree["nodes"]):
                 raise ValueError("the open build has no passives to order")
             build_level = int(tree.get("level") or 1)
             levels = level_plan.checkpoint_levels(checkpoints, build_level)
-            removed, trials, anchored = level_plan.peel(wi, objective, links, orderable, set(links), deadline)
-            units = list(reversed(removed))
-            steps = [list(reversed(u["nodes"])) for u in units]
-            walk = wi.steps(steps)
-            bridge = wi.bridge
-            required = list(walk.get("levels") or [])
-            used = list(walk.get("points_used") or [])
-            order = []
-            for i, (unit, nodes) in enumerate(zip(units, steps)):
-                order.append({"step": i + 1, "passives": _named(nodes, names),
-                              "required_level": required[i] if i < len(required) else None,
-                              "points_used": used[i] if i < len(used) else None,
-                              ("gain_per_point" if not objective.weighted else "score_per_point"):
-                                  round(unit["per_point"], 4) + 0.0})
-            rows = []
-            taken = 0
-            for level in levels:
-                count = len(steps) if level >= build_level else level_plan.steps_by_level(required, level)
-                have = {n for s in steps[:count] for n in s}
-                remove = sorted(orderable - have - set(anchored))
-                check = bridge.request("lvl_check", xml=xml, level=level, remove=remove, gems=gems,
-                                       items=items, fields=keys, timeout=120)
-                new = [n for s in steps[taken:count] for n in s]
-                rows.append({"level": level, "steps": count, "points_used": check.get("points_used"),
-                             "new_passives": _named(new, names),
-                             "stats": common._pick(check.get("stats") or {}, keys),
-                             "gems_lowered": check.get("gems_lowered") or [],
-                             "gems_off": check.get("gems_off") or [],
-                             "items_off": check.get("items_off") or []})
-                if any(str(i.get("slot")) in ("Weapon 1", "Weapon 2") for i in rows[-1]["items_off"]):
-                    rows[-1]["note"] = ("the build's weapon needs a higher level, so it is off here and a "
-                                        "weapon skill shows little or no damage; items=false keeps the gear")
-                taken = max(taken, count)
-        kept = [{"id": n, "name": names.get(n, "")} for n in fixed]
-        notes = ["The order is measured at the build's own level with its own gear and gems; "
-                 "a checkpoint shows PoB's numbers for that order at that level.",
-                 "Class start, ascendancy, weapon-set and quest reward passives stay as in the build at every "
-                 "checkpoint (PoB does not say which act gives each quest reward).",
+
+            def open_session(leveled: str) -> Any:
+                wi = common.WhatIf(leveled, fields=keys, bridge=own.bridge)
+                wi.full_dps = objective.full_dps
+                return wi
+
+            def check(**params: Any) -> Dict[str, Any]:
+                return own.bridge.request("lvl_check", fields=keys, timeout=120, **params)
+
+            wearing: Dict[int, str] = {}
+
+            def gear(level: int) -> str:
+                chosen = level_plan.gear_for(worn, level)
+                if chosen is None or chosen.get("active"):
+                    return xml
+                if chosen["id"] not in wearing:
+                    wearing[chosen["id"]] = own.bridge.request("set_variant", xml=xml, items=chosen["id"],
+                                                               timeout=60)["xml"]
+                return wearing[chosen["id"]]
+
+            plan = level_plan.make(xml, tree, levels, objective, open_session, check, gems, items, deadline, gear,
+                                   trials_at)
+        gain = "gain_per_point" if not objective.weighted else "score_per_point"
+        order = [{"step": i, "passives": _named(unit["nodes"], names), "required_level": unit["required_level"],
+                  "points_used": unit["points_used"], gain: round(unit["per_point"], 4) + 0.0,
+                  "measured_at": unit["measured_at"]} for i, unit in enumerate(plan["order"], 1)]
+        ascendancy = [{"trial": unit["trial"], "trial_level": unit["trial_level"],
+                       "passives": _named(unit["nodes"], names), "ascendancy_points": unit["ascendancy_points"],
+                       gain: round(unit["per_point"], 4) + 0.0, "measured_at": unit["measured_at"]}
+                      for unit in plan["ascendancy"]]
+        rows = []
+        taken = ascended = 0
+        for point in plan["checkpoints"]:
+            done = point["check"]
+            row = {"level": point["level"], "steps": point["steps"], "points_used": done.get("points_used"),
+                   "new_passives": [p for step in order[taken:point["steps"]] for p in step["passives"]],
+                   "stats": common._pick(done.get("stats") or {}, keys),
+                   "gems_lowered": done.get("gems_lowered") or [],
+                   "gems_off": done.get("gems_off") or [],
+                   "items_off": done.get("items_off") or []}
+            chosen = level_plan.gear_for(worn, point["level"]) if point["level"] < build_level else None
+            if ascendancy:
+                row["new_ascendancy"] = [p for unit in ascendancy[ascended:point["ascended"]] for p in unit["passives"]]
+                ascended = point["ascended"]
+            if chosen:
+                row["item_set"] = chosen["name"]
+            if point.get("ordered_with"):
+                row["ordered_with"] = point["ordered_with"]
+            if any(str(i.get("slot")) in ("Weapon 1", "Weapon 2") for i in row["items_off"]):
+                row["note"] = ("the weapon needs a higher level, so it is off here and a "
+                               "weapon skill shows little or no damage; items=false "
+                               "keeps the gear, item_sets gives leveling gear")
+            rows.append(row)
+            taken = point["steps"]
+        anchored = plan["anchored"]
+        moved = {p["id"] for unit in ascendancy for p in unit["passives"]}
+        kept = _named([n["id"] for n in tree["nodes"] if n["fixed"] and n["id"] not in moved], names)
+        notes = ["Each step is measured at the checkpoint level in measured_at, with the gear and gems in that "
+                 "checkpoint's ordered_with; gains measured at different levels cannot be compared.",
+                 f"Class start, {'' if trials_at else 'ascendancy, '}weapon-set and quest reward passives stay as in "
+                 "the build at every checkpoint (PoB does not say which act gives each quest reward).",
                  "Gem levels follow PoB's level requirements; how the game hands out gems is not modelled."]
         if anchored:
             notes.append("Some passives are needed by passives that stay (e.g. the path to a weapon-set passive); "
                          "they are taken first, before step 1: " + ", ".join(names.get(n, str(n)) for n in anchored))
+        early = [str(row["level"]) for row in rows if row["level"] < min(plan["start_level"] or 1, build_level)]
+        if early:
+            notes.append(f"The passives that stay already need level {plan['start_level']} (PoB's Required Level), so "
+                         f"the checkpoint(s) at level {', '.join(early)} show more passives than the character has.")
+        if trials_at:
+            notes.append("The trial levels are the ones given; PoB has none. The checkpoint at the build's own level "
+                         "has all of the build's ascendancy passives.")
+        else:
+            notes.append("Pass trials, the character level of each ascendancy trial, to plan the ascendancy too.")
+        if plan["ascendancy_left"]:
+            notes.append("Some ascendancy passives could not be taken out without another passive that stays, so they "
+                         "are in every checkpoint: "
+                         + ", ".join(names.get(n, str(n)) for n in plan["ascendancy_left"]))
+        if any(unit["trial_level"] is None for unit in ascendancy):
+            notes.append("The build has more ascendancy points than the trials listed give; the rest are only in the "
+                         "checkpoint at the build's own level.")
         if items:
             notes.append("Items that need a higher level are taken off at each checkpoint; pass items=false to keep "
-                         "the build's gear.")
-        return {"source": "Path of Building", **objective.summary(wi.base),
-                "build_level": build_level, "start_required_level": walk.get("start"),
-                "kept": kept, "taken_first": _named(anchored, names), "order": order, "checkpoints": rows,
-                "gems": tree.get("gems") or [], "items": tree.get("items") or [], "trials": trials,
+                         "the build's gear, or item_sets with leveling gear.")
+        return {"source": "Path of Building", **objective.summary(own.base),
+                "build_level": build_level, "start_required_level": plan["start_level"],
+                "kept": kept, "taken_first": _named(anchored, names), "order": order,
+                **({"ascendancy_order": ascendancy} if trials_at else {}), "checkpoints": rows,
+                "gems": tree.get("gems") or [], "items": tree.get("items") or [], "trials": plan["trials"],
                 "notes": notes}
     return common._safe(run)
 

@@ -239,3 +239,30 @@ def test_changed_groups_are_linked_by_pob_and_put_back():
       return table.concat({ tostring(during), tostring(after), tostring(plain), calls, tostring(failed),
         tostring(blasphemy.supportEffect == old) }, "|")""")
     assert out == "true|true|nil|1|true|true"
+
+
+def test_removing_a_passive_names_the_weapon_set_passives_it_carries():
+    source = BRIDGE.read_text(encoding="utf-8")
+    chunk = source[source.index("local function wiRemoveSet"):source.index("-- The item slot a remove_item change empties")]
+    out = _run_lua("""
+      -- start 1 - 2 - 3 (weapon set 1) and 1 - 4; PoB's `depends` does not list 3 under 2
+      local nodes = {}
+      for id = 1, 4 do nodes[id] = { id = id, dn = "N" .. id, alloc = true, type = "Normal", allocMode = 0, linked = {} } end
+      nodes[1].type, nodes[3].allocMode = "ClassStart", 1
+      for _, e in ipairs({ { 1, 2 }, { 2, 3 }, { 1, 4 } }) do
+        table.insert(nodes[e[1]].linked, nodes[e[2]]); table.insert(nodes[e[2]].linked, nodes[e[1]])
+      end
+      for _, n in ipairs(nodes) do n.depends = { n } end
+      local spec = { nodes = nodes, allocNodes = nodes }
+      function spec:FindStartFromNode(node, visited)
+        node.visited = true; visited[#visited + 1] = node
+        for _, o in ipairs(node.linked) do
+          if o.alloc and (o.type == "ClassStart" or (not o.visited and self:FindStartFromNode(o, visited))) then return true end
+        end
+        return false
+      end
+      """ + chunk + """
+      local _, a = wiRemoveSet(spec, { 2 })
+      local _, b = wiRemoveSet(spec, { 4 })
+      return #a .. ":" .. tostring(a[1] and a[1].id) .. "|" .. #b .. "|" .. tostring(nodes[2].alloc and nodes[3].alloc)""")
+    assert out == "1:3|0|true"
