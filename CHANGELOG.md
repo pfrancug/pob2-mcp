@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `spectre_info` says what each of a spectre's skills does.
 - The `find_` tools and `list_config` take `offset`, to page past 200 results.
 - `evaluate_many` trials take `config` (Configuration options for that trial only) and gem `quality`; a gem's level or quality can change without naming the gem. Needs the newer bridge.
+- `rank_spirit` shows what each skill that reserves Spirit gives per Spirit, in the build and new; `rank_supports` shows `per_spirit` and can rank by it.
 - `find_mods` lists hand-wrap mods under Fists of Stone and says which alloy mods have no item type in PoB.
 - `rank_runes` ranks every rune, soul core and idol PoB offers for an item in one of its sockets.
 - Per-weapon numbers (`MainHand.*`, `OffHand.*`), `MinionDPS` and `Minion.*`; `get_stats` fields reach each skill group.

@@ -153,6 +153,8 @@ local function gemSummary(gem)
     tier = tonumber(gem.Tier),
     families = effect.support and effect.gemFamily or nil,
     lineage = effect.isLineage and true or nil,
+    -- a skill that stays on and holds back part of a pool, Spirit for most
+    reserves = SkillType and effect.skillTypes and effect.skillTypes[SkillType.HasReservation] and true or nil,
     -- the gem's share of each attribute requirement, not points: see gem_info's `level`
     attribute_percent = { str = tonumber(gem.reqStr), dex = tonumber(gem.reqDex), int = tonumber(gem.reqInt) },
     weapons = gem.weaponRequirements,

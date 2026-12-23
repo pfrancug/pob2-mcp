@@ -56,6 +56,21 @@ def _changed_score(objective: Objective):
     return score
 
 
+def _spirit_score(objective: Objective, freed: bool = False):
+    """Rank score for verification: the objective's value per Spirit, only for trials that
+    reserve some (freed: trials without a thing, by what its Spirit is worth)."""
+    def score(i: int, stats: Dict[str, Any], base: Dict[str, Any]) -> Optional[float]:
+        after, before = stats.get(SPIRIT), base.get(SPIRIT)
+        if not isinstance(after, (int, float)) or not isinstance(before, (int, float)):
+            return None
+        spirit = after - before if freed else before - after
+        value = _objective_value(objective, stats, base, skip_broken=not freed)
+        if value is None or not math.isfinite(spirit) or spirit <= 1e-6:
+            return None
+        return (-value if freed else value) / spirit
+    return score
+
+
 def _row_value(row: Dict[str, Any], objective: Objective) -> float:
     """What a measured row is ranked by: the goals' `score`, or the metric's change."""
     if not row.get("ok"):
@@ -104,6 +119,33 @@ def _gain(row: Dict[str, Any], metric: str) -> float:
 
 def _percent(change: float, base: float) -> Optional[float]:
     return round(change / abs(base) * 100, 2) if base else None
+
+
+#: PoB's free Spirit: what a skill or support reserves is what this falls by
+SPIRIT = "SpiritUnreserved"
+
+
+def _spirit_keys(objective: Objective, fields: Optional[List[str]]) -> List[str]:
+    keys = objective.keys(fields or common.HEADLINE)
+    return keys if SPIRIT in keys else keys + [SPIRIT]
+
+
+def _spirit_taken(change: Dict[str, Any]) -> float:
+    """How much less free Spirit PoB shows after a change (negative: more)."""
+    moved = change.get(SPIRIT, {}).get("change", 0)
+    return -moved if isinstance(moved, (int, float)) and abs(moved) > 1e-6 and math.isfinite(moved) else 0
+
+
+def _per_spirit(entry: Dict[str, Any], field: str, change: Dict[str, Any], freed: bool = False) -> None:
+    """Give a row that reserves Spirit its `spirit` and its `field` (gain, score or worth) per
+    Spirit; freed: the row measures the build without the thing. Its re-check gets the same."""
+    spirit = -_spirit_taken(change) if freed else _spirit_taken(change)
+    if spirit > 0 and isinstance(entry.get(field), (int, float)):
+        entry["spirit"] = spirit
+        entry["per_spirit"] = round(entry[field] / spirit, 4)
+    verified = entry.get("verified")
+    if isinstance(verified, dict) and "change" in verified:
+        _per_spirit(verified, field, verified["change"], freed)
 
 
 def _reachable(bridge: common.Bridge, kinds: List[str], max_path_cost: int) -> Tuple[List[Dict[str, Any]],
@@ -219,7 +261,7 @@ def rank_passives(metric: str = "CombinedDPS", max_path_cost: int = 3, types: Op
 def rank_supports(group: int, metric: str = "CombinedDPS", fields: Optional[List[str]] = None,
                   config: Optional[Dict[str, Any]] = None, query: str = "", limit: int = 15,
                   verify: int = 5, goals: Optional[Dict[str, float]] = None,
-                  limits: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+                  limits: Optional[List[Dict[str, Any]]] = None, rank_by: str = "gain") -> Dict[str, Any]:
     """Which support gem helps most when added to a socket group (1-based, as get_build
     lists them): every support PoB knows is tried on its own, one past the group's last slot,
     against the open build as it is now. Supports that change nothing (they do not fit the
@@ -231,9 +273,14 @@ def rank_supports(group: int, metric: str = "CombinedDPS", fields: Optional[List
     evaluate_many with a `gems` change for a swap).
     verify: the best N are re-checked with PoB's full calculation (see evaluate_many).
     goals / limits: as evaluate_many (goals replace metric; rows that break a limit come last).
+    A support that reserves Spirit has `spirit` (how much, by PoB) and `per_spirit` (the gain,
+    or the score, per Spirit). rank_by="per_spirit" lists only those, best per Spirit first;
+    rank_spirit does the same for whole skills.
     """
     def run() -> Dict[str, Any]:
         objective = Objective.parse(metric, goals, limits)
+        if rank_by not in ("gain", "per_spirit"):
+            raise ValueError('rank_by is "gain" or "per_spirit"')
         groups = live_gems.read_skill_groups(Build.loads(common._open_xml()))
         active = next((s for s in groups["skill_sets"] if s.get("active")), None)
         found = next((g for g in (active or {}).get("groups", []) if g["index"] == group), None)
@@ -246,12 +293,15 @@ def rank_supports(group: int, metric: str = "CombinedDPS", fields: Optional[List
         if not supports:
             return {"source": "Path of Building", "metric": metric, "group": group, "candidates": 0, "results": []}
         slot = found["gem_count"] + 1
-        keys = objective.keys(fields or common.HEADLINE)
+        keys = _spirit_keys(objective, fields)
+        by_spirit = rank_by == "per_spirit"
         trials = [{"name": g["name"], "gems": [{"group": group, "slot": slot, "gem": g["name"]}]} for g in supports]
         answer = _rank_rows(evaluate_tools._evaluate(trials, keys, config, verify=_verify_count(verify, limit),
-                                      score=_changed_score(objective), max_trials=evaluate_tools.MAX_RANK_TRIALS,
+                                      score=_spirit_score(objective) if by_spirit else _changed_score(objective),
+                                      max_trials=evaluate_tools.MAX_RANK_TRIALS,
                                       objective=objective), metric, objective)
         base = answer["base"]
+        field = "score" if objective.weighted else "gain"
         rows, failed = [], 0
         for row in answer["rows"]:
             if not row.get("ok"):
@@ -264,11 +314,17 @@ def rank_supports(group: int, metric: str = "CombinedDPS", fields: Optional[List
                 gain = _gain(row, metric)
                 entry.update(gain=gain, gain_percent=_percent(gain, base[metric]))
             entry["changes"] = row["change"]
-            rows.append(_with_verified(_judged(entry, row), row))
-        rows.sort(key=_better_first("score" if objective.weighted else "gain"), reverse=True)
-        out = {**_head(metric, objective, answer), "group": group, "base": base,
+            _with_verified(_judged(entry, row), row)
+            _per_spirit(entry, field, row["change"])
+            if by_spirit and "per_spirit" not in entry:
+                continue
+            rows.append(entry)
+        rows.sort(key=_better_first("per_spirit" if by_spirit else field), reverse=True)
+        out = {**_head(metric, objective, answer), "group": group, "rank_by": rank_by, "base": base,
                "candidates": len(trials), "that_change_something": len(rows),
                "results": rows[:limit] if limit > 0 else rows}
+        if by_spirit:
+            out["that_reserve_spirit"] = out.pop("that_change_something")
         if failed:
             out["could_not_calculate"] = failed
         if "verification" in answer:
@@ -648,4 +704,110 @@ def rank_allocated(metric: str = "CombinedDPS", types: Optional[List[str]] = Non
         rows.sort(key=lambda r: (r.get("needed_for_limits", False), r["worth"]))
         _fix_verified_worth(rows, metric, objective)
         return _worth_answer(answer, metric, {"order": "least valuable first"}, rows, failed, limit, objective)
+    return common._safe(run)
+
+
+@mcp.tool()
+def rank_spirit(metric: str = "CombinedDPS", query: str = "", fields: Optional[List[str]] = None,
+                config: Optional[Dict[str, Any]] = None, limit: int = 15, verify: int = 5,
+                goals: Optional[Dict[str, float]] = None,
+                limits: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+    """What the next Spirit is worth: how much each skill that reserves Spirit gives per Spirit.
+    `in_build` has the open build's skill groups that reserve Spirit, each taken out on its
+    own (`worth` is what the build loses, as rank_items); `new` has the skills PoB knows that
+    reserve Spirit and are not in the build, each added in a group of its own without supports,
+    at the highest level the character can use. Both best per Spirit first, so the end of
+    `in_build` against the top of `new` shows a swap. Nothing is changed or saved.
+
+    Each row has `spirit` (what it reserves, by PoB) and `per_spirit` (gain, worth or score per
+    Spirit); `new` rows also `fits` (false: more Spirit than is free, see `spirit_free`).
+    metric: a PoB stat. The numbers are the main skill's and the character's: a skill that only
+    deals its own damage, or needs a choice first (a spectre, a socketed curse), shows no gain
+    and is counted in `new_without_gain`. What a group gives a party is not counted either.
+    query narrows the new skills by name or tag ("herald", "fire"). fields / config: as evaluate_many.
+    limit and verify count for each of the two lists (verify: re-checked with PoB's full
+    calculation). goals / limits: as evaluate_many (goals replace metric).
+    """
+    def run() -> Dict[str, Any]:
+        objective = Objective.parse(metric, goals, limits)
+        skills = live_gems.read_skill_groups(Build.loads(common._open_xml()))
+        groups = next((s for s in skills["skill_sets"] if s.get("active")), {}).get("groups", [])
+        with common.Bridge(timeout=60.0) as bridge:
+            known = bridge.request("look_gems", query="", support=False, limit=5000, rank=True).get("gems", [])
+            if not any(g.get("reserves") for g in known):
+                raise ValueError("rank_spirit needs a newer bridge than the one Path of Building is running: "
+                                 "restart Path of Building (pob2-mcp restart) and try again")
+            if query:
+                known = bridge.request("look_gems", query=query, support=False, limit=5000, rank=True).get("gems", [])
+        present = {gem["name"].lower() for g in groups for gem in g["gems"]}
+        owned = [g for g in groups if g["enabled"] and g["gems"] and not g.get("source") and not g.get("main")]
+        new = list(dict.fromkeys(g["name"] for g in known if g.get("reserves") and g["name"].lower() not in present))
+        keys = _spirit_keys(objective, fields)
+        out: Dict[str, Any] = {}
+
+        def measure(trials: List[Dict[str, Any]], freed: bool) -> Dict[str, Any]:
+            return _rank_rows(evaluate_tools._evaluate(
+                trials, keys, config, verify=_verify_count(verify, limit), score=_spirit_score(objective, freed),
+                max_trials=evaluate_tools.MAX_RANK_TRIALS, objective=objective), metric, objective)
+
+        def opening(answer: Dict[str, Any]) -> None:
+            if not out:
+                out.update(_head(metric, objective, answer), spirit_free=answer["base"].get(SPIRIT), base=answer["base"])
+
+        def finish(rows: List[Dict[str, Any]], answer: Dict[str, Any], name: str, failed: List[Any]) -> None:
+            out[name] = rows[:limit] if limit > 0 else rows
+            if failed:
+                out[f"{name}_could_not_calculate"] = failed[:10]
+            if "verification" in answer:
+                out.setdefault("verification", {})[name] = answer["verification"]
+
+        if owned:
+            answer = measure([{"name": g["label"] or g["gems"][0]["name"], "gems": [
+                {"group": g["index"], "slot": k, "gem": None} for k in range(len(g["gems"]), 0, -1)]}
+                for g in owned], True)
+            opening(answer)
+
+            def describe(position: int, row: Dict[str, Any]) -> Dict[str, Any]:
+                group = owned[position]
+                return {"group": group["index"], "gems": [g["name"] for g in group["gems"]],
+                        **({"label": group["label"]} if group["label"] else {})}
+            rows, failed = _worth_rows(answer, metric, describe, objective)
+            _fix_verified_worth(rows, metric, objective)
+            for row in rows:
+                _per_spirit(row, "worth", row["without"], freed=True)
+            rows = [r for r in rows if "per_spirit" in r]
+            rows.sort(key=lambda r: (r.get("needed_for_limits", False), r["per_spirit"]), reverse=True)
+            finish(rows, answer, "in_build", failed)
+        if new:
+            answer = measure([{"name": name, "new_groups": [[name]]} for name in new], False)
+            opening(answer)
+            field, base = "score" if objective.weighted else "gain", answer["base"]
+            rows, failed, idle = [], [], 0
+            for row in answer["rows"]:
+                if not row.get("ok"):
+                    failed.append({"skill": row["name"], "error": row.get("error")})
+                    continue
+                entry: Dict[str, Any] = {"skill": row["name"]}
+                if not objective.weighted:
+                    gain = _gain(row, metric)
+                    entry.update(gain=gain, gain_percent=_percent(gain, base[metric]))
+                entry["changes"] = row["change"]
+                _with_verified(_judged(entry, row), row)
+                _per_spirit(entry, field, row["change"])
+                if "per_spirit" not in entry or not entry[field]:
+                    idle += 1
+                    continue
+                entry["fits"] = row["change"][SPIRIT]["after"] >= 0
+                rows.append(entry)
+            rows.sort(key=_better_first("per_spirit"), reverse=True)
+            finish(rows, answer, "new", failed)
+            out["new_measured"], out["new_without_gain"] = len(new), idle
+        if not out:
+            return {"source": "Path of Building", "metric": metric, "in_build": [], "new": []}
+        out.setdefault("in_build", [])
+        out.setdefault("new", [])
+        if any(gem["name"] == "Enduring Legacy" and gem["enabled"] for g in groups if g["enabled"] for gem in g["gems"]):
+            from .solve import _ENDURING_LEGACY  # solve builds on this module
+            out["spirit_warning"] = _ENDURING_LEGACY
+        return out
     return common._safe(run)
