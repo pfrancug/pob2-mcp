@@ -16,7 +16,7 @@ back as `null`.
 | **[Compare and check](tools/compare.md)**<br>Try changes side by side on a hidden copy, find what closes your gaps, and check the build. | `compare_changes`, `compare_options`, `compare_builds`, `diff_builds`, `evaluate_many`, `solve_for`, `fix_gaps`, `build_warnings`, `explain_stat`, `evaluate_scenarios`, `audit_config`, `analyze_build`, `record_ingame`, `ingame_results`, `delete_ingame` |
 | **[Rankings](tools/rankings.md)**<br>Rank passives, supports, anoints, runes, items and mods by DPS, life or a weighted goal. | `rank_passives`, `rank_supports`, `rank_anoints`, `rank_runes`, `rank_items`, `rank_item_mods`, `rank_allocated` |
 | **[Optimise and plan](tools/optimise.md)**<br>Optimise the tree or the whole build, plan leveling, and play support. | `optimize_tree`, `optimize_build`, `leveling_plan`, `party_export`, `party_apply` |
-| **[Game data](tools/game-data.md)**<br>Search gems, uniques, mods, passives, spectres and beasts in PoB's own data. | `find_gems`, `gem_info`, `find_spectres`, `spectre_info`, `find_uniques`, `find_mods`, `find_passives`, `passive_path`, `find_routes` |
+| **[Game data](tools/game-data.md)**<br>Search gems, uniques, item bases, mods, passives, spectres and beasts in PoB's own data. | `find_gems`, `gem_info`, `find_spectres`, `spectre_info`, `find_uniques`, `find_bases`, `find_mods`, `find_passives`, `passive_path`, `find_routes` |
 
 ## Prompts (ready-made workflows)
 

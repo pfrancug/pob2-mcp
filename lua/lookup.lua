@@ -6,7 +6,7 @@
 --
 -- Loaded by bridge.lua, which passes its handler table in:
 --   dofile(".../lua/lookup.lua")(handlers, shared)
--- Commands: look_gems | look_gem | look_uniques | look_mods | look_passives |
+-- Commands: look_gems | look_gem | look_uniques | look_bases | look_mods | look_passives |
 --           look_path | look_route | look_anoints | look_spares | look_crafts | look_spectres | look_spectre | look_config | look_quests | look_runes | look_weapon_set | look_warnings | look_breakdown | set_list | set_switch | code_encode | code_decode | code_site
 ------------------------------------------------------------------------------
 
@@ -44,6 +44,14 @@ local function page(list, req, default)
   local offset, out = offsetOf(req), {}
   for i = offset + 1, math.min(offset + limitOf(req, default), #list) do out[#out + 1] = list[i] end
   return out
+end
+
+local function plain(text)
+  if type(text) == "function" then
+    local ok, value = pcall(text)
+    text = ok and value or ""
+  end
+  return (tostring(text or ""):gsub("%^x%x%x%x%x%x%x", ""):gsub("%^%d", ""))
 end
 
 local function sortedKeys(t)
@@ -98,6 +106,41 @@ local function typeNames(types)
   return out
 end
 
+-- What PoB's gem tooltip says a skill does at a level: its own stats for each stat set,
+-- turned into text by PoB's stat describer. `actorLevel` is the monster level of a
+-- minion's skill; gems take theirs from the level.
+local function statLines(effect, level, quality, actorLevel)
+  local sets = {}
+  for _, statSet in ipairs(effect.statSets or {}) do
+    local ok, lines = pcall(function()
+      local stats = calcLib.buildSkillInstanceStats(
+        { level = level, quality = quality or 0, actorLevel = actorLevel }, effect, statSet)
+      local out = {}
+      for _, line in ipairs(data.describeStats(stats, statSet.statDescriptionScope)) do
+        out[#out + 1] = plain(line)
+      end
+      return out
+    end)
+    local level1 = statSet.levels and (statSet.levels[level] or statSet.levels[1]) or {}
+    sets[#sets + 1] = {
+      name = statSet.label, lines = ok and lines or nil,
+      could_not_describe = not ok and tostring(lines) or nil,
+      attack_damage_percent = level1.baseMultiplier and math.floor(level1.baseMultiplier * 100 + 0.5) or nil,
+      crit_chance = level1.critChance,
+    }
+  end
+  return sets
+end
+
+-- The numbers PoB keeps for one level of a skill (cost, cooldown, level requirement, ...).
+local function levelValues(effect, level)
+  local out = {}
+  for key, value in pairs(effect.levels and effect.levels[level] or {}) do
+    if type(key) == "string" and (type(value) == "number" or key == "cost") then out[key] = value end
+  end
+  return out
+end
+
 local function gemSummary(gem)
   local effect = gem.grantedEffect or {}
   return {
@@ -110,7 +153,9 @@ local function gemSummary(gem)
     tier = tonumber(gem.Tier),
     families = effect.support and effect.gemFamily or nil,
     lineage = effect.isLineage and true or nil,
-    requires = { str = tonumber(gem.reqStr), dex = tonumber(gem.reqDex), int = tonumber(gem.reqInt) },
+    -- the gem's share of each attribute requirement, not points: see gem_info's `level`
+    attribute_percent = { str = tonumber(gem.reqStr), dex = tonumber(gem.reqDex), int = tonumber(gem.reqInt) },
+    weapons = gem.weaponRequirements,
   }
 end
 
@@ -169,6 +214,24 @@ function handlers.look_gem(req)
     if type(other) == "table" and other.name then extra[#extra + 1] = other.name end
   end
   if #extra > 0 then info.also_grants = extra end
+  local level = math.floor(tonumber(req.level) or 0)
+  if level > 0 then
+    if not (effect.levels and effect.levels[level]) then
+      error(gem.name .. " has no level " .. level .. " in PoB's data (it has 1 to " .. levels .. ")", 0)
+    end
+    local quality = math.max(0, tonumber(req.quality) or 0)
+    local at = levelValues(effect, level)
+    at.level, at.quality = level, quality
+    local needed = at.levelRequirement
+    if needed then
+      local supp = effect.support and true or false
+      at.requires = { str = calcLib.getGemStatRequirement(needed, gem.reqStr, supp),
+                      dex = calcLib.getGemStatRequirement(needed, gem.reqDex, supp),
+                      int = calcLib.getGemStatRequirement(needed, gem.reqInt, supp) }
+    end
+    at.stats = statLines(effect, level, quality)
+    info.at_level = at
+  end
   return { gem = info }
 end
 
@@ -227,6 +290,48 @@ function handlers.look_uniques(req)
     end
   end
   return { total = total, uniques = out }
+end
+
+-- --------------------------------------------------------------- bases ----
+
+local function numbers(t)
+  if type(t) ~= "table" then return nil end
+  local out = {}
+  for key, value in pairs(t) do
+    if type(value) == "number" then out[key] = value end
+  end
+  return next(out) and out or nil
+end
+
+function handlers.look_bases(req)
+  if type(data.itemBases) ~= "table" then error("Path of Building's item bases are not loaded", 0) end
+  local wanted = lower(req.type)
+  local found = {}
+  for id, base in pairs(data.itemBases) do
+    local kind, sub = lower(base.type), lower(base.subType)
+    if not base.hidden
+        and (wanted == "" or kind == wanted or sub == wanted or kind .. " " .. sub == wanted)
+        and matches(req.query, base.name, base.type, base.subType, base.implicit) then
+      found[#found + 1] = { base = base, id = id, type = tostring(base.type), sub = tostring(base.subType or ""),
+                            level = tonumber(base.req and base.req.level) or 0 }
+    end
+  end
+  table.sort(found, function(a, b)
+    if a.type ~= b.type then return a.type < b.type end
+    if a.sub ~= b.sub then return a.sub < b.sub end
+    if a.level ~= b.level then return a.level < b.level end
+    if a.base.name ~= b.base.name then return a.base.name < b.base.name end
+    return a.id < b.id
+  end)
+  local out = {}
+  for i, entry in ipairs(page(found, req, 30)) do
+    local base = entry.base
+    out[i] = { name = base.name, type = base.type, sub_type = base.subType, requires = numbers(base.req),
+               armour = numbers(base.armour), weapon = numbers(base.weapon), implicit = base.implicit,
+               spirit = tonumber(base.spirit), charm_slots = tonumber(base.charmLimit),
+               socket_limit = tonumber(base.socketLimit) }
+  end
+  return { total = #found, bases = out }
 end
 
 -- ---------------------------------------------------------------- mods ----
@@ -304,6 +409,10 @@ function handlers.look_mods(req)
   end
   local out, total = {}, 0
   local limit, offset = limitOf(req, 30), offsetOf(req)
+  -- PoB gives these no spawn weight, so their item types come from elsewhere: hand-wrap
+  -- mods only go on Fists of Stone (PoB's item reader); for alloys PoB records none.
+  local wantedType = req.item_type and lower(req.item_type)
+  local unplaced = 0
   local function add(row)
     total = total + 1
     if total > offset and #out < limit then out[#out + 1] = row end
@@ -323,23 +432,34 @@ function handlers.look_mods(req)
       local mod = mods[id]
       local text = modText(mod)
       local itemTypes = modItemTypes(mod)
+      local handWrap = id:find("^HandWraps") ~= nil
+      local alloy = id:find("^Alloy") ~= nil and #itemTypes == 0
+      if handWrap then itemTypes = { "Fists of Stone" } end
       local typeOk = not req.affix or lower(mod.type) == lower(req.affix)
       local slotOk = true
-      if req.item_type then
+      if wantedType then
         slotOk = false
-        for _, key in ipairs(itemTypes) do
-          if lower(key):find(lower(req.item_type), 1, true) then slotOk = true break end
+        if handWrap then
+          slotOk = wantedType == "fists of stone" or wantedType:find("^hand ?wraps?$") ~= nil
+        else
+          for _, key in ipairs(itemTypes) do
+            if lower(key):find(wantedType, 1, true) then slotOk = true break end
+          end
         end
+      end
+      if alloy and wantedType and typeOk and matches(req.query, text, mod.affix, mod.group) then
+        unplaced = unplaced + 1
       end
       if typeOk and slotOk and matches(req.query, text, mod.affix, mod.group) then
         add({
           id = id, list = kind, text = text, affix_name = mod.affix, affix = mod.type,
           level = tonumber(mod.level), group = mod.group, item_types = itemTypes,
+          item_type_unknown = alloy or nil,
         })
       end
     end
   end
-  return { total = total, mods = out }
+  return { total = total, mods = out, alloy_mods_left_out = unplaced > 0 and unplaced or nil }
 end
 
 -- ------------------------------------------------------------- passives ----
@@ -892,6 +1012,30 @@ local function spectreSkills(minion)
   return names
 end
 
+-- What each of a spectre's skills does: PoB's skill data and stat text, at a monster level.
+local function spectreSkillDetails(minion, level)
+  local out, seen = {}, {}
+  for _, id in ipairs(minion.skillList or {}) do
+    local skill = data.skills and data.skills[id]
+    if skill and not seen[id] then
+      seen[id] = true
+      local first = skill.levels and skill.levels[1] and 1 or (skill.levels and next(skill.levels))
+      local values = first and levelValues(skill, first) or {}
+      values.levelRequirement = nil
+      local weapons = {}
+      for name in pairs(skill.weaponTypes or {}) do weapons[#weapons + 1] = name end
+      table.sort(weapons)
+      out[#out + 1] = {
+        id = id, name = skill.name, description = skill.description, cast_time = skill.castTime,
+        skill_types = typeNames(skill.skillTypes), weapons = #weapons > 0 and weapons or nil,
+        values = next(values) and values or nil,
+        stats = first and statLines(skill, first, 0, level) or nil,
+      }
+    end
+  end
+  return out
+end
+
 local function spectreSummary(id, minion, full)
   local flags = minion.extraFlags or {}
   local info = {
@@ -958,19 +1102,16 @@ function handlers.look_spectre(req)
     if #partial == 0 then error("PoB has no spectre called '" .. tostring(req.name) .. "'", 0) end
     error("'" .. tostring(req.name) .. "' matches several spectres: " .. table.concat(partial, ", ", 1, math.min(#partial, 10)), 0)
   end
-  return { spectre = spectreSummary(exact, data.minions[exact], true) }
+  local spectre = spectreSummary(exact, data.minions[exact], true)
+  local level = math.floor(tonumber(req.level) or 80)
+  if level < 1 or level > 100 then error("level is a monster level, 1 to 100", 0) end
+  spectre.skill_level_shown = level
+  spectre.skill_details = spectreSkillDetails(data.minions[exact], level)
+  return { spectre = spectre }
 end
 
 
 -- -------------------------------------------------------------- config ----
-
-local function plain(text)
-  if type(text) == "function" then
-    local ok, value = pcall(text)
-    text = ok and value or ""
-  end
-  return (tostring(text or ""):gsub("%^x%x%x%x%x%x%x", ""):gsub("%^%d", ""))
-end
 
 -- PoB's own option list (the module ConfigTab requires).
 local function configOptions()

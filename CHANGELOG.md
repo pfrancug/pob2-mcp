@@ -16,6 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `record_ingame`, `ingame_results` and `delete_ingame` keep the numbers you read in game beside PoB's and flag when the two pick different winners.
 - `optimize_tree` and `optimize_build` spend weapon-set points; `points.weapon_sets` shows the free room.
 - `optimize_tree` has `keep_requirements`; `build_warnings` and the optimisers flag two supports of the same family on one skill.
+- `find_bases` searches item bases with their requirements and their own armour, evasion, energy shield or weapon damage.
+- `gem_info` takes `level` and `quality` and shows the cost, requirements and effect text at that level.
+- `spectre_info` says what each of a spectre's skills does.
+- The `find_` tools and `list_config` take `offset`, to page past 200 results.
+- `find_mods` lists hand-wrap mods under Fists of Stone and says which alloy mods have no item type in PoB.
 - `rank_runes` ranks every rune, soul core and idol PoB offers for an item in one of its sockets.
 - Per-weapon numbers (`MainHand.*`, `OffHand.*`), `MinionDPS` and `Minion.*`; `get_stats` fields reach each skill group.
 
@@ -29,6 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `find_gems` and `gem_info` call the gem's attribute shares `attribute_percent`, not `requires`: they are not requirement points.
 - `find_mods` returns the text of runes, soul cores and idols, not only their names, and searches it.
 - Searching or ranking by `FullDPS` never found a gain; it is measured now.
 - A change with infinite damage is no longer ranked first.
