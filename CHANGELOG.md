@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `get_item` shows what PoB works out about the item: weapon DPS, defences, flask and charm values, what a charm does while active, final requirements, rolled values and Pragmatism's charm empowerments.
 - `optimize_tree` and `optimize_build` give the level and quest points they counted as numbers, and list recorded in-game results that disagree with PoB.
 - The server instructions also name `list_sets`, `list_config`, `change_class`, the notes, in-game results and `list_characters`; the rankings mention the `mapping` goal.
 - `get_build(stored_items=true)` lists the items kept but not worn, with the item sets that wear them; `get_item("item <id>")` reads one.

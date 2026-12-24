@@ -1282,6 +1282,16 @@ function handlers.look_unread(req)
   return { items = out }
 end
 
+-- look_item: what PoB works out about one item text (lua/details.lua), read in the open
+-- build for what depends on its other items. Nothing is changed.
+function handlers.look_item(req)
+  local item = new("Item")
+  local ok = pcall(item.ParseRaw, item, req.text)
+  if not (ok and item.base) then return { details = {} } end
+  local bm = shared.buildMode()
+  return { details = shared.details.item(item, bm and bm.calcsTab and bm.calcsTab.mainEnv) }
+end
+
 local NUMBER_OPTIONS = { count = true, integer = true, countAllowZero = true, float = true }
 
 function handlers.look_config(req)

@@ -99,6 +99,9 @@ def get_item(slot: str) -> Dict[str, Any]:
 
     `not_read_by_pob` lists what PoB does not understand of the item's lines, so its numbers
     leave that out. PoB also marks a few harmless lines, such as when a charm is used.
+    `pob` is what PoB works out about the item: weapon DPS or defences, flask and charm values
+    with what a charm does while active, the requirements after its own modifiers, the values
+    its "(min-max)" ranges are rolled at, and the empowerments Pragmatism takes from the charms.
     """
     def run() -> Dict[str, Any]:
         build = Build.loads(common._open_xml())
@@ -117,6 +120,12 @@ def get_item(slot: str) -> Dict[str, Any]:
         if node is not None and node not in build.tree.nodes():
             out["note"] = f"passive {node} is not taken, so this jewel does nothing"
         out.update(common._unread_lines(out["text"]))
+        try:
+            details = common._request("look_item", text=out["text"]).get("details")
+            if details:
+                out["pob"] = details
+        except LiveError as exc:
+            out["pob_not_read"] = str(exc)
         return out
     return common._safe(run)
 

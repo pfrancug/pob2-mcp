@@ -85,4 +85,79 @@ function M.skillNotes(env)
   return out
 end
 
+local function picked(from, keys)
+  local out
+  for to, key in pairs(keys) do
+    local v = from and from[key]
+    if type(v) == "number" and v == v and v ~= 0 then
+      out = out or {}
+      out[to] = math.floor(v * 100 + 0.5) / 100
+    end
+  end
+  return out
+end
+
+local function empowermentOf(name)
+  return data.charmEmpowerments and data.charmEmpowerments[name:lower()]
+end
+
+-- What PoB works out about one item (a parsed PoB Item): weapon DPS, defences, flask and
+-- charm values, the requirements after its own modifiers and the values its ranges roll.
+-- `env` is the calculated build the item is read in, for what depends on the other items.
+function M.item(item, env)
+  local out = {}
+  if item.base.weapon then
+    out.weapon = picked(item.weaponData and item.weaponData[1], { total_dps = "TotalDPS", physical_dps = "PhysicalDPS",
+      elemental_dps = "ElementalDPS", chaos_dps = "ChaosDPS", attacks_per_second = "AttackRate",
+      critical_hit_chance = "CritChance" })
+  elseif item.base.armour then
+    out.defences = picked(item.armourData, { armour = "Armour", evasion = "Evasion", energy_shield = "EnergyShield",
+      ward = "Ward", block_chance = "BlockChance" })
+  elseif item.base.flask then
+    out.flask = picked(item.flaskData, { life_recovered = "lifeTotal", mana_recovered = "manaTotal",
+      duration_seconds = "duration", max_charges = "chargesMax", charges_per_use = "chargesUsed" })
+  elseif item.base.charm then
+    out.charm = picked(item.charmData, { duration_seconds = "duration", max_charges = "chargesMax",
+      charges_per_use = "chargesUsed", increased_effect = "effectInc" }) or {}
+    local active, seen = {}, {}
+    local function add(line)
+      if not seen[line] then
+        seen[line] = true
+        active[#active + 1] = line
+      end
+    end
+    for _, line in ipairs(item.base.charm.buff or {}) do add(line) end
+    for _, modLine in ipairs(item.buffModLines or {}) do add(modLine.line) end
+    if #active > 0 then out.charm.while_active = active end
+    local unique = item.rarity == "UNIQUE" or item.rarity == "RELIC"
+    local key = unique and item.title or item.baseName
+    out.charm.wildwood_empowerment = key and empowermentOf(key) or nil
+  end
+  local req = item.requirements or {}
+  out.requirements = picked(req, { level = "level", str = "strMod", dex = "dexMod", int = "intMod" })
+  out.spirit = item.spiritValue
+  local rolled = {}
+  for _, list in ipairs({ item.enchantModLines, item.runeModLines, item.implicitModLines, item.explicitModLines }) do
+    for _, modLine in ipairs(list or {}) do
+      if modLine.range and modLine.line:find("%(") and item:CheckModLineVariant(modLine) then
+        local line = itemLib.applyRange(modLine.line, modLine.range, modLine.valueScalar, modLine.corruptedRange)
+        if line ~= modLine.line then rolled[#rolled + 1] = { written = modLine.line, rolled = line } end
+      end
+      for _, mod in ipairs(modLine.modList or {}) do
+        -- "Grants Wildwood Empowerment Bonuses based on your Charms" (Pragmatism)
+        if mod.name == "WildwoodEmpowermentsFromCharms" and env and env.charmEmpowerments then
+          local granted = {}
+          for name, shown in pairs(env.charmEmpowerments) do
+            granted[#granted + 1] = { charm = shown, bonuses = empowermentOf(name) }
+          end
+          table.sort(granted, function(a, b) return a.charm < b.charm end)
+          if #granted > 0 then out.empowerments_from_your_charms = granted end
+        end
+      end
+    end
+  end
+  if #rolled > 0 then out.rolled_values = rolled end
+  return out
+end
+
 return M
