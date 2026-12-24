@@ -199,9 +199,9 @@ def _per_spirit(entry: Dict[str, Any], field: str, change: Dict[str, Any], freed
         _per_spirit(verified, field, verified["change"], freed)
 
 
-def _reachable(bridge: common.Bridge, kinds: List[str], max_path_cost: int) -> Tuple[List[Dict[str, Any]],
+def _reachable(bridge: common.LiveBridge, kinds: List[str], max_path_cost: int) -> Tuple[List[Dict[str, Any]],
                                                                          List[List[Dict[str, Any]]]]:
-    """Unallocated passives of the given types within `max_path_cost` points of the open
+    """Unallocated passives of the given types within `max_path_cost` points of the
     build's tree, and each one's path (PoB's steps, the node itself last)."""
     candidates: List[Dict[str, Any]] = []
     for kind in dict.fromkeys(kinds):
@@ -221,9 +221,9 @@ def rank_passives(metric: str = "CombinedDPS", max_path_cost: int = 3, types: Op
                   rank_by: str = "gain", limit: int = 15, verify: int = 5,
                   goals: Optional[Dict[str, float]] = None,
                   limits: Optional[List[Dict[str, Any]]] = None, weapon_set: int = 0,
-    expected_build: str = "") -> Dict[str, Any]:
+    expected_build: str = "", build: str = "") -> Dict[str, Any]:
     """Which unallocated passives help most: every reachable one within `max_path_cost`
-    points, measured on its own with its whole path, against the open build as it is now.
+    points, measured on its own with its whole path, against the build as it is now.
 
     weapon_set: 1-3 measures each passive taken into that weapon set (PoB's weapon-set
     points; it counts only while that weapon set is in use); rows then carry `weapon_set`
@@ -244,6 +244,7 @@ def rank_passives(metric: str = "CombinedDPS", max_path_cost: int = 3, types: Op
     goals={"mapping": 1} ranks for clearing maps (speed, area, projectiles, as PoB shows them).
 
     expected_build: name or path of the build that must be open; refuses if another one is.
+    build: a path in PoB's build folder to work on instead of the open build (it is not opened on screen).
     """
     def run() -> Dict[str, Any]:
         objective = Objective.parse(metric, goals, limits)
@@ -310,7 +311,7 @@ def rank_passives(metric: str = "CombinedDPS", max_path_cost: int = 3, types: Op
         if "verification" in answer:
             result["verification"] = answer["verification"]
         return result
-    return common._safe(run, expected_build=expected_build)
+    return common._safe(run, expected_build=expected_build, build=build)
 
 
 @mcp.tool()
@@ -319,10 +320,10 @@ def rank_supports(group: int, metric: str = "CombinedDPS", fields: Optional[List
                   verify: int = 5, goals: Optional[Dict[str, float]] = None,
                   limits: Optional[List[Dict[str, Any]]] = None, rank_by: str = "gain",
                   spirit_free: Optional[float] = None,
-    expected_build: str = "") -> Dict[str, Any]:
+    expected_build: str = "", build: str = "") -> Dict[str, Any]:
     """Which support gem helps most when added to a socket group (1-based, as get_build
     lists them): every support PoB knows is tried on its own, one past the group's last slot,
-    against the open build as it is now. Supports that change nothing (they do not fit the
+    against the build as it is now. Supports that change nothing (they do not fit the
     skill) are left out. Nothing is changed or saved.
 
     metric: a PoB stat ("CombinedDPS", "TotalEHP", "Life", ...). query narrows the supports
@@ -340,17 +341,18 @@ def rank_supports(group: int, metric: str = "CombinedDPS", fields: Optional[List
     goals={"mapping": 1} ranks for clearing maps (speed, area, projectiles, as PoB shows them).
 
     expected_build: name or path of the build that must be open; refuses if another one is.
+    build: a path in PoB's build folder to work on instead of the open build (it is not opened on screen).
     """
     def run() -> Dict[str, Any]:
         objective = Objective.parse(metric, goals, limits)
         if rank_by not in ("gain", "per_spirit"):
             raise ValueError('rank_by is "gain" or "per_spirit"')
-        build = Build.loads(common._open_xml())
-        groups = live_gems.read_skill_groups(build)
+        loaded = Build.loads(common._open_xml())
+        groups = live_gems.read_skill_groups(loaded)
         active = next((s for s in groups["skill_sets"] if s.get("active")), None)
         found = next((g for g in (active or {}).get("groups", []) if g["index"] == group), None)
         if found is None:
-            raise ValueError(f"the open build has no socket group {group}")
+            raise ValueError(f"the build has no socket group {group}")
         present = {g["name"].lower() for g in found["gems"]}
         with common.Bridge(timeout=60.0) as bridge:
             reply = bridge.request("look_gems", query=query, support=True, limit=5000, rank=True)
@@ -394,7 +396,7 @@ def rank_supports(group: int, metric: str = "CombinedDPS", fields: Optional[List
         if by_spirit:
             out["that_reserve_spirit"] = out.pop("that_change_something")
         out.update(spirit)
-        uncounted = diagnostics.gem_notes([g["name"] for g in supports], build)
+        uncounted = diagnostics.gem_notes([g["name"] for g in supports], loaded)
         if uncounted:
             out["not_counted_by_pob"] = uncounted
         if failed:
@@ -402,7 +404,7 @@ def rank_supports(group: int, metric: str = "CombinedDPS", fields: Optional[List
         if "verification" in answer:
             out["verification"] = answer["verification"]
         return out
-    return common._safe(run, expected_build=expected_build)
+    return common._safe(run, expected_build=expected_build, build=build)
 
 
 @mcp.tool()
@@ -411,9 +413,9 @@ def rank_anoints(metric: str = "CombinedDPS", slot: str = "Amulet", query: str =
                  config: Optional[Dict[str, Any]] = None, limit: int = 15, verify: int = 5,
                  goals: Optional[Dict[str, float]] = None,
                  limits: Optional[List[Dict[str, Any]]] = None,
-    expected_build: str = "") -> Dict[str, Any]:
+    expected_build: str = "", build: str = "") -> Dict[str, Any]:
     """Which anoint helps most: the item in `slot` (default Amulet) is anointed with each
-    candidate notable in turn, replacing its current anoint, and measured against the open
+    candidate notable in turn, replacing its current anoint, and measured against the
     build as it is now. Nothing is changed or saved.
 
     Candidates are the notables PoB's own Anoint button offers (those with an emotion
@@ -429,6 +431,7 @@ def rank_anoints(metric: str = "CombinedDPS", slot: str = "Amulet", query: str =
     goals={"mapping": 1} ranks for clearing maps (speed, area, projectiles, as PoB shows them).
 
     expected_build: name or path of the build that must be open; refuses if another one is.
+    build: a path in PoB's build folder to work on instead of the open build (it is not opened on screen).
     """
     def run() -> Dict[str, Any]:
         objective = Objective.parse(metric, goals, limits)
@@ -499,7 +502,7 @@ def rank_anoints(metric: str = "CombinedDPS", slot: str = "Amulet", query: str =
         if "verification" in answer:
             out["verification"] = answer["verification"]
         return out
-    return common._safe(run, expected_build=expected_build)
+    return common._safe(run, expected_build=expected_build, build=build)
 
 
 @mcp.tool()
@@ -507,10 +510,10 @@ def rank_runes(slot: str, metric: str = "CombinedDPS", socket: int = 0, query: s
                fields: Optional[List[str]] = None, config: Optional[Dict[str, Any]] = None, limit: int = 15,
                verify: int = 5, goals: Optional[Dict[str, float]] = None,
                limits: Optional[List[Dict[str, Any]]] = None,
-    expected_build: str = "") -> Dict[str, Any]:
+    expected_build: str = "", build: str = "") -> Dict[str, Any]:
     """Which rune, soul core or idol helps most in the item in `slot` (e.g. "Weapon 1",
     "Helmet"): each one PoB's own socket list offers for the item is put into one socket and
-    measured against the open build as it is now. Nothing is changed or saved.
+    measured against the build as it is now. Nothing is changed or saved.
 
     socket: which socket to fill, 1-based (default 0: the first empty one, else the first
     whose rune can be taken out). `replaces` names what that socket holds now, so the gains
@@ -525,6 +528,7 @@ def rank_runes(slot: str, metric: str = "CombinedDPS", socket: int = 0, query: s
     goals={"mapping": 1} ranks for clearing maps (speed, area, projectiles, as PoB shows them).
 
     expected_build: name or path of the build that must be open; refuses if another one is.
+    build: a path in PoB's build folder to work on instead of the open build (it is not opened on screen).
     """
     def run() -> Dict[str, Any]:
         objective = Objective.parse(metric, goals, limits)
@@ -576,7 +580,7 @@ def rank_runes(slot: str, metric: str = "CombinedDPS", socket: int = 0, query: s
         if "verification" in answer:
             out["verification"] = answer["verification"]
         return out
-    return common._safe(run, expected_build=expected_build)
+    return common._safe(run, expected_build=expected_build, build=build)
 
 
 def _worth_rows(answer: Dict[str, Any], metric: str, describe: Callable[[int, Dict[str, Any]], Dict[str, Any]],
@@ -650,7 +654,7 @@ def rank_items(metric: str = "CombinedDPS", slots: Optional[List[str]] = None,
                fields: Optional[List[str]] = None, config: Optional[Dict[str, Any]] = None,
                limit: int = 0, verify: int = 5, goals: Optional[Dict[str, float]] = None,
                limits: Optional[List[Dict[str, Any]]] = None,
-    expected_build: str = "") -> Dict[str, Any]:
+    expected_build: str = "", build: str = "") -> Dict[str, Any]:
     """What each equipped item is worth: the item in every slot (or in `slots`) is taken
     off on its own and PoB's numbers are compared with the build as it is now. `worth` is
     how much of `metric` the build loses without it (largest first; negative when the build
@@ -669,18 +673,19 @@ def rank_items(metric: str = "CombinedDPS", slots: Optional[List[str]] = None,
     goals={"mapping": 1} ranks for clearing maps (speed, area, projectiles, as PoB shows them).
 
     expected_build: name or path of the build that must be open; refuses if another one is.
+    build: a path in PoB's build folder to work on instead of the open build (it is not opened on screen).
     """
     def run() -> Dict[str, Any]:
         objective = Objective.parse(metric, goals, limits)
-        build = Build.loads(common._open_xml())
+        loaded = Build.loads(common._open_xml())
         wanted = None
         if slots:
             wanted = {str(s).strip().lower(): str(s).strip() for s in slots}
         found = []
-        for slot in build.items.worn():
+        for slot in loaded.items.worn():
             if wanted is not None and slot.lower() not in wanted:
                 continue
-            item = build.items.get_item(slot)
+            item = loaded.items.get_item(slot)
             if item is not None:
                 found.append((slot, common._item_text(item.raw_text)))
         if wanted is not None:
@@ -701,7 +706,7 @@ def rank_items(metric: str = "CombinedDPS", slots: Optional[List[str]] = None,
         rows, failed = _worth_rows(answer, metric, describe, objective)
         _fix_verified_worth(rows, metric, objective)
         return _worth_answer(answer, metric, {}, rows, failed, limit, objective)
-    return common._safe(run, expected_build=expected_build)
+    return common._safe(run, expected_build=expected_build, build=build)
 
 
 #: lines at the end of an item's text that say what was done to it (Item.lua)
@@ -713,7 +718,7 @@ def rank_item_mods(slot: str, metric: str = "CombinedDPS", fields: Optional[List
                    config: Optional[Dict[str, Any]] = None, verify: int = 5,
                    goals: Optional[Dict[str, float]] = None,
                    limits: Optional[List[Dict[str, Any]]] = None,
-    expected_build: str = "") -> Dict[str, Any]:
+    expected_build: str = "", build: str = "") -> Dict[str, Any]:
     """Which mods on one item matter: each implicit and explicit line of the item in `slot`
     (e.g. "Helmet", "Ring 2") is left off on its own and PoB's numbers are compared with the
     build as it is now. `worth` is how much of `metric` the build loses without that line
@@ -725,6 +730,7 @@ def rank_item_mods(slot: str, metric: str = "CombinedDPS", fields: Optional[List
     goals={"mapping": 1} ranks for clearing maps (speed, area, projectiles, as PoB shows them).
 
     expected_build: name or path of the build that must be open; refuses if another one is.
+    build: a path in PoB's build folder to work on instead of the open build (it is not opened on screen).
     """
     def run() -> Dict[str, Any]:
         objective = Objective.parse(metric, goals, limits)
@@ -751,7 +757,7 @@ def rank_item_mods(slot: str, metric: str = "CombinedDPS", fields: Optional[List
         _fix_verified_worth(rows, metric, objective)
         return _worth_answer(answer, metric, {"slot": slot, "item": pob_item_title(raw) or None}, rows, failed, 0,
                              objective)
-    return common._safe(run, expected_build=expected_build)
+    return common._safe(run, expected_build=expected_build, build=build)
 
 
 @mcp.tool()
@@ -759,7 +765,7 @@ def rank_allocated(metric: str = "CombinedDPS", types: Optional[List[str]] = Non
                    fields: Optional[List[str]] = None, config: Optional[Dict[str, Any]] = None,
                    limit: int = 20, verify: int = 5, goals: Optional[Dict[str, float]] = None,
                    limits: Optional[List[Dict[str, Any]]] = None,
-    expected_build: str = "") -> Dict[str, Any]:
+    expected_build: str = "", build: str = "") -> Dict[str, Any]:
     """What each allocated passive is worth, to find wasted points: every allocated
     passive (Notable, Keystone and Normal by default) is removed on its own, together with
     any passives that would lose their connection to the tree (`also_removed`), and PoB's
@@ -780,6 +786,7 @@ def rank_allocated(metric: str = "CombinedDPS", types: Optional[List[str]] = Non
     goals={"mapping": 1} ranks for clearing maps (speed, area, projectiles, as PoB shows them).
 
     expected_build: name or path of the build that must be open; refuses if another one is.
+    build: a path in PoB's build folder to work on instead of the open build (it is not opened on screen).
     """
     def run() -> Dict[str, Any]:
         objective = Objective.parse(metric, goals, limits)
@@ -818,7 +825,7 @@ def rank_allocated(metric: str = "CombinedDPS", types: Optional[List[str]] = Non
         rows.sort(key=lambda r: (r.get("needed_for_limits", False), r["worth"]))
         _fix_verified_worth(rows, metric, objective)
         return _worth_answer(answer, metric, head, rows, failed, limit, objective)
-    return common._safe(run, expected_build=expected_build)
+    return common._safe(run, expected_build=expected_build, build=build)
 
 
 @mcp.tool()
@@ -827,9 +834,9 @@ def rank_spirit(metric: str = "CombinedDPS", query: str = "", fields: Optional[L
                 goals: Optional[Dict[str, float]] = None,
                 limits: Optional[List[Dict[str, Any]]] = None,
                 spirit_free: Optional[float] = None,
-    expected_build: str = "") -> Dict[str, Any]:
+    expected_build: str = "", build: str = "") -> Dict[str, Any]:
     """What the next Spirit is worth: how much each skill that reserves Spirit gives per Spirit.
-    `in_build` has the open build's skill groups that reserve Spirit, each taken out on its
+    `in_build` has the build's skill groups that reserve Spirit, each taken out on its
     own (`worth` is what the build loses, as rank_items); `new` has the skills PoB knows that
     reserve Spirit and are not in the build, each added in a group of its own without supports,
     at the highest level the character can use. Both best per Spirit first, so the end of
@@ -848,11 +855,12 @@ def rank_spirit(metric: str = "CombinedDPS", query: str = "", fields: Optional[L
     goals={"mapping": 1} ranks for clearing maps (speed, area, projectiles, as PoB shows them).
 
     expected_build: name or path of the build that must be open; refuses if another one is.
+    build: a path in PoB's build folder to work on instead of the open build (it is not opened on screen).
     """
     def run() -> Dict[str, Any]:
         objective = Objective.parse(metric, goals, limits)
-        build = Build.loads(common._open_xml())
-        skills = live_gems.read_skill_groups(build)
+        loaded = Build.loads(common._open_xml())
+        skills = live_gems.read_skill_groups(loaded)
         groups = next((s for s in skills["skill_sets"] if s.get("active")), {}).get("groups", [])
         with common.Bridge(timeout=60.0) as bridge:
             known = bridge.request("look_gems", query="", support=False, limit=5000, rank=True).get("gems", [])
@@ -932,8 +940,8 @@ def rank_spirit(metric: str = "CombinedDPS", query: str = "", fields: Optional[L
             return {"source": "Path of Building", "metric": metric, "in_build": [], "new": []}
         out.setdefault("in_build", [])
         out.setdefault("new", [])
-        uncounted = diagnostics.gem_notes(new, build)
+        uncounted = diagnostics.gem_notes(new, loaded)
         if uncounted:
             out["not_counted_by_pob"] = uncounted
         return out
-    return common._safe(run, expected_build=expected_build)
+    return common._safe(run, expected_build=expected_build, build=build)
