@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from contextlib import nullcontext
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from .. import background, importer, live_edit, live_gems, undo
 from ..api import Build
@@ -250,11 +250,15 @@ def edit_build(changes: List[Dict[str, Any]], save: bool = False, expected_build
     return common._safe(lambda: _edit_saved(changes, saved, expected_build))
 
 
-def _edit_saved(changes: List[Dict[str, Any]], build: str, expected_build: str = "") -> Dict[str, Any]:
-    """Apply a change list to a saved build's file; the answer is like ``_edit_live``'s."""
+def _edit_saved(changes: List[Dict[str, Any]], build: str, expected_build: str = "",
+                check: Optional[Callable[[str], None]] = None) -> Dict[str, Any]:
+    """Apply a change list to a saved build's file; the answer is like ``_edit_live``'s. `check`
+    gets the file's text first and raises when the change is not meant for it."""
     applied: List[Any] = []
 
     def change(session: LiveSession, document: str) -> Any:
+        if check is not None:
+            check(document)
         before = common._calc(session.read_xml())["stats"]
         edited = Build.loads(document)
         applied.extend(changes_tools._apply_changes(edited, changes, session.bridge))
@@ -293,10 +297,12 @@ def _rollback(session: LiveSession, original: str, info: BuildInfo) -> None:
         pass
 
 
-def _apply_winner(answer: Dict[str, Any], apply: int, measured_build: str = "") -> None:
+def _apply_winner(answer: Dict[str, Any], apply: int, measured_build: str = "",
+                  edit: Optional[Callable[[List[Dict[str, Any]]], Dict[str, Any]]] = None) -> None:
     """optimize_*'s `apply`: put result number `apply` into the open build (not saved) and
     add PoB's before/after and the undo step to the answer. `measured_build` is the build the
-    search ran on: a search takes minutes, and another build may be open by now."""
+    search ran on: a search takes minutes, and another build may be open by now. `edit` makes the
+    change instead when that is a saved build."""
     if not apply:
         return
     results = answer.get("results") or []
@@ -308,7 +314,8 @@ def _apply_winner(answer: Dict[str, Any], apply: int, measured_build: str = "") 
     if not 1 <= apply <= len(results):
         answer["applied"] = {"error": f"nothing was applied: apply is a rank from 1 to {len(results)}"}
         return
-    result = _edit_live(results[apply - 1]["changes"], save=False, expected_build=measured_build)
+    changes = results[apply - 1]["changes"]
+    result = edit(changes) if edit else _edit_live(changes, save=False, expected_build=measured_build)
     result["rank"] = apply
     answer["applied"] = result
 

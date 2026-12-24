@@ -7,7 +7,7 @@ from __future__ import annotations
 import pytest
 
 import test_tree_opt as toy
-from pob2_mcp import background, build_opt, engine
+from pob2_mcp import background, build_opt, engine, live, undo
 from pob2_mcp.live import LiveError
 from pob2_mcp.tools import build as build_tools, common, optimise
 
@@ -180,11 +180,53 @@ def test_looking_around_in_pob_is_not_a_change(minimal_xml):
     assert work.changed(looked.replace('activeSpec="1"', 'activeSpec="2"'))
 
 
-def test_apply_with_a_saved_build_is_refused_before_the_search(pob, edits):
-    for answer in (*(_search(name, apply=1, build="Other") for name in SEARCHES),
-                   optimise.party_apply("Support", apply=True, build="Other")):
-        assert "open_build" in answer["error"]
-    assert pob.on_screen == [] and edits == []
+@pytest.fixture
+def carry(party, monkeypatch, tmp_path_factory, minimal_xml):
+    """A saved build whose file `apply` may write; backups and undo steps go to a temporary folder."""
+    aside = tmp_path_factory.mktemp("aside")
+    monkeypatch.setattr(live, "BACKUP_DIR", aside / "backups")
+    monkeypatch.setattr(undo, "UNDO_DIR", aside / "undo")
+    monkeypatch.setattr(build_tools, "_edit_live", lambda *a, **k: pytest.fail("not the open build"))
+    party.answers["info"] = {"open": True, "file": party.file}
+    party.answers["calc"] = lambda p: {"output": {"CombinedDPS": 1.0, "Life": 200.0 if "Haste" in p["xml"] else 100.0},
+                                       "level": 90, "class": "Witch"}
+    path = party.folder / "Carry.xml"
+    path.write_text(minimal_xml, encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize("name", SEARCHES)
+def test_apply_with_a_saved_build_writes_its_file(carry, name):
+    old = carry.read_bytes()
+    answer = _search(name, apply=1, build="Carry")
+    assert "error" not in answer["applied"], answer["applied"]
+    assert answer["applied"]["rank"] == 1 and answer["applied"]["path"] == "Carry.xml"
+    assert carry.read_bytes() != old and undo.count_file(carry) == 1
+    assert "error" not in build_tools.undo_edit(build="Carry") and carry.read_bytes() == old
+
+
+def test_apply_leaves_a_file_alone_that_was_changed_meanwhile(carry, monkeypatch, minimal_xml):
+    other = minimal_xml.replace('level="90"', 'level="91"')
+    monkeypatch.setattr(engine.Sessions, "summary", lambda self: carry.write_text(other, encoding="utf-8") and {})
+    answer = _search("optimize_tree", apply=1, build="Carry")
+    assert answer["results"] and "was changed" in answer["applied"]["error"]
+    assert carry.read_text(encoding="utf-8") == other
+
+
+def test_apply_to_a_saved_build_that_is_open_is_refused_before_the_search(party, carry):
+    party.answers["info"] = {"open": True, "file": str(carry)}
+    for answer in (*(_search(name, apply=1, build="Carry") for name in SEARCHES),
+                   optimise.party_apply("Support", apply=True, build="Carry")):
+        assert "is the build open in Path of Building" in answer["error"]
+    assert party.sessions == []
+
+
+def test_party_apply_writes_a_saved_build(carry):
+    old = carry.read_bytes()
+    answer = optimise.party_apply("Support", apply=True, build="Carry")
+    assert answer["applied"] is True and answer["path"] == "Carry.xml" and answer["stats"]["Life"]["change"] == 100
+    assert b"Haste" in carry.read_bytes() and undo.count_file(carry) == 1
+    assert "error" not in build_tools.undo_edit(build="Carry") and carry.read_bytes() == old
 
 
 # --- leveling_plan ----------------------------------------------------------------------------

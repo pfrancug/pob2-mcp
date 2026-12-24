@@ -18,11 +18,11 @@ from ..pob_whatif import WhatIf  # noqa: F401 - the tool modules use common.What
 
 INSTRUCTIONS = """Drive Path of Building (PoE2). All numbers come from Path of Building; never
 estimate one. If PoB is not reachable, call pob_status, then pob_inject / pob_start as it
-advises. Edits go to the build open in PoB at that moment: pass expected_build (name or
-path) when you know which it must be. They are not written to disk until save_build or
-save_build_as. Deleting builds or folders needs confirm=true: ask the user first.
+advises. Edits go to the build open in PoB, unsaved until save_build: pass expected_build (name
+or path) when you know which it must be. With build (a saved build's path) they change that file
+at once, with a backup. Deleting builds or folders needs confirm=true: ask the user first.
 Rankings, comparisons and checks run in a hidden PoB; pass a saved build's path as build
-instead of opening it. Use open_build only to show a build or edit it.
+instead of opening it. Use open_build only to show a build.
 """ + prompts.TOOL_GUIDE
 
 mcp = MCPServer(name="pob2-mcp", instructions=INSTRUCTIONS)

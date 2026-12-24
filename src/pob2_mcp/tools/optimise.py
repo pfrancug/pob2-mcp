@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import time
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -40,8 +41,10 @@ class _Work:
     runs a second time, in PoB on screen, when the hidden PoB stops on the way (background.py):
     the time already used then still counts, and a finished search is not done again."""
 
-    def __init__(self, expected_build: str = "") -> None:
+    def __init__(self, expected_build: str = "", writes_file: bool = False) -> None:
         self.expected = expected_build
+        #: `apply` will write a saved build's file: refused at once when that build is open in PoB
+        self.writes_file = writes_file
         self.started: Optional[float] = None
         self.found: Optional[SimpleNamespace] = None
         #: the open build as PoB on screen gave it, and its path or name
@@ -58,6 +61,8 @@ class _Work:
         """The XML of the build this is about."""
         xml = bridge.read()
         place = getattr(bridge, "place", None)
+        if self.writes_file and place is not None and place.file:
+            changes_tools._not_on_screen(Path(place.file), place.label or bridge.open_name)
         self.on_screen = place.xml if place is not None else xml
         self.measured = getattr(bridge, "open_file", None) or getattr(bridge, "open_name", None) or self.expected
         return xml
@@ -71,6 +76,12 @@ class _Work:
         """Is `now`, a new read of the open build, another build than the one measured?"""
         return _fingerprint(now) != _fingerprint(self.on_screen)
 
+    def check_file(self, now: str) -> None:
+        """`changed` for a saved build's file, before `apply` writes it."""
+        if self.changed(now.replace("\r", "\n")):
+            raise ValueError("nothing was applied: the build's file was changed since this was measured, so the "
+                             "numbers are not about it any more. Run it again")
+
 
 def _fingerprint(xml: str) -> str:
     import hashlib
@@ -82,14 +93,9 @@ def _is_open(build: str) -> bool:
     return (build or "").strip() in ("", "open")
 
 
-def _check_apply(apply: Any, build: str) -> None:
-    if apply and not _is_open(build):
-        raise ValueError(f'apply changes the build open in Path of Building, not a saved one: open "{build}" first '
-                         "(open_build) and leave build out, or leave apply out")
-
-
-def _finish(answer: Dict[str, Any], work: _Work, apply: int) -> Dict[str, Any]:
-    """A search's answer once the hidden PoB is done: why it was slower, and `apply`."""
+def _finish(answer: Dict[str, Any], work: _Work, apply: int, build: str = "") -> Dict[str, Any]:
+    """A search's answer once the hidden PoB is done: why it was slower, and `apply` (to the
+    open build, or to the file of the saved `build`)."""
     if "error" in answer:
         return answer
     alone = work.found.searched_with.get("slower_because") if work.found else None
@@ -99,6 +105,10 @@ def _finish(answer: Dict[str, Any], work: _Work, apply: int) -> Dict[str, Any]:
         return answer
 
     def put() -> Dict[str, Any]:
+        if not _is_open(build):
+            build_tools._apply_winner(answer, apply, edit=lambda changes: build_tools._edit_saved(
+                changes, build, check=work.check_file))
+            return {}
         if 1 <= apply <= len(answer["results"]):  # else _apply_winner says why not
             with common.LiveBridge(timeout=60.0) as screen:
                 now = screen.read(expect=work.measured or None)
@@ -289,13 +299,14 @@ def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
     apply: a result rank (1 = the best) to put into the open build right away, as
     edit_build would: not saved, one undo_edit step, and PoB's before/after under
     `applied`. Default 0: change nothing. If the open build was changed, or another one opened,
-    during the search, nothing is applied. Only for the open build, not with `build`.
+    during the search, nothing is applied. With `build` that build's file is changed instead: written
+    at once, with a backup and an undo step (undo_edit with build); refused while it is open in PoB.
     expected_build: name or path of the build that must be open; refuses if another one is.
     build: a path in PoB's build folder to work on instead of the open build (it is not opened on screen).
     """
     from .. import tree_opt
 
-    work = _Work(expected_build)
+    work = _Work(expected_build, writes_file=bool(apply) and not _is_open(build))
 
     def prepare() -> Tuple[Objective, List[str], List[str]]:
         objective = Objective.parse(metric, goals, limits)
@@ -305,7 +316,6 @@ def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
             raise ValueError("max_path_cost is 1 to 10")
         if respec < 0:
             raise ValueError("respec is 0 or more points")
-        _check_apply(apply, build)
         if not 0 <= apply <= candidates:
             raise ValueError("apply is 0 (change nothing) or a result rank up to candidates")
         if points is not None and points < 0:
@@ -472,7 +482,7 @@ def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
     refused = common._safe(prepare)  # before PoB is asked for anything
     if isinstance(refused, dict):
         return refused
-    return _finish(common._safe(run, expected_build=expected_build, build=build), work, apply)
+    return _finish(common._safe(run, expected_build=expected_build, build=build), work, apply, build)
 
 
 #: item slots optimize_build tries uniques in, and the unique item type each takes
@@ -648,13 +658,14 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
     apply: a result rank (1 = the best) to put into the open build right away, as
     edit_build would: not saved, one undo_edit step, and PoB's before/after under
     `applied`. Default 0: change nothing. If the open build was changed, or another one opened,
-    during the search, nothing is applied. Only for the open build, not with `build`.
+    during the search, nothing is applied. With `build` that build's file is changed instead: written
+    at once, with a backup and an undo step (undo_edit with build); refused while it is open in PoB.
     expected_build: name or path of the build that must be open; refuses if another one is.
     build: a path in PoB's build folder to work on instead of the open build (it is not opened on screen).
     """
     from .. import build_opt, tree_opt
 
-    work = _Work(expected_build)
+    work = _Work(expected_build, writes_file=bool(apply) and not _is_open(build))
 
     def prepare() -> SimpleNamespace:
         objective = Objective.parse(metric, goals, limits)
@@ -668,7 +679,6 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
             raise ValueError("max_path_cost is 1 to 10")
         if respec < 0:
             raise ValueError("respec is 0 or more points")
-        _check_apply(apply, build)
         if not 0 <= apply <= candidates:
             raise ValueError("apply is 0 (change nothing) or a result rank up to candidates")
         if points is not None and points < 0:
@@ -927,7 +937,7 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
     refused = common._safe(prepare)  # before PoB is asked for anything
     if isinstance(refused, dict):
         return refused
-    return _finish(common._safe(run, expected_build=expected_build, build=build), work, apply)
+    return _finish(common._safe(run, expected_build=expected_build, build=build), work, apply, build)
 
 
 LEVELING_SECONDS = 180
@@ -1195,8 +1205,9 @@ def party_apply(support: str = "", apply: bool = False, clear: bool = False,
     imported before (like PoB's Party tab import with "All" and Append off).
     clear: true empties the Party tab instead (support is then not needed).
     apply: false (default) only measures, on a hidden copy. true puts it into the open
-    build in PoB (not saved), with one undo_edit step; refused with `build`, and when the open build was
-    changed since it was measured.
+    build in PoB (not saved), with one undo_edit step; refused when the build was changed since it was
+    measured. With `build` that build's file is changed instead: written at once, with a backup and an
+    undo step (undo_edit with build); refused while it is open in PoB.
     fields: stats to show (default the get_stats headline list).
     expected_build: name or path of the build that must be open; refuses if another one is.
     build: a path in PoB's build folder to work on instead of the open build (it is not opened on screen).
@@ -1205,13 +1216,12 @@ def party_apply(support: str = "", apply: bool = False, clear: bool = False,
     """
     from .. import party
 
-    work = _Work(expected_build)
+    work = _Work(expected_build, writes_file=bool(apply) and not _is_open(build))
     sections: List[Dict[str, str]] = []
 
     def check() -> None:
         if not clear and not support:
             raise ValueError("give support (a build path, code or link), or clear=true")
-        _check_apply(apply, build)
 
     def run() -> Dict[str, Any]:
         buffs: List[Any] = []
@@ -1245,6 +1255,20 @@ def party_apply(support: str = "", apply: bool = False, clear: bool = False,
         return out
 
     def put() -> Dict[str, Any]:
+        log: List[Any] = []
+
+        def record(change: Dict[str, Any]) -> List[Any]:
+            log.append({"party": change["party_after"], "support": None if clear else support})
+            return log
+
+        if not _is_open(build):
+            def change_file(_session: Any, document: str) -> Any:
+                work.check_file(document)
+                saved = Build.loads(document)
+                record(party.set_imported(saved, sections))
+                return saved, {}, dict
+            answer = changes_tools.edit_saved(build, log, change_file)
+            return {"applied": True, **{k: answer[k] for k in ("saved", "path", "note", "backup", "undo") if k in answer}}
         common._guard()
         with LiveSession(expect=work.measured) as session:
             current = session.read_xml()
@@ -1259,7 +1283,7 @@ def party_apply(support: str = "", apply: bool = False, clear: bool = False,
                 build_tools._rollback(session, current, info)
                 raise
             step = undo.push(current, file=info.file, name=info.name,
-                             changes=[{"party": change["party_after"], "support": None if clear else support}])
+                             changes=record(change))
         return {"applied": True, "undo": f"undo_edit restores the Party tab as it was (step {step})"}
 
     refused = common._safe(check)  # before PoB is asked for anything
