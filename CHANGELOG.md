@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Rankings (`rank_*`), comparisons (`compare_*`, `diff_builds`, `evaluate_many`), checks (`analyze_build`, `build_warnings`, `explain_stat`, `evaluate_scenarios`, `audit_config`) and solvers (`fix_gaps`, `solve_for`) work in one hidden copy of PoB that stays running. PoB on screen only gives a copy of the open build, so you can go on using it. The hidden copy closes after 15 idle minutes; when it cannot be used, PoB on screen does the work as before (`slower_because`).
+- These tools take `build`, a path in PoB's build folder, to work on a saved build without opening it. `compare_builds` and `diff_builds` no longer need the open build when neither side is "open".
+
 ### Fixed
 
 - `gem_info` describes the normal gem when PoB has two gems with one name (Spark, Unleash, Parry and others), not one of them at random. Needs bridge 1.41.
