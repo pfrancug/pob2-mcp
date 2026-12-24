@@ -100,7 +100,7 @@ def skill_options(group: int = 0, expected_build: str = "", build: str = "") -> 
         for entry in groups:
             entry.pop("gems", None)
         return {"source": "Path of Building", "groups": groups}
-    return common._safe(run, expected_build=expected_build, build=_saved(build))
+    return common._safe(run, expected_build=expected_build, build=build)
 
 
 @mcp.tool()
