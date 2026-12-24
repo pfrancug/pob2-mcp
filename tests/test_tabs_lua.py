@@ -71,6 +71,15 @@ def test_crafting_groups_item_types_and_names_each_runeforged_base_once():
     assert "essence, liquid_emotion or runeforge" in wrong["error"]
 
 
+def test_crafting_finds_every_shield_and_quarterstaves_under_both_names():
+    shields, staves = _tabs("""
+data.essences = { e = { name = "Test Essence", type = "Lesser", tierLevel = 1,
+  mods = { Buckler = "life", CrestShield = "life", Targe = "life", TowerShield = "life", Warstaff = "life", Ring = "life" } } }
+return ask("look_crafting", { item_type = "shield" }) .. "," .. ask("look_crafting", { item_type = "quarterstaff" })""")
+    assert shields["crafts"][0]["mods"][0]["item_types"] == ["Buckler", "CrestShield", "Targe", "TowerShield"]
+    assert staves["crafts"][0]["mods"][0]["item_types"] == ["Warstaff"]
+
+
 def test_boss_presets_without_a_build_give_no_enemy_numbers():
     found, wrong = _tabs("""return table.concat({
       ask("look_bosses", { query = "slam" }), ask("look_bosses", { tier = "mega" }) }, ",")""")

@@ -144,12 +144,12 @@ puts together itself from other data.
 
 ## Banners
 
-PoB 0.27 and the game differ on War Banner, Defiance Banner and Dread Banner:
+PoB and the game differ on War Banner, Defiance Banner and Dread Banner:
 
 * PoB multiplies "Banner Skills have increased Aura Magnitudes" with "Aura Skills have
   increased Magnitudes"; the game adds them, so planted banners are weaker than PoB shows.
 * Banners in Enduring Legacy are always on in game, but weaker. PoB counts them only with
-  "Is Banner Planted?" on, and then at full strength.
+  "Is Banner Planted?" on (PoB 0.27 then also gave them full strength).
 
 `get_stats`, `evaluate_scenarios`, `analyze_build` and `rank_party` therefore have PoB
 calculate such a build twice and return both numbers: `pob`, as PoB shows them, and

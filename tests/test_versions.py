@@ -278,6 +278,13 @@ def test_number_changes_ignore_noise_and_keep_no_limit():
                   "Max": {"old": float("inf"), "new": 5.0}}}
 
 
+def test_a_stat_that_was_zero_and_is_now_left_out_is_no_change():
+    old = {"stats": {"ManaCost": 0.0, "Life": 5.0}, "skills": []}
+    new = {"stats": {"Life": 5.0, "LifeCost": 0.0}, "skills": []}
+    assert not pob_versions.number_changes(old, new)
+    assert pob_versions.number_changes({"stats": {"ManaCost": 3.0}, "skills": []}, new)
+
+
 # --- the tools -------------------------------------------------------------------
 
 

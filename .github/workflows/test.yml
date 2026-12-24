@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           repository: PathOfBuildingCommunity/PathOfBuilding-PoE2
-          ref: v0.27.0
+          ref: v0.28.0
           path: pob
           sparse-checkout: runtime
 

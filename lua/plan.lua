@@ -272,11 +272,14 @@ end
 -- magnitude" PoB's data has for the skill's level (`legacy_more`), which PoB does not apply.
 local LEGACY, LEGACY_STAT = "SupportEnduringLegacyReservationPlayer", "enduring_legacy_aura_effect_+%_final"
 
+-- Is a banner in Enduring Legacy, and how much weaker (percent) that makes it beyond what PoB
+-- counts: PoB 0.28 applies the weakness itself (a statMap on the support), 0.27 only lists it.
 local function legacyMore(skill)
   for _, effect in ipairs(skill.effectList or {}) do
     local granted = effect.grantedEffect
     if granted and granted.id == LEGACY then
       local set = granted.statSets and granted.statSets[1]
+      if set and set.statMap and set.statMap[LEGACY_STAT] then return true, 0 end
       local level = set and set.levels and set.levels[effect.level]
       for i, stat in ipairs(set and set.stats or {}) do
         if stat == LEGACY_STAT and level then return true, level[i] end

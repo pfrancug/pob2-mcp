@@ -284,6 +284,17 @@ local function uniqueSummary(item, full)
   return info
 end
 
+-- Item kinds PoB sorts another way from version to version, by the tag their bases keep: 0.28
+-- split the type Shield into Buckler, Targe, Crest Shield and Tower Shield, and took Quarterstaff
+-- (before: Staff with the sub type Warstaff) out of Staff.
+local KIND_TAGS = { shield = "shield", buckler = "buckler", targe = "targe", ["crest shield"] = "crest",
+                    quarterstaff = "warstaff", warstaff = "warstaff" }
+
+local function isKind(base, wanted)
+  local tag = KIND_TAGS[wanted]
+  return tag ~= nil and base ~= nil and base.tags ~= nil and base.tags[tag] == true
+end
+
 function handlers.look_uniques(req)
   local list = main.uniqueDB and main.uniqueDB.list
   if type(list) ~= "table" then error("Path of Building's unique list is not loaded") end
@@ -295,7 +306,7 @@ function handlers.look_uniques(req)
   for _, key in ipairs(sortedKeys(list)) do
     local item = list[key]
     local typeOk = not req.slot or lower(item.type):find(lower(req.slot), 1, true)
-        or lower(item.baseName):find(lower(req.slot), 1, true)
+        or lower(item.baseName):find(lower(req.slot), 1, true) or isKind(item.base, lower(req.slot))
     if typeOk then
       local text = req.in_mods == false and "" or table.concat(activeLines(item, item.explicitModLines), "\n")
       if matches(req.query, item.title, item.baseName, item.type, text) then
@@ -325,7 +336,8 @@ function handlers.look_bases(req)
   for id, base in pairs(data.itemBases) do
     local kind, sub = lower(base.type), lower(base.subType)
     if not base.hidden
-        and (wanted == "" or kind == wanted or sub == wanted or kind .. " " .. sub == wanted)
+        and (wanted == "" or kind == wanted or sub == wanted or kind .. " " .. sub == wanted
+             or isKind(base, wanted))
         and matches(req.query, base.name, base.type, base.subType, base.implicit) then
       found[#found + 1] = { base = base, id = id, type = tostring(base.type), sub = tostring(base.subType or ""),
                             level = tonumber(base.req and base.req.level) or 0 }

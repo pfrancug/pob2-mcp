@@ -25,7 +25,7 @@ __all__ = ["CHECKED_WITH", "EFFECTS", "Effect", "change_notes", "explain_damage"
            "notes", "shown_lines"]
 
 #: the PoB version the rows below were checked with
-CHECKED_WITH = "0.27.0"
+CHECKED_WITH = "0.28.1"
 
 BANNERS = ("War Banner", "Defiance Banner", "Dread Banner")
 _PLANTED = "bannerPlanted"
@@ -84,12 +84,11 @@ EFFECTS: Tuple[Effect, ...] = (
 STAT_SET_GAPS: Dict[str, Tuple[str, int, int]] = {
     "Arctic Cyclone": ("Blood-Enhanced", 5, 26),
     "Blood Hunt": ("Explosion", 1, 50),
-    "Cyclone": ("Blood-Enhanced", 5, 26),
+    "Cyclone": ("Blood-Enhanced", 5, 33),
     "Oil Barrage": ("Empowered", 1, 90),
     "Primal Strikes": ("Final Strike", 1, 80),
     "Rapid Assault": ("Final Strike", 1, 25),
     "Shield Charge": ("Collision", 5, 43),
-    "Sword Slash": ("Sand Disk", 25, 398),
     "Viper's Bite": ("Serpent", 5, 142),
     "Whirling Slash": ("Whirlwind", 7, 115),
     "Whirlwind Lance": ("Whirlwind", 7, 180),
@@ -220,18 +219,17 @@ def _banner_rows(build: Build, gems: Dict[str, List[int]]) -> List[Dict[str, str
                      "source": "act_str.lua effectCond BannerPlanted; measured"})
     if "Enduring Legacy" in gems:
         rows.append({"effect": "Enduring Legacy", "where": _groups_text(gems["Enduring Legacy"]),
-                     "pob": "Its banners are weaker than planted ones: PoB's own data for the gem lists much less aura "
-                            "magnitude (about half at high levels) and less area, but PoB applies neither. It shows "
-                            "them at full strength, so what they give is less than PoB says. PoB also "
-                            "charges too little Spirit for them.",
-                     "source": "Data/Skills/other.lua SupportEnduringLegacyReservationPlayer; SkillStatMap.lua has no "
-                               "entry for enduring_legacy_aura_effect_+%_final; Spirit seen in game"})
+                     "pob": "PoB may charge too little Spirit for its banners: on one character the game took 36 for "
+                            "each, PoB 30. PoB before 0.28 also shows these banners at full strength, although they "
+                            "are much weaker than planted ones.",
+                     "source": "CalcDefence.lua enduringLegacyReservationFlat; measured; Spirit seen in game, "
+                               "December 2026"})
     twice = {name: groups for name, groups in used.items() if len(groups) > 1}
     if twice:
         rows.append({"effect": "The same banner twice",
                      "where": "; ".join(f"{name} in {_groups_text(groups)}" for name, groups in twice.items()),
-                     "pob": "PoB counts one copy, at full strength. In game too only the stronger copy of a banner "
-                            "counts: a planted one replaces the weaker one in Enduring Legacy, they do not add up. "
+                     "pob": "Only the stronger copy of a banner counts, in PoB and in game: a planted one "
+                            "replaces the weaker one in Enduring Legacy, they do not add up. "
                             "While it is not planted, only the weaker one is left.",
                      "source": "CalcPerform.lua mergeBuff; measured; resistances read in game with and without the "
                                "Enduring Legacy banners, December 2026"})

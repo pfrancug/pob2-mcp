@@ -190,3 +190,12 @@ def test_gem_lines_pob_has_no_rule_for_are_listed_apart():
         'return table.concat(set.lines, ",") .. "|" .. table.concat(set.not_counted, ",")\n'
     )
     assert out == "own,shared,unknown|unknown"
+
+
+@pytest.mark.parametrize("kind, tag, expected", [
+    ("shield", "shield", "true"), ("quarterstaff", "warstaff", "true"), ("warstaff", "warstaff", "true"),
+    ("buckler", "shield", "false"), ("ring", "ring", "false")])
+def test_kinds_pob_renamed_are_found_by_the_tag_of_the_base(kind, tag, expected):
+    source = LOOKUP.read_text(encoding="utf-8")
+    chunk = source[source.index("local KIND_TAGS"):source.index("function handlers.look_uniques")]
+    assert _run_lua(chunk + f'return tostring(isKind({{ tags = {{ {tag} = true }} }}, "{kind}"))') == expected

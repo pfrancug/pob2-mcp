@@ -129,9 +129,9 @@ def _metric_note(metric: str, objective: Objective, base: Dict[str, Any]) -> str
     return ""
 
 
-#: said for a build with Enduring Legacy: PoB 0.27's Spirit cost for its banners is low
+#: said for a build with Enduring Legacy: PoB's Spirit cost for its banners is low
 _ENDURING_LEGACY = ("This build holds banners in Enduring Legacy. PoB charges less Spirit for them than the game "
-                    "does (seen in game with PoB 0.27: 36 Spirit per banner where PoB counts 14 to 15), so PoB's "
+                    "does (seen in game on one character: 36 Spirit per banner where PoB 0.28 counts 30), so PoB's "
                     "free Spirit is too high.")
 
 

@@ -161,8 +161,14 @@ end
 
 local function squashed(text) return (lower(text):gsub("[%s_%-]", "")) end
 
+-- PoB's names for one item type differ between its lists ("Warstaff" for essences, "Quarterstaff"
+-- for bases), and from 0.28 on two kinds of shield no longer have "Shield" in their name.
+local ALSO = { shield = { buckler = true, targe = true }, quarterstaff = { warstaff = true },
+               warstaff = { quarterstaff = true } }
+
 local function typeFits(itemType, wanted)
-  return wanted == "" or squashed(itemType):find(wanted, 1, true) ~= nil
+  local name = squashed(itemType)
+  return wanted == "" or name:find(wanted, 1, true) ~= nil or (ALSO[wanted] or {})[name] == true
 end
 
 -- Item types that get the same modifier, listed once.

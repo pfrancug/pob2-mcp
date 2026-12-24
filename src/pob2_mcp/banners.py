@@ -1,17 +1,18 @@
 """Banners as they work in game, beside what PoB shows.
 
-PoB 0.27 differs from the game in three ways (read on a character sheet, December 2026; the
+PoB differs from the game in two ways (read on a character sheet, December 2026; the
 resistances matched exactly with none and with all three banners planted):
 
 * it multiplies "Banner Skills have increased Aura Magnitudes" with "Aura Skills have increased
   Magnitudes"; the game adds them;
-* it gives the banners in Enduring Legacy full strength, although its own data for the skill
-  says how much less they have;
 * without "Is Banner Planted?" it counts no banner, although those in Enduring Legacy are
   always on.
 
+PoB 0.27 also gave the banners in Enduring Legacy full strength; 0.28 weakens them as the game
+does. `banner_facts` says as `legacy_more` what PoB still leaves out (0 from 0.28 on).
+
 A planted banner replaces the weaker copy in Enduring Legacy, in PoB and in the game. This
-module writes a copy of the build that makes up for the three with ordinary Configuration
+module writes a copy of the build that makes up for the differences with ordinary Configuration
 options and custom modifiers. PoB calculates that copy, so every number is still PoB's.
 """
 
@@ -27,7 +28,7 @@ from .live import BridgeCommandError
 PLANTED = "bannerPlanted"
 _VALOUR = "bannerValour"  # only a placed banner has it
 WHY = ("PoB and the game differ on banners. `pob` is what PoB shows; `in_game` is PoB's calculation again with the "
-       "banner strengths checked in game (PoB 0.27.0, December 2026). Tell the user both numbers and that they differ. "
+       "banner strengths checked in game (December 2026). Tell the user both numbers and that they differ. "
        "The check read resistances; that a banner's other effects follow the same strength is assumed.")
 
 
@@ -69,7 +70,8 @@ def in_game_copy(xml: str, bridge: Any) -> Optional[Tuple[str, List[Dict[str, An
             continue
         rows.append({"banner": name, "counts": "the one in Enduring Legacy" if best.get("legacy") else "the planted one",
                      "pob_percent": round(shown * 100, 1), "in_game_percent": round(real * 100, 1)})
-        points = _points(best, real)
+        # the line weakens every copy of the banner: enough for the strongest one PoB counts
+        points = max(_points(c, real) for c in copies)
         if points:
             lines.append(f"Aura Skills have {abs(points)}% {'reduced' if points > 0 else 'increased'} "
                          f"{name} Aura Magnitudes")
@@ -83,7 +85,8 @@ def in_game_copy(xml: str, bridge: Any) -> Optional[Tuple[str, List[Dict[str, An
             live_edit.set_config(build, _VALOUR, 0)
         for copy in facts["banners"]:
             if not copy.get("legacy") and copy["name"] not in unused:
-                _weaken(build, copy)
+                _stand_in(build, copy, next(
+                    c for c in facts["banners"] if c["name"] == copy["name"] and c.get("legacy")))
     if lines:
         live_edit.add_custom_mods(build, lines)
     return build.to_xml(), rows
@@ -96,13 +99,19 @@ def _points(copy: Mapping[str, Any], real: float) -> int:
     return round((_strength(copy)[0] - real) / per_point * 100) if per_point else 0
 
 
-def _weaken(build: Build, copy: Mapping[str, Any]) -> None:
-    """Make PoB, which counts the stronger of two copies, count the one in Enduring Legacy. The
-    gem stays on at level 1, because it reserves the same Spirit at every level."""
-    group = next(g for g in live_gems.read_skill_groups(build)["groups"] if g["index"] == copy["group"])
-    for index, gem in enumerate(group["gems"], 1):
-        if gem.get("name") == copy["name"] and gem["enabled"]:
-            live_gems.set_gem(build, copy["group"], index, level=1, quality=0)
+def _stand_in(build: Build, copy: Mapping[str, Any], legacy: Mapping[str, Any]) -> None:
+    """Give a banner that is not planted the gem level of the one in Enduring Legacy. PoB, told
+    that all are planted, may count either copy, and then both say the same. The gem stays on,
+    with its quality, because it reserves Spirit also while not planted."""
+    groups = {g["index"]: g["gems"] for g in live_gems.read_skill_groups(build)["groups"]}
+
+    def gems(of: Mapping[str, Any]) -> List[Tuple[int, Mapping[str, Any]]]:
+        return [(i, gem) for i, gem in enumerate(groups[of["group"]], 1)
+                if gem.get("name") == copy["name"] and gem["enabled"]]
+
+    for _, held in gems(legacy)[:1]:
+        for index, _ in gems(copy):
+            live_gems.set_gem(build, copy["group"], index, level=held["level"])
 
 
 def differences(pob: Mapping[str, Any], in_game: Mapping[str, Any]) -> Dict[str, Dict[str, Any]]:

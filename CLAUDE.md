@@ -26,7 +26,7 @@ never mentioned in other docs.
 
 ## How it works
 
-Targets Path of Building for Path of Exile 2 ("Path of Building 2", 0.27+) and PoE2 1.0.
+Targets Path of Building for Path of Exile 2 ("Path of Building 2", 0.27+, checked with 0.28.1) and PoE2 1.0.
 
 * **Hook.** PoB has no plugin API. `inject` adds one marked block to `Modules/Main.lua`:
   a frame-hook line in `main:OnFrame` (`if _G.Pob2McpFrame then pcall(_G.Pob2McpFrame) end`)
@@ -91,6 +91,8 @@ Targets Path of Building for Path of Exile 2 ("Path of Building 2", 0.27+) and P
   free, standing alone); they are left out of `wi_tree` and stay fixed in `wi_links`. Seven
   are pick-one (`isMultipleChoiceVariant`), saved as `<Overrides><VariantOverride>` and
   set by `edit_build`'s `choose` change. Charm slots are 1 to 6.
+* **PoB 0.28 specifics.** The item type Shield became Buckler, Targe, Crest Shield and Tower Shield, and
+  Quarterstaff left Staff. Look kinds up by the tags of the base (`isKind` in `lookup.lua`), not by `type`.
 * **Tree jewels** are saved per passive tree (`<Spec><Sockets>`), not in the item set. `api.py` offers them
   as slots `Jewel <passive id>`; use `items.worn()` for everything worn.
 * **Weapon-set passives.** A spec lists them in `<WeaponSet1..3 nodes>` (they are also in
@@ -165,8 +167,9 @@ Targets Path of Building for Path of Exile 2 ("Path of Building 2", 0.27+) and P
     has them through `common._calc(skills=True)`); `party=True` adds the party-only rows.
   * `banners.py`: the one place where PoB's number is not the last word. `in_game_copy` writes a hidden copy whose
     banners are as strong as in game (custom modifiers and `bannerPlanted`), PoB calculates it, and `get_stats`,
-    `evaluate_scenarios`, `analyze_build` and `rank_party` show both. Re-check after a PoB update: once PoB adds the
-    two increases or applies Enduring Legacy's penalty, the correction must go.
+    `evaluate_scenarios`, `analyze_build` and `rank_party` show both. PoB 0.28 applies
+    Enduring Legacy's penalty itself (`banner_facts` then gives `legacy_more` 0), 0.27 does not. Re-check after a PoB
+    update: once PoB adds the two increases, that part of the correction must go.
   * Byte-faithful file layer: `xmlio.py`, `parser.py`, `models.py`, `api.py`,
     `itemtext.py`, `validation.py`, `diff.py`, `build_diff.py` (`diff_builds`),
     `constants.py`. PoB's `"nil"` values mean "not set".

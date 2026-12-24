@@ -463,7 +463,7 @@ def _moved(old: Dict[str, Any], new: Dict[str, Any]) -> Dict[str, Any]:
     out = {}
     for key in list(old) + [k for k in new if k not in old]:
         a, b = old.get(key), new.get(key)
-        if a == b:
+        if a == b or not a and not b:  # PoB leaves some stats out in one version and says 0 in another
             continue
         row = {"old": a, "new": b}
         if a is not None and b is not None and abs(a) != float("inf") and abs(b) != float("inf"):

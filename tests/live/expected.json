@@ -1,5 +1,5 @@
 {
- "pob_version": "0.27.0",
+ "pob_version": "0.28.1",
  "builds": {
   "bow": {
    "file_sha256": "d30613436c6f628c91cce1d9d21999d74c56728ec8eea7fa61ae00076b647a16",
@@ -49,6 +49,7 @@
     {
      "skill": "Bow Shot",
      "output": {
+      "ActiveMineLimit": 0.0,
       "AverageDamage": 1165.6877056084,
       "ChainMax": 0.0,
       "CombinedDPS": 1738.0403690621,
@@ -82,6 +83,7 @@
     {
      "skill": "Lightning Arrow",
      "output": {
+      "ActiveMineLimit": 0.0,
       "AreaOfEffectRadius": 35.0,
       "AreaOfEffectRadiusMetres": 3.5,
       "AverageDamage": 740.74773803764,
@@ -116,6 +118,7 @@
     {
      "skill": "Lightning Rod",
      "output": {
+      "ActiveMineLimit": 0.0,
       "AreaOfEffectRadius": 15.0,
       "AreaOfEffectRadiusMetres": 1.5,
       "AverageDamage": 405.610125,
@@ -151,6 +154,7 @@
     {
      "skill": "Herald of Thunder",
      "output": {
+      "ActiveMineLimit": 0.0,
       "AverageDamage": 0.0,
       "CombinedDPS": 0.0,
       "CritChance": 8.5,
@@ -158,17 +162,13 @@
       "FreezeBuildupAvg": 0.0,
       "FullDPS": 1830.1725130641,
       "HitChance": 100.0,
-      "LifeCost": 0.0,
       "LifeLeechGainRate": 0.0,
-      "LifePerSecondCost": 0.0,
       "LifeRegenRecovery": 0.0,
       "MainHand.Accuracy": 1718.0,
       "MainHand.AverageHit": 0.0,
       "MainHand.CritChance": 8.5,
       "MainHand.Speed": 0.0,
-      "ManaCost": 0.0,
       "ManaLeechGainRate": 0.0,
-      "ManaPerSecondCost": 0.0,
       "ManaUnreserved": 434.0,
       "Speed": 0.0,
       "SpiritUnreserved": 10.0,
@@ -179,6 +179,7 @@
     {
      "skill": "Mirage Deadeye",
      "output": {
+      "ActiveMineLimit": 0.0,
       "AverageDamage": 0.0,
       "AverageHit": 0.0,
       "CombinedDPS": 0.0,
@@ -189,13 +190,9 @@
       "FreezeBuildupAvg": 0.0,
       "FullDPS": 1830.1725130641,
       "HitChance": 100.0,
-      "LifeCost": 0.0,
       "LifeLeechGainRate": 0.0,
-      "LifePerSecondCost": 0.0,
       "LifeRegenRecovery": 0.0,
-      "ManaCost": 0.0,
       "ManaLeechGainRate": 0.0,
-      "ManaPerSecondCost": 0.0,
       "ManaUnreserved": 434.0,
       "Speed": 0.0,
       "SpiritUnreserved": 10.0,
@@ -254,6 +251,7 @@
     {
      "skill": "Skeletal Arsonist Minion",
      "output": {
+      "ActiveMineLimit": 0.0,
       "AverageDamage": 0.0,
       "AverageHit": 0.0,
       "CombinedDPS": 0.0,
@@ -262,13 +260,9 @@
       "FreezeBuildupAvg": 0.0,
       "FullDPS": 348.43521146556,
       "HitChance": 100.0,
-      "LifeCost": 0.0,
       "LifeLeechGainRate": 0.0,
-      "LifePerSecondCost": 0.0,
       "LifeRegenRecovery": 0.0,
-      "ManaCost": 0.0,
       "ManaLeechGainRate": 0.0,
-      "ManaPerSecondCost": 0.0,
       "ManaUnreserved": 498.0,
       "MinionDPS": 125.65089026374,
       "Speed": 0.0,
@@ -289,6 +283,7 @@
     {
      "skill": "Skeletal Sniper Minion",
      "output": {
+      "ActiveMineLimit": 0.0,
       "AverageDamage": 0.0,
       "AverageHit": 0.0,
       "CombinedDPS": 0.0,
@@ -297,13 +292,9 @@
       "FreezeBuildupAvg": 0.0,
       "FullDPS": 348.43521146556,
       "HitChance": 100.0,
-      "LifeCost": 0.0,
       "LifeLeechGainRate": 0.0,
-      "LifePerSecondCost": 0.0,
       "LifeRegenRecovery": 0.0,
-      "ManaCost": 0.0,
       "ManaLeechGainRate": 0.0,
-      "ManaPerSecondCost": 0.0,
       "ManaUnreserved": 498.0,
       "MinionDPS": 222.78432120182,
       "Speed": 0.0,
@@ -324,6 +315,7 @@
     {
      "skill": "Spectre: Bloodrite Priest",
      "output": {
+      "ActiveMineLimit": 0.0,
       "AverageDamage": 0.0,
       "AverageHit": 0.0,
       "CombinedDPS": 0.0,
@@ -332,13 +324,9 @@
       "FreezeBuildupAvg": 0.0,
       "FullDPS": 348.43521146556,
       "HitChance": 100.0,
-      "LifeCost": 0.0,
       "LifeLeechGainRate": 0.0,
-      "LifePerSecondCost": 0.0,
       "LifeRegenRecovery": 0.0,
-      "ManaCost": 0.0,
       "ManaLeechGainRate": 0.0,
-      "ManaPerSecondCost": 0.0,
       "ManaUnreserved": 498.0,
       "MinionDPS": 39.00541617727,
       "Speed": 1.3411764705882,
@@ -359,6 +347,7 @@
     {
      "skill": "Summon Infernal Hound",
      "output": {
+      "ActiveMineLimit": 0.0,
       "AverageDamage": 0.0,
       "AverageHit": 0.0,
       "CombinedDPS": 0.0,
@@ -367,13 +356,9 @@
       "FreezeBuildupAvg": 0.0,
       "FullDPS": 348.43521146556,
       "HitChance": 100.0,
-      "LifeCost": 0.0,
       "LifeLeechGainRate": 0.0,
-      "LifePerSecondCost": 0.0,
       "LifeRegenRecovery": 0.0,
-      "ManaCost": 0.0,
       "ManaLeechGainRate": 0.0,
-      "ManaPerSecondCost": 0.0,
       "ManaUnreserved": 498.0,
       "MinionDPS": 505.54840443711,
       "Speed": 0.0,
@@ -442,6 +427,7 @@
     {
      "skill": "Spark",
      "output": {
+      "ActiveMineLimit": 0.0,
       "AverageDamage": 566.15,
       "AverageHit": 566.15,
       "ChainMax": 0.0,
@@ -473,6 +459,7 @@
     {
      "skill": "Comet",
      "output": {
+      "ActiveMineLimit": 0.0,
       "AreaOfEffectRadius": 19.0,
       "AreaOfEffectRadiusMetres": 1.9,
       "AverageDamage": 6137.22928,
@@ -501,6 +488,7 @@
     {
      "skill": "Orb of Storms",
      "output": {
+      "ActiveMineLimit": 0.0,
       "AreaOfEffectRadius": 56.0,
       "AreaOfEffectRadiusMetres": 5.6,
       "AverageDamage": 546.0,
@@ -531,6 +519,7 @@
     {
      "skill": "Frost Bomb",
      "output": {
+      "ActiveMineLimit": 0.0,
       "AreaOfEffectRadius": 32.0,
       "AreaOfEffectRadiusMetres": 3.2,
       "AverageDamage": 1217.60834,
@@ -560,6 +549,7 @@
     {
      "skill": "Arctic Armour",
      "output": {
+      "ActiveMineLimit": 0.0,
       "AverageDamage": 851.76468,
       "AverageHit": 851.76468,
       "CombinedDPS": 0.0,
@@ -569,13 +559,9 @@
       "FreezeBuildupAvg": 0.04829621767263,
       "FullDPS": 5619.7681130563,
       "HitChance": 100.0,
-      "LifeCost": 0.0,
       "LifeLeechGainRate": 0.0,
-      "LifePerSecondCost": 0.0,
       "LifeRegenRecovery": 3.7,
-      "ManaCost": 0.0,
       "ManaLeechGainRate": 0.0,
-      "ManaPerSecondCost": 0.0,
       "ManaUnreserved": 560.0,
       "ShockChance": 0.41809971249457,
       "Speed": 0.0,
@@ -587,6 +573,7 @@
     {
      "skill": "Elemental Storm",
      "output": {
+      "ActiveMineLimit": 0.0,
       "AreaOfEffectRadius": 18.0,
       "AreaOfEffectRadiusMetres": 1.8,
       "AverageDamage": 0.0,
@@ -663,6 +650,7 @@
     {
      "skill": "Raise Shield",
      "output": {
+      "ActiveMineLimit": 0.0,
       "AverageDamage": 30.05625,
       "CombinedDPS": 30.05625,
       "CritChance": 5.0,
@@ -689,6 +677,7 @@
     {
      "skill": "Mace Strike",
      "output": {
+      "ActiveMineLimit": 0.0,
       "AverageDamage": 170.53432890645,
       "CombinedDPS": 262.11126352922,
       "CritChance": 5.0,
@@ -717,6 +706,7 @@
     {
      "skill": "War Banner",
      "output": {
+      "ActiveMineLimit": 0.0,
       "AreaOfEffectRadius": 76.0,
       "AreaOfEffectRadiusMetres": 7.6,
       "AverageDamage": 0.0,
@@ -728,13 +718,9 @@
       "FreezeBuildupAvg": 0.0,
       "FullDPS": 0.0,
       "HitChance": 100.0,
-      "LifeCost": 0.0,
       "LifeLeechGainRate": 0.0,
-      "LifePerSecondCost": 0.0,
       "LifeRegenRecovery": 0.0,
-      "ManaCost": 0.0,
       "ManaLeechGainRate": 0.0,
-      "ManaPerSecondCost": 0.0,
       "ManaUnreserved": 454.0,
       "Speed": 2.0,
       "SpiritUnreserved": 36.0,
@@ -745,6 +731,7 @@
     {
      "skill": "Defiance Banner",
      "output": {
+      "ActiveMineLimit": 0.0,
       "AreaOfEffectRadius": 65.0,
       "AreaOfEffectRadiusMetres": 6.5,
       "AverageDamage": 0.0,
@@ -756,13 +743,9 @@
       "FreezeBuildupAvg": 0.0,
       "FullDPS": 0.0,
       "HitChance": 100.0,
-      "LifeCost": 0.0,
       "LifeLeechGainRate": 0.0,
-      "LifePerSecondCost": 0.0,
       "LifeRegenRecovery": 0.0,
-      "ManaCost": 0.0,
       "ManaLeechGainRate": 0.0,
-      "ManaPerSecondCost": 0.0,
       "ManaUnreserved": 454.0,
       "Speed": 2.0,
       "SpiritUnreserved": 36.0,
@@ -773,6 +756,7 @@
     {
      "skill": "Discipline",
      "output": {
+      "ActiveMineLimit": 0.0,
       "AverageDamage": 0.0,
       "AverageHit": 0.0,
       "CombinedDPS": 0.0,
@@ -781,13 +765,9 @@
       "FreezeBuildupAvg": 0.0,
       "FullDPS": 0.0,
       "HitChance": 100.0,
-      "LifeCost": 0.0,
       "LifeLeechGainRate": 0.0,
-      "LifePerSecondCost": 0.0,
       "LifeRegenRecovery": 0.0,
-      "ManaCost": 0.0,
       "ManaLeechGainRate": 0.0,
-      "ManaPerSecondCost": 0.0,
       "ManaUnreserved": 454.0,
       "Speed": 0.0,
       "SpiritUnreserved": 36.0,
@@ -798,6 +778,7 @@
     {
      "skill": "Blasphemy",
      "output": {
+      "ActiveMineLimit": 0.0,
       "AverageDamage": 0.0,
       "AverageHit": 0.0,
       "CombinedDPS": 0.0,
@@ -806,13 +787,9 @@
       "FreezeBuildupAvg": 0.0,
       "FullDPS": 0.0,
       "HitChance": 100.0,
-      "LifeCost": 0.0,
       "LifeLeechGainRate": 0.0,
-      "LifePerSecondCost": 0.0,
       "LifeRegenRecovery": 0.0,
-      "ManaCost": 0.0,
       "ManaLeechGainRate": 0.0,
-      "ManaPerSecondCost": 0.0,
       "ManaUnreserved": 454.0,
       "Speed": 0.0,
       "SpiritUnreserved": 36.0,
@@ -870,6 +847,7 @@
     {
      "skill": "Sword Slash",
      "output": {
+      "ActiveMineLimit": 0.0,
       "AverageDamage": 366.63225600648,
       "CombinedDPS": 1015.4646924817,
       "CritChance": 5.75,
@@ -903,6 +881,7 @@
     {
      "skill": "Parry",
      "output": {
+      "ActiveMineLimit": 0.0,
       "AverageDamage": 76.816584992052,
       "CombinedDPS": 76.816584992052,
       "CritChance": 5.75,
@@ -934,6 +913,7 @@
     {
      "skill": "Mace Strike",
      "output": {
+      "ActiveMineLimit": 0.0,
       "AverageDamage": 741.33066319074,
       "CombinedDPS": 1023.0363152032,
       "CritChance": 5.0,
@@ -962,6 +942,7 @@
     {
      "skill": "Charged Slash",
      "output": {
+      "ActiveMineLimit": 0.0,
       "AverageDamage": 142.11010415278,
       "CombinedDPS": 142.11010415278,
       "CritChance": 5.75,
@@ -993,6 +974,7 @@
     {
      "skill": "Earthquake",
      "output": {
+      "ActiveMineLimit": 0.0,
       "AreaOfEffectRadius": 19.0,
       "AreaOfEffectRadiusMetres": 1.9,
       "AverageDamage": 268.46958692881,
@@ -1023,6 +1005,7 @@
     {
      "skill": "Blades of the Blackguard",
      "output": {
+      "ActiveMineLimit": 0.0,
       "AreaOfEffectRadius": 10.0,
       "AreaOfEffectRadiusMetres": 1.0,
       "AverageDamage": 59.582740711058,

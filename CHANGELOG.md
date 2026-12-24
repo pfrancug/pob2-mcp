@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Checked with Path of Building 0.28.1: the list of what PoB does not count, the reference numbers and the tests. Needs bridge 1.40.
+
+### Fixed
+
+- PoB 0.28 weakens the banners in Enduring Legacy itself; `in_game` no longer weakens them a second time.
+- `in_game` keeps the Spirit cost of banners that are not planted (their quality counts).
+- The Spirit warning for Enduring Legacy gives PoB 0.28's cost: about 30 per banner, where the game took 36 on the character it was checked on.
+- `find_bases`, `find_uniques` and `find_crafting` find all shields for "shield" and quarterstaves for "quarterstaff" again: PoB 0.28 split its shields into four types and quarterstaves from staves.
+- `get_stats` no longer warns about Sword Slash's Sand Disk part, which PoB 0.28 calculates right.
+- `compare_pob_versions` does not call a build changed when a stat that was 0 is now left out.
+
 ## [0.11.0] - 2026-12-24
 
 ### Changed

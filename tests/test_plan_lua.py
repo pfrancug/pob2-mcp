@@ -126,6 +126,14 @@ return table.concat(out, "|") .. "|" .. restored
 """) == "true|2|War Banner,1,false,nil,54,75,1|War Banner,2,true,-52,54,75,1|1"
 
 
+def test_banner_facts_leaves_the_weakness_to_a_pob_that_applies_it():
+    assert _lua(BANNER_SKILLS + """
+legacy.grantedEffect.statSets[1].statMap = { ["enduring_legacy_aura_effect_+%_final"] = {} }
+local r = handlers.banner_facts(req)
+return tostring(r.banners[2].legacy) .. "|" .. r.banners[2].legacy_more
+""") == "true|0"
+
+
 def test_banner_facts_says_so_when_pobs_data_changed():
     out = _lua('LESS = "renamed"\n' + BANNER_SKILLS + """
 local ok, err = pcall(handlers.banner_facts, req)
