@@ -570,6 +570,8 @@ TOOLS: Dict[str, Callable[[Context], Dict[str, Any]]] = {
                                                    {"name": "bare", "remove_item": c.slot}], "verify": 2},
     "compare.diff_builds": lambda c: {"a": c.other},
     "compare.compare_power": lambda c: {"other": c.other, "limit": 30},
+    "optimise.optimize_tree": lambda c: {"metric": "TotalEHP", "respec": 1, "max_path_cost": 3, "candidates": 1},
+    "optimise.party_apply": lambda c: {"support": c.other},
     "compare.compare_builds": lambda c: {"a": c.other},
     "checks.build_warnings": lambda c: {},
     "checks.explain_stat": lambda c: {"stat": "Life"},
