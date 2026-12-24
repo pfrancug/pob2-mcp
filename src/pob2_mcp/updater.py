@@ -267,6 +267,9 @@ def rollback(exe: Path, old: Path) -> None:
 
 def relaunch(exe: Path, from_version: str = __version__) -> subprocess.Popen:
     """Start the new exe's window; it waits for this process to exit first."""
+    from . import background  # a hidden PoB of this process is this exe too and would keep .old in use
+
+    background.close()
     pids = [os.getpid()]
     if getattr(sys, "frozen", False):
         pids.append(os.getppid())  # the onefile launcher, which holds the old exe open
@@ -293,7 +296,8 @@ def _wait_for_pid(pid: int, timeout: float) -> None:
 
 
 def cleanup(exe: Optional[Path] = None) -> int:
-    """Delete old copies left by an update (those still in use stay until next time)."""
+    """Delete old copies left by an update. Those still in use (an MCP server or its hidden PoB may
+    run on for a while) stay until a later start."""
     exe = exe or Path(sys.executable)
     removed = 0
     for path in exe.parent.glob(exe.name + ".old*"):

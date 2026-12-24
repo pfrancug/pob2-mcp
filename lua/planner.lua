@@ -162,7 +162,41 @@ function handlers.planner_list(req)
   return { folder = dir, files = files }
 end
 
-function handlers.planner_export(req)
+-- A hidden copy of PoB writes no files. With `collect` the exporter runs as it is, but what it
+-- writes is kept (as the bytes PoB on screen would leave: text mode ends lines with CR LF) and
+-- goes back in the reply, for pob2-mcp to write.
+local function collecting(run)
+  local written, bytes = {}, {}
+  local open, makeDir = io.open, MakeDir
+  io.open = function(path, mode)
+    if mode and mode:find("^w") then
+      local parts = {}
+      return {
+        write = function(file, ...)
+          for i = 1, select("#", ...) do parts[#parts + 1] = tostring((select(i, ...))) end
+          return file
+        end,
+        close = function()
+          written[path] = table.concat(parts)
+          local out = mode:find("b") and written[path] or written[path]:gsub("\n", "\r\n")
+          bytes[path] = out:gsub(".", function(c) return string.format("%02x", c:byte()) end)
+          return true
+        end,
+      }
+    end
+    local text = written[path]
+    if text then return { read = function() return text end, close = function() return true end } end
+    return open(path, mode)
+  end
+  MakeDir = function() end
+  local ok, result = pcall(run)
+  io.open, MakeDir = open, makeDir
+  if not ok then error(result, 0) end
+  for _, entry in ipairs(result.files) do entry.bytes = bytes[entry.path] end
+  return result
+end
+
+local function export(req)
   local Export = exporter()
   local bm = openBuild()
   local dir = folder(req, Export)
@@ -216,6 +250,11 @@ function handlers.planner_export(req)
     files[#files + 1] = entry
   end
   return { files = files, errors = #errors > 0 and errors or nil }
+end
+
+function handlers.planner_export(req)
+  if req.collect then return collecting(function() return export(req) end) end
+  return export(req)
 end
 
 function handlers.planner_import(req)

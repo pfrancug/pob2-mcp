@@ -14,12 +14,14 @@ from .common import mcp
 
 @mcp.tool()
 def pob_status() -> Dict[str, Any]:
-    """Is PoB running, are our hooks injected, is the bridge answering and switched on?"""
+    """Is PoB running, are our hooks injected, is the bridge answering and switched on?
+    `hidden_pob`: the hidden PoB of this server (running, the build it holds, memory)."""
     def run() -> Dict[str, Any]:
         repaired = control.auto_reinject()
         result = control.status()
         if repaired:
             result["auto_reinjected"] = repaired["message"]
+        result["hidden_pob"] = background.status()  # asks only one that runs; never starts it
         if result["bridge_listening"]:
             try:
                 ping = common._request("ping", timeout=5)
@@ -53,7 +55,7 @@ def _backup_library_file(path: str) -> Optional[str]:
 @mcp.tool()
 def pob_inject() -> Dict[str, Any]:
     """Add or repair the pob2-mcp hooks in PoB's Modules/Main.lua. Takes effect after a PoB restart."""
-    return common._safe(control.inject)
+    return common._safe(_without_hidden, control.inject)
 
 
 @mcp.tool()
@@ -100,10 +102,15 @@ def bridge_switch(on: bool) -> Dict[str, Any]:
 
 @mcp.tool()
 def list_builds(folder: str = "", recursive: bool = True) -> Dict[str, Any]:
-    """Builds and folders in PoB's build folder (paths are relative to it)."""
+    """Builds and folders in PoB's build folder (paths are relative to it). `open` is the file of the
+    build open in PoB; its entry has `open`: true."""
     def run() -> Dict[str, Any]:
         reply = common._request("lib_list", folder=folder, recursive=recursive)
+        root = str(reply.get("root") or "")
+        opened = str(reply.get("open") or "").replace("\\", "/").lower()
         for entry in reply.get("entries", []):
+            if opened and entry.get("kind") == "build" and (root + entry["path"]).replace("\\", "/").lower() == opened:
+                entry["open"] = True
             stamp = entry.pop("modified", None)  # Windows FILETIME (100 ns since 1601)
             if isinstance(stamp, (int, float)) and stamp > 0:
                 entry["modified"] = datetime.fromtimestamp(stamp / 1e7 - 11644473600).isoformat(timespec="seconds")
