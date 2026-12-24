@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 from .. import control, ingame, party
 from ..api import Build
-from . import changes as changes_tools, common
+from . import changes as changes_tools, common, party as party_tools
 from .common import mcp
 
 _OPTION_KEYS = {"in_game", "build", "changes", "support", "note"}
@@ -42,22 +42,31 @@ def _pob_number(xml: str, stat: str, skill: str) -> Any:
     return common._clean(stats[stat])
 
 
-def _option_build(bridge: common.Bridge, option: Dict[str, Any], expected_build: str) -> Dict[str, Any]:
-    """The build an option stands for: its XML and what to call it."""
+def _option_source(bridge: common.Bridge, option: Dict[str, Any], expected_build: str) -> Dict[str, Any]:
+    """What an option starts from, read from PoB on screen: the build's XML and name, and the
+    support build's XML."""
     ref = str(option.get("build") or "open").strip()
     if ref == "open":
         xml = bridge.read(expect=expected_build) if expected_build else bridge.read()
         name = bridge.open_name
     else:
         xml, name = common._library_file(ref), ref
-    out: Dict[str, Any] = {"build": name}
-    changes, support = option.get("changes") or [], str(option.get("support") or "").strip()
+    support = str(option.get("support") or "").strip()
+    return {"xml": xml, "build": name, "changes": option.get("changes") or [], "support": support,
+            "support_xml": common._library_file(support) if support else ""}
+
+
+def _option_build(bridge: common.Bridge, source: Dict[str, Any]) -> Dict[str, Any]:
+    """The build an option stands for: its XML and what to call it."""
+    xml = source["xml"]
+    out: Dict[str, Any] = {"build": source["build"]}
+    changes, support = source["changes"], source["support"]
     if changes or support:
         build = Build.loads(xml)
         if changes:
             out["applied"] = changes_tools._apply_changes(build, changes, bridge)
         if support:
-            reply = bridge.request("party_export", timeout=60, xml=common._library_file(support))
+            reply = bridge.request("party_export", timeout=60, xml=source["support_xml"])
             party.set_imported(build, [s for s in reply.get("sections") or [] if s.get("name") in party.SECTIONS])
             out["support"] = support
         xml = build.to_xml()
@@ -101,7 +110,7 @@ def record_ingame(test: str, options: Dict[str, Dict[str, Any]], stat: str = "",
     belongs to, when it is not the main skill. less_is_better: true for costs and the like.
     Every option of a test uses the same stat and skill.
 
-    PoB calculates each option on a hidden copy: no build is changed. Each option's build
+    PoB calculates each option in a hidden PoB: no build is changed. Each option's build
     is kept with the result, so ingame_results can calculate it again later. If PoB cannot
     calculate an option, nothing is recorded.
     """
@@ -111,23 +120,34 @@ def record_ingame(test: str, options: Dict[str, Dict[str, Any]], stat: str = "",
         if known:
             ingame.check_same(known, stat, skill, less_is_better)
         use = known or {"stat": stat or "CombinedDPS", "skill": skill, "less_is_better": bool(less_is_better)}
-        measured: Dict[str, Dict[str, Any]] = {}
         version = _pob_version()
         with common.Bridge() as bridge:
-            for name, option in wanted.items():
-                try:
-                    measured[str(name).strip()] = {"in_game": option["in_game"], "note": option.get("note") or "",
-                                                   **_option_build(bridge, option, expected_build)}
-                except KeyError as exc:
-                    raise ValueError(f"option {name!r}: a change is missing {exc}") from exc
-        for option in measured.values():
-            option.update(pob=_pob_number(option["xml"], use["stat"], use["skill"]), pob_version=version)
+            sources = {name: _option_source(bridge, option, expected_build) for name, option in wanted.items()}
+
+        def measure() -> Dict[str, Any]:
+            measured: Dict[str, Dict[str, Any]] = {}
+            with common.Bridge() as bridge:
+                for name, option in wanted.items():
+                    try:
+                        measured[str(name).strip()] = {"in_game": option["in_game"], "note": option.get("note") or "",
+                                                       **_option_build(bridge, sources[name])}
+                    except KeyError as exc:
+                        raise ValueError(f"option {name!r}: a change is missing {exc}") from exc
+            for option in measured.values():
+                option.update(pob=_pob_number(option["xml"], use["stat"], use["skill"]), pob_version=version)
+            return {"options": measured}
+
+        refs = [str(option.get("build") or "open").strip() for option in wanted.values()]
+        calculated = party_tools.in_hidden(measure, "" if "open" in refs else refs[0])
+        measured = calculated["options"]
         stored = ingame.store(test, stat=use["stat"], skill=use["skill"], less_is_better=use["less_is_better"],
                               options=measured, note=note)
         out = {"source": "in-game numbers from the player, the rest from Path of Building",
                **ingame.compare(stored["record"])}
         if stored["replaced"]:
             out["replaced"] = stored["replaced"]
+        if calculated.get("slower_because"):
+            out["slower_because"] = calculated["slower_because"]
         return out
     return common._safe(run)
 
@@ -164,18 +184,27 @@ def ingame_results(test: str = "", only_disagreements: bool = False, recalculate
             records = [record]
         else:
             records = ingame.load_all()
-        shown = [ingame.compare(r, tolerance_percent) for r in records] if not recalculate else \
-                [_recalculated(r, tolerance_percent) for r in records]
+        slower = None
+        if recalculate and records:
+            calculated = party_tools.in_hidden(lambda: {"tests": [_recalculate(r) for r in records]})
+            slower = calculated.get("slower_because")
+            shown = [_stored(r, *found, tolerance_percent) for r, found in zip(records, calculated["tests"])]
+        else:
+            shown = [ingame.compare(r, tolerance_percent) for r in records]
         differing = [t for t in shown if t["verdict"] in ("disagree", "pob_sees_no_difference")]
-        return {"source": "in-game numbers from the player, the rest from Path of Building",
-                "recorded": len(shown), "disagreements": [t["test"] for t in differing],
-                "tests": differing if only_disagreements else shown}
+        out = {"source": "in-game numbers from the player, the rest from Path of Building",
+               "recorded": len(shown), "disagreements": [t["test"] for t in differing],
+               "tests": differing if only_disagreements else shown}
+        if slower:
+            out["slower_because"] = slower
+        return out
     return common._safe(run)
 
 
-def _recalculated(record: Dict[str, Any], tolerance: float) -> Dict[str, Any]:
-    """The test after PoB calculated each option's kept build again. An option PoB cannot
-    calculate any more keeps its old number, with the reason."""
+def _recalculate(record: Dict[str, Any]) -> Tuple[Dict[str, Dict[str, Any]], Dict[str, Any]]:
+    """PoB calculates each option's kept build again: what to store per option, and the old
+    number of each that moved. An option PoB cannot calculate any more keeps its old number,
+    with the reason. Nothing is stored here."""
     version = _pob_version()
     fresh: Dict[str, Dict[str, Any]] = {}
     before: Dict[str, Any] = {}
@@ -188,6 +217,12 @@ def _recalculated(record: Dict[str, Any], tolerance: float) -> Dict[str, Any]:
         fresh[name] = {"pob": value, "pob_version": version, "pob_error": ""}
         if value != option.get("pob"):
             before[name] = option.get("pob")
+    return fresh, before
+
+
+def _stored(record: Dict[str, Any], fresh: Dict[str, Dict[str, Any]], before: Dict[str, Any],
+            tolerance: float) -> Dict[str, Any]:
+    """The test with the newly calculated numbers stored."""
     out = ingame.compare(ingame.update_pob(record["test"], fresh), tolerance)
     for row in out["options"]:
         if row["option"] in before:

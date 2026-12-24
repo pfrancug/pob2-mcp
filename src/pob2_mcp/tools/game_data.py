@@ -133,26 +133,36 @@ def find_boss_skills(query: str = "", tier: str = "", limit: int = 10, offset: i
 
 @mcp.tool()
 def find_passives(query: str = "", type: str = "", ascendancy: str = "", unallocated: bool = False,
-                  taken: bool = False, limit: int = 25, offset: int = 0) -> Dict[str, Any]:
+                  taken: bool = False, limit: int = 25, offset: int = 0, build: str = "") -> Dict[str, Any]:
     """Search the passive tree by name or stat text ("life", "projectile speed").
 
     type: "Notable", "Keystone", "Normal" or "Socket"; ascendancy: an ascendancy name.
     With a build open, each result says whether it is allocated and how many points it
-    needs, nearest first. taken=true lists only what the open build has taken (the way to read
+    needs, nearest first. taken=true lists only what the build has taken (the way to read
     its passives with their stats); a pick-one or attribute passive shows the option chosen, with
     the tree's own name in `tree_name`; `weapon_set` is the set it is taken into, and `free` marks
     one that costs no point (quest rewards). offset skips matches, for the next page.
+    build: a path in PoB's build folder to work on instead of the open build (it is not opened on screen).
     """
-    return common._look("look_passives", query=query, type=type or None, ascendancy=ascendancy or None,
+    return common._look("look_passives", build=_saved(build), query=query, type=type or None, ascendancy=ascendancy or None,
                  unallocated=unallocated, taken=taken or None, limit=limit, offset=offset or None)
 
 
 @mcp.tool()
-def passive_path(node: str) -> Dict[str, Any]:
+def passive_path(node: str, build: str = "") -> Dict[str, Any]:
     """The shortest path PoB finds from the open build's tree to a passive (name or id):
     the points needed and every node on the way. Allocate them with edit_build. A quest
-    reward passive stands alone and costs 0 points."""
-    return common._look("look_path", node=node)
+    reward passive stands alone and costs 0 points.
+    build: a path in PoB's build folder to work on instead of the open build (it is not opened on screen).
+    """
+    return common._look("look_path", node=node, build=_saved(build))
+
+
+def _saved(build: str) -> Optional[str]:
+    """A saved build's path for ``common._safe``; None for the open build, which these quick
+    reads ask PoB on screen about."""
+    text = (build or "").strip()
+    return None if text in ("", "open") else text
 
 
 _NODE_COLORS = {"Keystone": "#e8b84a", "Notable": "#5aa9e6"}
@@ -207,7 +217,7 @@ def _xml_escape(text: str) -> str:
 
 @mcp.tool()
 def find_routes(node: str, via: Optional[List[str]] = None, avoid: Optional[List[str]] = None,
-                render: bool = False) -> Dict[str, Any]:
+                render: bool = False, build: str = "") -> Dict[str, Any]:
     """A route from the open build's tree to a passive (name or id) that passes through the
     passives in `via` (in order) and keeps clear of the ones in `avoid`.
 
@@ -216,6 +226,7 @@ def find_routes(node: str, via: Optional[List[str]] = None, avoid: Optional[List
     cost against the plain shortest path. If the avoided passives block every way in it says
     so. render=true also draws the route (green new nodes, red avoided, grey allocated) and
     returns the path of the SVG file. Nothing in the build changes.
+    build: a path in PoB's build folder to work on instead of the open build (it is not opened on screen).
     """
     def run() -> Dict[str, Any]:
         answer = common._request("look_route", node=node, via=list(via or []), avoid=list(avoid or []),
@@ -228,4 +239,4 @@ def find_routes(node: str, via: Optional[List[str]] = None, avoid: Optional[List
             target.write_text(_route_svg(shape), encoding="utf-8")
             answer["render"] = str(target)
         return answer
-    return common._safe(run)
+    return common._safe(run, build=_saved(build))

@@ -325,7 +325,7 @@ def running(installed, tmp_path, monkeypatch):
         return _Result(state["life"])
     monkeypatch.setattr(common, "_request", request)
     monkeypatch.setattr(common, "calculate", calculate)
-    monkeypatch.setattr(versions, "Bridge", NoBridge)
+    monkeypatch.setattr(common, "Bridge", NoBridge)
     return state
 
 
