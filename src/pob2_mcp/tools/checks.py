@@ -45,7 +45,7 @@ def _numbers_with_config(config: Dict[str, Any]) -> Dict[str, Any]:
 
 
 @mcp.tool()
-def build_warnings(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+def build_warnings(config: Optional[Dict[str, Any]] = None, build: str = "") -> Dict[str, Any]:
     """What PoB itself flags about the open build: the lines of its red "Warnings" badge
     (a Strength, Dexterity or Intelligence requirement you do not meet, too many passive
     or ascendancy points, an unreserved Life, Mana or Spirit pool below zero, damage over
@@ -65,6 +65,8 @@ def build_warnings(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
 
     config: Configuration options to check with, for this answer only, e.g. {"bannerPlanted": true};
     PoB then calculates the warnings, resistances and pools on a hidden copy.
+
+    build: a path in PoB's build folder to work on instead of the open build (it is not opened on screen).
     """
     def run() -> Dict[str, Any]:
         answer = common._request("look_warnings")
@@ -107,12 +109,12 @@ def build_warnings(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         answer["attention"] = attention
         answer["source"] = "Path of Building"
         return answer
-    return common._safe(run)
+    return common._safe(run, build=build)
 
 
 @mcp.tool()
 def explain_stat(stat: str = "", skill: str = "", group: int = 0, minion: bool = False, limit: int = 6,
-                 max_rows: int = 40, buff_mode: str = "") -> Dict[str, Any]:
+                 max_rows: int = 40, buff_mode: str = "", build: str = "") -> Dict[str, Any]:
     """How PoB arrived at a number: the rows of PoB's Calcs tab that show the stat, each
     with the value PoB displays there and the breakdown PoB pops up when you hover the
     row: its formula lines (e.g. "5 (base) x 1.18 (increased/reduced) = 5.90%"), its
@@ -144,6 +146,8 @@ def explain_stat(stat: str = "", skill: str = "", group: int = 0, minion: bool =
     four modes. Both are calculated on a hidden copy.
 
     The build is not changed.
+
+    build: a path in PoB's build folder to work on instead of the open build (it is not opened on screen).
     """
     def run() -> Dict[str, Any]:
         extra = {"buff_mode": buff_mode} if buff_mode else {}
@@ -166,7 +170,7 @@ def explain_stat(stat: str = "", skill: str = "", group: int = 0, minion: bool =
         if notes:
             answer["note"] = ". ".join(notes)
         return common._clean(answer)
-    return common._safe(run)
+    return common._safe(run, build=build)
 
 
 #: PoB's own enemy presets of the Configuration tab (the "Is the enemy a Boss?" list)
@@ -184,7 +188,7 @@ _RESISTS = ("FireResist", "ColdResist", "LightningResist", "ChaosResist")
 @mcp.tool()
 def evaluate_scenarios(scenarios: Optional[Dict[str, Dict[str, Any]]] = None,
                        fields: Optional[List[str]] = None,
-    expected_build: str = "") -> Dict[str, Any]:
+                       expected_build: str = "", build: str = "") -> Dict[str, Any]:
     """PoB's numbers for the open build against different enemies, side by side. Each
     scenario is the Configuration options to measure with (checked like set_config);
     the build and its own configuration are not changed.
@@ -198,6 +202,7 @@ def evaluate_scenarios(scenarios: Optional[Dict[str, Dict[str, Any]]] = None,
     strong as in game (`in_game`); `banners` says why. Tell the user both.
 
     expected_build: name or path of the build that must be open; refuses if another one is.
+    build: a path in PoB's build folder to work on instead of the open build (it is not opened on screen).
     """
     def run() -> Dict[str, Any]:
         chosen = scenarios or SCENARIOS
@@ -227,18 +232,21 @@ def evaluate_scenarios(scenarios: Optional[Dict[str, Dict[str, Any]]] = None,
                 row["vs_first"] = {k: {"after": v, "change": v - first[k]} for k, v in row["stats"].items()
                                    if k in first and v != first[k]}
         return {"source": "Path of Building", "scenarios": rows, **({"banners": notes} if notes else {})}
-    return common._safe(run, expected_build=expected_build)
+    return common._safe(run, expected_build=expected_build, build=build)
 
 
 @mcp.tool()
-def audit_config(limit: int = 80) -> Dict[str, Any]:
+def audit_config(limit: int = 80, build: str = "") -> Dict[str, Any]:
     """What the open build's Configuration tab assumes: every option that differs from PoB's
     default (enemy type and level, charges, conditions, ...) with its
     value and default, grouped by section, so a number is not read without knowing what it
     was measured against. `enemy` lists every enemy option with a value PoB applies (level,
     resistances, armour, damage, ...): `filled_in_by_pob` marks the ones PoB fills in itself from
     the enemy type and level, `is_default` those nobody changed. `custom_modifiers` has the
-    typed-in modifiers, with the lines PoB cannot read in `not_read`. The build is not changed."""
+    typed-in modifiers, with the lines PoB cannot read in `not_read`. The build is not changed.
+
+    build: a path in PoB's build folder to work on instead of the open build (it is not opened on screen).
+    """
     def run() -> Dict[str, Any]:
         changed = common._request("look_config", relevant_only=False, changed_only=True, limit=limit)
         enemy = common._request("look_config", relevant_only=False, query="enemy", limit=200)
@@ -265,7 +273,7 @@ def audit_config(limit: int = 80) -> Dict[str, Any]:
         if changed.get("custom_modifiers"):
             answer["custom_modifiers"] = changed["custom_modifiers"]
         return answer
-    return common._safe(run)
+    return common._safe(run, build=build)
 
 
 def _num(value: Any) -> str:
@@ -419,7 +427,7 @@ def _advice_passives(top: int, metric: str, config: Optional[Dict[str, Any]]) ->
 
 @mcp.tool()
 def analyze_build(metric: str = "CombinedDPS", top: int = 3, config: Optional[Dict[str, Any]] = None,
-    expected_build: str = "") -> Dict[str, Any]:
+                  expected_build: str = "", build: str = "") -> Dict[str, Any]:
     """One-call report on the open build, made only of PoB's own numbers (it runs
     build_warnings, fix_gaps, rank_items, rank_allocated and evaluate_scenarios and
     condenses them; nothing is changed or saved):
@@ -448,6 +456,7 @@ def analyze_build(metric: str = "CombinedDPS", top: int = 3, config: Optional[Di
     Apply a fix with edit_build; measure alternatives with compare_options or optimize_build.
 
     expected_build: name or path of the build that must be open; refuses if another one is.
+    build: a path in PoB's build folder to work on instead of the open build (it is not opened on screen).
     """
     def run() -> Dict[str, Any]:
         if top < 1:
@@ -457,7 +466,7 @@ def analyze_build(metric: str = "CombinedDPS", top: int = 3, config: Optional[Di
         failed: Dict[str, str] = {}
         unread: Dict[str, List[str]] = {}
 
-        def part(name: str, call, build) -> None:
+        def part(name: str, call, shown) -> None:
             try:
                 reply = call()
             except Exception as exc:  # noqa: BLE001 - one part failing must not drop the others
@@ -466,10 +475,10 @@ def analyze_build(metric: str = "CombinedDPS", top: int = 3, config: Optional[Di
             if isinstance(reply, dict) and "error" in reply:
                 failed[name] = reply["error"]
                 return
-            answer.update(build(reply))
+            answer.update(shown(reply))
 
         def ranked(kind: str, name: str, key: str) -> Callable[[Dict[str, Any]], Dict[str, Any]]:
-            def build(reply: Dict[str, Any]) -> Dict[str, Any]:
+            def shown(reply: Dict[str, Any]) -> Dict[str, Any]:
                 if reply.get("helps_party"):
                     answer.setdefault("helps_party", {})[kind] = reply["helps_party"]
                 if metric not in reply.get("goals", {metric: 1}):
@@ -480,7 +489,7 @@ def analyze_build(metric: str = "CombinedDPS", top: int = 3, config: Optional[Di
                         row["why"] += "; PoB cannot read these lines of it, so what they do is not in this number"
                         row["not_counted"] = unread[row["slot"]]
                 return {name: reply[key]}
-            return build
+            return shown
 
         def warned(reply: Dict[str, Any]) -> Dict[str, Any]:
             unread.update((i["slot"], i["lines"]) for i in reply.get("unread_item_lines") or [])
@@ -508,4 +517,4 @@ def analyze_build(metric: str = "CombinedDPS", top: int = 3, config: Optional[Di
             answer["could_not_answer"] = failed
         answer["seconds"] = round((datetime.now() - started).total_seconds(), 1)
         return answer
-    return common._safe(run, expected_build=expected_build)
+    return common._safe(run, expected_build=expected_build, build=build)
