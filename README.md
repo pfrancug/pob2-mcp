@@ -7,8 +7,8 @@ Ask in plain words. Get answers in Path of Building's own numbers.
 
 [![Release](https://img.shields.io/github/v/release/pfrancug/pob2-mcp?style=flat-square&color=2ea44f)](https://github.com/pfrancug/pob2-mcp/releases/latest)
 [![Build](https://img.shields.io/github/actions/workflow/status/pfrancug/pob2-mcp/release.yml?style=flat-square&label=build)](https://github.com/pfrancug/pob2-mcp/actions/workflows/release.yml)
-[![PoE: 1.0.1](https://img.shields.io/badge/PoE-1.0.1-a8282a?style=flat-square)](https://pathofexile2.com)
-[![PoB: 0.28.1](https://img.shields.io/badge/PoB-0.28.1-c97a28?style=flat-square)](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2)
+[![PoE 2: 1.0.1](https://img.shields.io/badge/PoE_2-1.0.1-a8282a?style=flat-square)](https://pathofexile2.com)
+[![PoB 2: 0.28.1](https://img.shields.io/badge/PoB_2-0.28.1-c97a28?style=flat-square)](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2)
 [![MCP](https://img.shields.io/badge/MCP-86_tools-8a5cf6?style=flat-square)](docs/tools.md)
 [![Platform: Windows](https://img.shields.io/badge/platform-Windows-0078d4?style=flat-square&logo=windows&logoColor=white)](#quick-start)
 [![Licence: GPL-3.0](https://img.shields.io/badge/licence-GPL--3.0-blue?style=flat-square)](LICENSE)
