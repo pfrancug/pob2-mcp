@@ -65,6 +65,8 @@ class PoBGroup:
     #: why PoB switched the skill off ("Main Hand weapon is not usable with this skill")
     disabled_reason: Optional[str] = None
     in_full_dps: bool = False
+    #: what PoB writes under the skill's numbers ("Triggered: ...", "assuming Self-Cast")
+    notes: List[str] = field(default_factory=list)
 
     @classmethod
     def from_reply(cls, raw: Dict[str, Any]) -> "PoBGroup":
@@ -83,6 +85,7 @@ class PoBGroup:
             error=raw.get("error"),
             disabled_reason=raw.get("disabled_reason"),
             in_full_dps=bool(raw.get("includeInFullDPS")),
+            notes=list(raw.get("notes") or []),
         )
 
     def as_dict(self) -> Dict[str, Any]:
@@ -91,7 +94,7 @@ class PoBGroup:
             "skill_types": self.skill_types, "skill_flags": self.skill_flags, "gems": self.gems,
             "superseded_supports": self.superseded, "output": self.output,
             "minion": self.minion, "minion_output": self.minion_output, "error": self.error,
-            "disabled_reason": self.disabled_reason, "in_full_dps": self.in_full_dps,
+            "disabled_reason": self.disabled_reason, "in_full_dps": self.in_full_dps, "notes": self.notes,
         }
 
 
@@ -111,6 +114,10 @@ class PoBCalc:
     seconds: Optional[float] = None
     #: what PoB flags about the build (`legality`), when asked for
     flags: Optional[Dict[str, Any]] = None
+    #: each skill that reserves Spirit, with PoB's factors (lua/details.lua)
+    spirit: List[Dict[str, Any]] = field(default_factory=list)
+    #: PoB's parts of FullDPS
+    full_dps_skills: List[Dict[str, Any]] = field(default_factory=list)
     source: str = SOURCE_LABEL
 
     def get(self, key: str) -> Optional[float]:
@@ -175,6 +182,8 @@ def calculate(xml: str, *, groups: bool = True, timeout: float = 60.0,
         ascendancy_points_used=reply.get("ascendancy_points_used"),
         seconds=reply.get("seconds"),
         flags=reply.get("flags"),
+        spirit=list(reply.get("spirit") or []),
+        full_dps_skills=list(reply.get("full_dps_skills") or []),
     )
 
 

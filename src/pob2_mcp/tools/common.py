@@ -57,7 +57,7 @@ SIDEBAR = [
 
 SKILL_HEADLINE = ["TotalDPS", "CombinedDPS", "AverageHit", "AverageDamage", "MainHand.AverageHit",
                   "OffHand.AverageHit", "Speed", "CritChance", "CritMultiplier", "HitChance",
-                  "ManaCost", "LifeCost", "Cooldown"]
+                  "ManaCost", "LifeCost", "Cooldown", "ActiveMineLimit"]
 
 #: the minion of a skill (one of them), from PoB's minion sidebar
 MINION_HEADLINE = ["CombinedDPS", "TotalDPS", "TotalDotDPS", "AverageDamage", "Speed", "CritChance",
@@ -150,6 +150,10 @@ def _skills(result: Any, fields: Optional[List[str]] = None) -> List[Dict[str, A
         else:
             entry["stats"] = _pick(group.output, fields or SKILL_HEADLINE)
             entry.update(_gem_facts(group))
+            if not entry["stats"].get("ActiveMineLimit"):
+                entry["stats"].pop("ActiveMineLimit", None)
+            if getattr(group, "notes", None):
+                entry["pob_notes"] = group.notes
             if group.disabled_reason:
                 entry["disabled_reason"] = group.disabled_reason
             minion = getattr(group, "minion_output", None)
@@ -168,6 +172,10 @@ def _calc(xml: str, fields: Optional[List[str]] = None, skills: bool = False) ->
     answer.update(_unknown_stats(result.output, fields))
     if skills:
         answer["skills"] = _skills(result, fields)
+        if getattr(result, "spirit", None):
+            answer["spirit_reserved_by"] = result.spirit
+        if getattr(result, "full_dps_skills", None):
+            answer["full_dps_parts"] = result.full_dps_skills
         answer.update(diagnostics.notes(xml, result))
     return answer
 

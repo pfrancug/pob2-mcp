@@ -32,7 +32,7 @@
 local M = {
   host = "127.0.0.1",
   port = 49571,
-  version = "1.38",
+  version = "1.39",
   clients = {},
   enabled = true,
   projectDir = "",
@@ -588,6 +588,7 @@ local GROUP_KEYS = {
   "LifeLeechGainRate", "ManaCost", "ManaPerSecondCost", "LifeCost", "Cooldown", "Duration",
   "MainHand.AverageHit", "MainHand.Speed", "MainHand.CritChance", "MainHand.Accuracy",
   "OffHand.AverageHit", "OffHand.Speed", "OffHand.CritChance", "OffHand.Accuracy", "MinionDPS",
+  "ActiveMineLimit",
 }
 
 -- A socket group's gems with the level PoB calculates each with, and why one does nothing.
@@ -669,6 +670,7 @@ local function describeGroup(bm, index, group, fields)
     disabled_reason = skill and skill.disableReason or nil,
     superseded_supports = superseded,
     gems = gems,
+    notes = M.shared.details and M.shared.details.skillNotes(env) or nil,
     output = values,
     minion = minion and minion.minionData and minion.minionData.name or nil,
     minion_output = minion and minion.output and numericTable(minion.output) or nil,
@@ -700,6 +702,11 @@ function handlers.calc(req)
     local used, ascUsed = bm.spec:CountAllocNodes()
     result.points_used = used
     result.ascendancy_points_used = ascUsed
+  end
+  -- what reserves Spirit and the parts of Full DPS, read before the groups are recalculated
+  if req.groups ~= false and M.shared.details then
+    result.spirit = M.shared.details.spirit(bm)
+    result.full_dps_skills = M.shared.details.fullDps(bm)
   end
   if req.groups ~= false and bm.skillsTab and bm.skillsTab.socketGroupList then
     local main = bm.mainSocketGroup
@@ -1847,7 +1854,8 @@ end
 -- plans, the gem group limit and party play), which uses the what-if helpers below;
 -- lua/checks.lua says what PoB flags about a hidden build (shared.flags);
 -- lua/skills.lua lists the choices PoB offers for a skill (skill_options, skill_monster);
--- lua/versions.lua compares the data files of two PoB versions (ver_diff).
+-- lua/versions.lua compares the data files of two PoB versions (ver_diff);
+-- lua/details.lua reads what reserves Spirit, Full DPS's parts and skill notes (shared.details).
 M.shared = { session = wiSession, pick = pickFields, restore = restoreVisible, buildMode = buildMode,
              hidden = hiddenBuild, calculator = wiCalculator, gemLevel = wiGemLevel, fullCalc = wiFullCalc,
              points = wiPoints, groupGems = groupGems, jobs = M.jobHandlers, yieldIfDue = function() M.yieldIfDue() end }
@@ -1860,6 +1868,12 @@ do
     else
       errors[#errors + 1] = name .. ": " .. tostring(add)
     end
+  end
+  local loaded, details = pcall(dofile, M.luaDir .. "details.lua")
+  if loaded and type(details) == "table" then
+    M.shared.details = details
+  else
+    errors[#errors + 1] = "details.lua: " .. tostring(details)
   end
   M.lookups = #errors == 0
   M.lookupError = #errors > 0 and table.concat(errors, "; ") or nil
