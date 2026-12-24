@@ -199,3 +199,17 @@ def test_kinds_pob_renamed_are_found_by_the_tag_of_the_base(kind, tag, expected)
     source = LOOKUP.read_text(encoding="utf-8")
     chunk = source[source.index("local KIND_TAGS"):source.index("function handlers.look_uniques")]
     assert _run_lua(chunk + f'return tostring(isKind({{ tags = {{ {tag} = true }} }}, "{kind}"))') == expected
+
+
+def test_a_gem_name_two_gems_share_gives_the_plain_gem():
+    source = LOOKUP.read_text(encoding="utf-8")
+    chunk = source[source.index("local function sortedKeys"):source.index("local function buildMode")]
+    chunk += source[source.index("local function findGem"):source.index("function handlers.look_gems")]
+    out = _run_lua(
+        'local function lower(s) return tostring(s or ""):lower() end\n'
+        'data = { gems = { a = { name = "Spark", id = "a", variantId = "UniqueTriggeredSpark" },\n'
+        '  b = { name = "Spark", id = "b", variantId = "Spark" }, d = { name = "Storm Caster", id = "d", variantId = "StormTwo" },\n'
+        '  c = { name = "Storm Caster", id = "c", variantId = "StormOne" } } }\n' + chunk +
+        'return findGem("spark").id .. findGem("UniqueTriggeredSpark").id .. findGem("Storm Caster").id\n'
+    )
+    assert out == "bac"

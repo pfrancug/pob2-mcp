@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `gem_info` describes the normal gem when PoB has two gems with one name (Spark, Unleash, Parry and others), not one of them at random. Needs bridge 1.41.
+
 ## [0.11.1] - 2026-12-24
 
 ### Changed

@@ -171,9 +171,17 @@ local function findGem(name)
   if type(name) ~= "string" or name == "" then error("give a gem name") end
   if data.gems[name] then return data.gems[name] end
   local want = lower(name)
-  for _, gem in pairs(data.gems) do
-    if lower(gem.name) == want or lower(gem.id) == want or lower(gem.variantId) == want then return gem end
+  -- PoB has gems that share a name ("Spark" is also a skill a unique triggers): the plain gem's
+  -- variantId is its name without spaces, and the first in order otherwise
+  local plain, same = want:gsub("[^%w]", ""), nil
+  for _, key in ipairs(sortedKeys(data.gems)) do
+    local gem = data.gems[key]
+    if lower(gem.id) == want or lower(gem.variantId) == want then return gem end
+    if lower(gem.name) == want and (not same or lower(gem.variantId) == plain and lower(same.variantId) ~= plain) then
+      same = gem
+    end
   end
+  if same then return same end
   local candidates = {}
   for _, gem in pairs(data.gems) do
     if lower(gem.name):find(want, 1, true) then candidates[#candidates + 1] = gem.name end

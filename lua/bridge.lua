@@ -32,7 +32,7 @@
 local M = {
   host = "127.0.0.1",
   port = 49571,
-  version = "1.40",
+  version = "1.41",
   clients = {},
   enabled = true,
   projectDir = "",
