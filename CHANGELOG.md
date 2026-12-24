@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-24
+
 ### Changed
 
 - Checked with Path of Building 0.28.1: the list of what PoB does not count, the reference numbers and the tests. Needs bridge 1.40.
