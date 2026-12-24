@@ -26,6 +26,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from pob2_mcp import background
 from pob2_mcp.live import Bridge, LiveError
 
 __all__ = ["PoBCalc", "PoBGroup", "PoBUnavailable", "PoBCalcError", "calculate", "calculate_file", "SOURCE_LABEL"]
@@ -142,7 +143,8 @@ class PoBCalc:
 
 def calculate(xml: str, *, groups: bool = True, timeout: float = 60.0,
               bridge: Optional[Bridge] = None, fields: Optional[List[str]] = None, flags: bool = False) -> PoBCalc:
-    """Ask the running PoB to calculate ``xml``. Raises PoBUnavailable / PoBCalcError.
+    """Ask the running PoB (inside ``background.hidden`` the hidden one) to calculate ``xml``.
+    Raises PoBUnavailable / PoBCalcError.
 
     ``output`` has every number PoB calculated, each weapon's and the minion's own as
     ``MainHand.*``, ``OffHand.*`` and ``Minion.*``; ``fields`` adds stats to each group's
@@ -153,7 +155,7 @@ def calculate(xml: str, *, groups: bool = True, timeout: float = 60.0,
     own = bridge is None
     try:
         if own:
-            bridge = Bridge(timeout=timeout).connect()
+            bridge = background.current(timeout) or Bridge(timeout=timeout).connect()
         reply = bridge.request("calc", timeout=timeout, xml=xml, groups=groups,
                                **({"fields": list(fields)} if fields else {}), **({"flags": True} if flags else {}))
     except LiveError as exc:

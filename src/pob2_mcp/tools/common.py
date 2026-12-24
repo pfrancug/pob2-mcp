@@ -5,14 +5,14 @@ from __future__ import annotations
 
 import difflib
 import math
-from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from mcp.server.mcpserver import MCPServer
 
-from .. import banners, control, diagnostics, item_labels, prompts
+from .. import background, banners, control, diagnostics, item_labels, prompts
 from ..exceptions import PoB2Error
-from ..live import Bridge, BridgeCommandError, LiveError, NoBuildOpenError, expecting
+from ..live import Bridge as LiveBridge
+from ..live import BridgeCommandError, LiveError, NoBuildOpenError, expecting
 from ..pob_calc import PoBCalcError, PoBUnavailable, calculate
 from ..pob_whatif import WhatIf  # noqa: F401 - the tool modules use common.WhatIf
 
@@ -75,6 +75,20 @@ def _clean(value: Any) -> Any:
     if isinstance(value, list):
         return [_clean(v) for v in value]
     return value
+
+
+def Bridge(*args: Any, **kwargs: Any) -> LiveBridge:  # noqa: N802 - used like the class it stands for
+    """The bridge a tool's body uses: to the hidden PoB inside ``background.hidden`` (a body run
+    with ``_safe(..., build=...)``), else to PoB on screen. ``LiveBridge`` always reaches the
+    one on screen."""
+    return background.current(kwargs.get("timeout")) or LiveBridge(*args, **kwargs)
+
+
+def live_request(command: str, timeout: float = 20.0, **params: Any) -> Dict[str, Any]:
+    """``_request`` that always reaches PoB on screen."""
+    with LiveBridge(timeout=timeout) as bridge:
+        reply = bridge.request(command, timeout=timeout, **params)
+    return {k: v for k, v in reply.items() if k not in ("id", "ok")}
 
 
 def _request(command: str, timeout: float = 20.0, **params: Any) -> Dict[str, Any]:
@@ -227,12 +241,7 @@ def _expect(expected_build: str) -> Dict[str, str]:
 def _library_file(path: str) -> str:
     """XML of a saved build, by its path inside PoB's build folder (read-only)."""
     root = _request("lib_list", recursive=False)["root"]
-    rel = path.replace("\\", "/").lstrip("/")
-    if ".." in rel:
-        raise ValueError("path must stay inside PoB's build folder")
-    if not rel.lower().endswith(".xml"):
-        rel += ".xml"
-    return (Path(root) / rel).read_text(encoding="utf-8")
+    return background.saved_file(root, path).read_text(encoding="utf-8")
 
 
 def _item_text(text: str) -> str:
@@ -274,10 +283,15 @@ def _delta(before: Dict[str, Any], after: Dict[str, Any], fields: Optional[List[
     return out
 
 
-def _safe(fn, *args: Any, expected_build: str = "", **kwargs: Any) -> Dict[str, Any]:
+def _safe(fn, *args: Any, expected_build: str = "", build: Optional[str] = None, **kwargs: Any) -> Dict[str, Any]:
     """Run a tool's body. With `expected_build`, every read of the open build in it is refused
-    unless that build (name or path) is the open one."""
+    unless that build (name or path) is the open one. With `build` ("" or "open": a copy of the
+    open build; else a path in PoB's build folder) the body works in the hidden PoB (see
+    background.py), where that build is the open one, and the answer names it; None leaves the
+    body where it is: on the outer tool's build, else in PoB on screen."""
     try:
+        if build is not None:
+            return _clean(background.run(lambda: fn(*args, **kwargs), build, expected_build))
         with expecting(expected_build):
             return _clean(fn(*args, **kwargs))
     except BridgeCommandError as exc:
@@ -305,7 +319,8 @@ def _guard() -> None:
                            "up; call pob_inject, then pob_restart. Nothing was changed")
     on_disk = control.bridge_file_version()
     if on_disk and control.port_open():
-        running = _request("ping", timeout=5).get("bridge")
+        ping = _request if background.current() is None else live_request  # edits are about PoB on screen
+        running = ping("ping", timeout=5).get("bridge")
         if running and running != on_disk:
             raise RuntimeError(f"PoB runs an older bridge ({running}, installed {on_disk}); call pob_restart "
                                "first. Nothing was changed")

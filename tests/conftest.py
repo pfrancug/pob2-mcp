@@ -82,3 +82,99 @@ def multi_build():
     import pob2_mcp
 
     return pob2_mcp.Build.load(FIXTURES / "multi-set.xml")
+
+
+class HiddenPob:
+    """Stand-ins for PoB on screen and for its hidden copy (background.py). `on_screen` and
+    `in_hidden` list the commands each was asked; `answers[command]`, a dict or a function of
+    the request, is what both answer to one more command. `(PoB, build)` of a request is in
+    its answer as `by` and `about`."""
+
+    def __init__(self, folder: Path) -> None:
+        self.folder = folder
+        self.on_screen: list[str] = []
+        self.in_hidden: list[str] = []
+        self.answers: dict = {}
+        self.xml, self.name = "<PathOfBuilding2>open</PathOfBuilding2>", "Open"
+        self.file: str | None = str(folder / "Open.xml")
+        self.version, self.options = "0.28.1", "main.defaultGemQuality = 0"
+        self.worker_version: str | None = None  # None: the running one
+        self.no_start: str | None = None
+        self.dies_at: str | None = None  # the hidden PoB stops when asked this
+        self.workers: list = []
+
+    def answer(self, by: str, about: str, command: str, params: dict) -> dict:
+        found = self.answers.get(command)
+        found = found(params) if callable(found) else found
+        return {"ok": True, "by": by, "about": about, **(found or {})}
+
+
+@pytest.fixture
+def hidden_pob(monkeypatch, tmp_path):
+    """The hidden PoB switched on, with stand-ins (see ``HiddenPob``)."""
+    from pob2_mcp import background, engine, live, pob_calc, pob_whatif
+    from pob2_mcp.tools import common
+
+    pob = HiddenPob(tmp_path)
+
+    class Screen(live.Bridge):
+        def connect(self):
+            return self
+
+        def request(self, command, *, timeout=None, **params):
+            pob.on_screen.append(command)
+            expect = params.get("expect")
+            if expect and expect not in (pob.name, pob.file):
+                raise live.BridgeCommandError(f'the open build is "{pob.name}", not "{expect}"')
+            if command == "read":
+                return {"ok": True, "xml": pob.xml, "name": pob.name, "file": pob.file, "open_id": 1}
+            if command == "lib_list":
+                return {"ok": True, "root": str(pob.folder)}
+            if command == "eval":
+                return {"ok": True, "result": pob.version if params["code"] == engine._VERSION else pob.options}
+            return pob.answer("screen", pob.name, command, params)
+
+    class Worker(live.Bridge):
+        def __init__(self, _pob_dir):
+            super().__init__(frame_pump=False)
+            self._sock, self.build = type("Sock", (), {"close": lambda _self: None})(), None
+            self.loaded: list[str] = []
+            pob.workers.append(self)
+
+        def wait_ready(self, _seconds):
+            if pob.no_start:
+                raise live.LiveError(pob.no_start)
+
+        def request(self, command, *, timeout=None, **params):
+            if self._sock is None:
+                raise live.LiveError("a hidden copy of Path of Building stopped")
+            if command == pob.dies_at:
+                self.close()
+                raise live.BridgeClosedError(f"PoB closed the connection while handling '{command}'.\n  hint: retry")
+            if command == "eval":
+                return {"ok": True, "result": 321 if params["code"] == background._MEMORY
+                        else pob.worker_version or pob.version}
+            if command == "ping":
+                return {"ok": True}
+            pob.in_hidden.append(command)
+            if command == "worker_load":
+                self.build = None
+                if "broken" in params["xml"]:
+                    raise live.BridgeCommandError("PoB cannot load this build")
+                self.build = params
+                self.loaded.append(params["name"])
+                return {"ok": True, "name": params["name"], "open_id": len(self.loaded)}
+            if command == "read":
+                return {"ok": True, "xml": self.build["xml"], "name": self.build["name"],
+                        "file": self.build["file"], "open_id": len(self.loaded)}
+            return pob.answer("hidden", self.build["name"], command, params)
+
+    monkeypatch.setenv("POB2_MCP_WORKERS", "2")
+    monkeypatch.setattr(engine, "Worker", Worker)
+    monkeypatch.setattr(background, "_failed", None)
+    monkeypatch.setattr(common, "LiveBridge", Screen)
+    for module in (background, pob_calc, pob_whatif):
+        monkeypatch.setattr(module, "Bridge", Screen)
+    background.close()
+    yield pob
+    background.close()
