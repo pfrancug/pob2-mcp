@@ -11,6 +11,7 @@ from pob2_mcp import server
 from pob2_mcp.tools import (
     build as build_tools,
     changes as changes_tools,
+    character as character_tools,
     checks as checks_tools,
     common,
     compare as compare_tools,
@@ -108,9 +109,9 @@ def test_rate_limit_wait_reads_pobs_message(monkeypatch):
 
     slept = []
     monkeypatch.setattr(time, "sleep", lambda s: slept.append(s))
-    assert build_tools._wait_out_rate_limit({"status": "Requests are being sent too fast, try again in 5 seconds."})
+    assert character_tools._wait_out_rate_limit({"status": "Requests are being sent too fast, try again in 5 seconds."})
     assert slept == [6]
-    assert not build_tools._wait_out_rate_limit({"status": "Character list successfully retrieved."})
+    assert not character_tools._wait_out_rate_limit({"status": "Character list successfully retrieved."})
 
 
 def _fake_import_tab(monkeypatch, renews):
@@ -131,13 +132,13 @@ def _fake_import_tab(monkeypatch, renews):
 
 def test_a_login_that_ran_out_is_renewed_or_asked_for_again(monkeypatch):
     _fake_import_tab(monkeypatch, renews=True)
-    assert build_tools.list_characters()["characters"] == [{"name": "A"}]
+    assert character_tools.list_characters()["characters"] == [{"name": "A"}]
     _fake_import_tab(monkeypatch, renews=False)
-    assert "has run out" in build_tools.list_characters()["error"]
+    assert "has run out" in character_tools.list_characters()["error"]
     asked = _fake_import_tab(monkeypatch, renews=False)
-    assert build_tools.character_login()["started"] and asked.count("char_login") == 2
+    assert character_tools.character_login()["started"] and asked.count("char_login") == 2
     _fake_import_tab(monkeypatch, renews=True)
-    assert build_tools.character_login() == {"logged_in": True}
+    assert character_tools.character_login() == {"logged_in": True}
 
 
 def test_character_tools_are_registered():
