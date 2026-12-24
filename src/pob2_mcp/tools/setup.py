@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-from .. import control
+from .. import background, control
 from ..live import LiveError, backup_build_file
 from . import common
 from .common import mcp
@@ -68,16 +68,22 @@ def pob_start() -> Dict[str, Any]:
     return common._safe(control.start)
 
 
+def _without_hidden(action: Any, **kwargs: Any) -> Any:
+    """End the hidden PoB first: it keeps PoB's DLL open, which could get in the way of a PoB update."""
+    background.close()
+    return action(**kwargs)
+
+
 @mcp.tool()
 def pob_stop(force: bool = False) -> Dict[str, Any]:
     """Close Path of Building. PoB asks about unsaved work; force=true kills it (unsaved work is lost)."""
-    return common._safe(control.stop, force=force)
+    return common._safe(_without_hidden, control.stop, force=force)
 
 
 @mcp.tool()
 def pob_restart(force: bool = False) -> Dict[str, Any]:
     """Close and start Path of Building again (needed after pob_inject / pob_detach)."""
-    return common._safe(control.restart, force=force)
+    return common._safe(_without_hidden, control.restart, force=force)
 
 
 @mcp.tool()

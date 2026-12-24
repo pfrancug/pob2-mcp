@@ -21,6 +21,8 @@ estimate one. If PoB is not reachable, call pob_status, then pob_inject / pob_st
 advises. Edits go to the build open in PoB at that moment: pass expected_build (name or
 path) when you know which it must be. They are not written to disk until save_build or
 save_build_as. Deleting builds or folders needs confirm=true: ask the user first.
+Rankings, comparisons and checks run in a hidden PoB; pass a saved build's path as build
+instead of opening it. Use open_build only to show a build or edit it.
 """ + prompts.TOOL_GUIDE
 
 mcp = MCPServer(name="pob2-mcp", instructions=INSTRUCTIONS)

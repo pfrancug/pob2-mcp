@@ -22,6 +22,19 @@ The tools that measure the open build take it too, and refuse the same way: the 
 `evaluate_many`, the `compare_*` tools and `diff_builds`, `solve_for`, `fix_gaps`,
 `leveling_plan`, `evaluate_scenarios` and `analyze_build`.
 
+## In the background
+
+The rankings, comparisons (not `compare_sets` yet), checks and solvers work in a hidden copy of PoB, so you can go on using
+the PoB on your screen while they run. They start with a copy of the open build, unsaved changes
+included. With `build="guides/Ice Shot"` (a path in PoB's build folder) they work on that saved build
+instead, without opening it; `compare_builds` and `diff_builds` take such paths as `a` and `b`. The
+answer's `build` names the build it is about.
+
+The hidden copy starts at the first check (about 5 seconds), stays for 15 minutes after the last one
+and needs up to about 800 MB of memory. PoB must be open. When the hidden copy cannot be used, your PoB
+does the work as before and the answer says why (`slower_because`). The optimisers' searches use hidden copies
+of their own. Edits, saves, imports and the other tools use the PoB on your screen.
+
 ## Prompts (ready-made workflows)
 
 Your client lists these; pick one and the assistant follows the steps with the tools above.

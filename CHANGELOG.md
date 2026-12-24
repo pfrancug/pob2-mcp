@@ -7,9 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-24
+
 ### Changed
 
-- Rankings (`rank_*`), comparisons (`compare_*`, `diff_builds`, `evaluate_many`), checks (`analyze_build`, `build_warnings`, `explain_stat`, `evaluate_scenarios`, `audit_config`) and solvers (`fix_gaps`, `solve_for`) work in one hidden copy of PoB that stays running. PoB on screen only gives a copy of the open build, so you can go on using it. The hidden copy closes after 15 idle minutes; when it cannot be used, PoB on screen does the work as before (`slower_because`).
+- Rankings (`rank_*`), comparisons (`compare_changes`, `compare_options`, `compare_builds`, `compare_power`, `diff_builds`, `evaluate_many`), checks (`analyze_build`, `build_warnings`, `explain_stat`, `evaluate_scenarios`, `audit_config`) and solvers (`fix_gaps`, `solve_for`) work in one hidden copy of PoB that stays running. PoB on screen only gives a copy of the open build, so you can go on using it. The hidden copy closes after 15 idle minutes; when it cannot be used, PoB on screen does the work as before (`slower_because`).
 - These tools take `build`, a path in PoB's build folder, to work on a saved build without opening it. `compare_builds` and `diff_builds` no longer need the open build when neither side is "open".
 
 ### Fixed
@@ -273,7 +275,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Version guard and automatic re-injection after a Path of Building update.
 - Release workflow building a standalone Windows executable.
 
-[Unreleased]: https://github.com/pfrancug/pob2-mcp/compare/v0.11.1...HEAD
+[Unreleased]: https://github.com/pfrancug/pob2-mcp/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/pfrancug/pob2-mcp/compare/v0.11.1...v0.12.0
 [0.11.1]: https://github.com/pfrancug/pob2-mcp/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/pfrancug/pob2-mcp/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/pfrancug/pob2-mcp/compare/v0.9.0...v0.10.0

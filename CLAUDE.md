@@ -161,6 +161,12 @@ Targets Path of Building for Path of Exile 2 ("Path of Building 2", 0.27+, check
     first session must equal the running PoB's (`_same`), else, or when workers fail, the search runs in the running PoB
     (`slower_because`). Workers never read `Settings.xml` (sign-in data): options that change numbers come from the
     running PoB (`_OPTIONS`); add one there when PoB gets a new one. `tests/conftest.py` sets `POB2_MCP_WORKERS=0`.
+  * `background.py`: tool calls in one hidden PoB (an `engine.Worker`) that stays open for 15 idle minutes. A tool passes
+    `build` to `common._safe` ("": a snapshot of the open build, else a path in the build folder); inside,
+    `common.Bridge`, `_request`, `calculate` and `WhatIf` reach the hidden PoB, and `LiveSession`, `common.LiveBridge`,
+    `lib_*`, `code_*` and `char_*` always PoB on screen. `headless.lua`'s `worker_load` makes the build the worker's own
+    open one. When the worker dies the body runs again on screen, so it must have no side effects.
+    `tests/live/background.py` (`--tools all`) compares the answers of both; run it after a change to either.
   * `diagnostics.py`: text notes, never numbers. `EFFECTS` is the table of what PoB does not
     count, each row with its source, checked with PoB `CHECKED_WITH`: re-check it after a PoB
     update. `notes(xml, result)` gives a tool's `not_modelled` and `damage_notes` (`get_stats`
