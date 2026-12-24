@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `get_stats` and `analyze_build` warn when a skill is at the one gem level where PoB 0.27's data gets the attack damage of one of its parts wrong (11 skills, among them Whirling Slash at level 7).
+
 ## [0.9.0] - 2026-12-24
 
 ### Added

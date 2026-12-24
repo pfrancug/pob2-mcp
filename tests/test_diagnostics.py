@@ -45,6 +45,16 @@ def _calc(*groups, main=1, full=0.0):
 
 # --- what PoB leaves out
 
+def test_a_stat_set_gap_is_named_only_at_its_gem_level():
+    def rows(**gem):
+        result = _calc(_group(skill="Whirling Slash", gems=[{"name": "Whirling Slash", **gem}]))
+        return diagnostics._stat_set_rows(result)
+
+    assert "115%" in rows(level=7)[0]["pob"]
+    assert rows(level=6) == []
+    assert rows(level=6, effective_level=7)
+    assert rows(level=7, effective_level=8) == []
+
 @pytest.mark.parametrize("gem", [g for e in diagnostics.EFFECTS for g in e.gems])
 def test_a_gem_pob_does_not_count_is_named_with_its_group_and_source(gem):
     assert gem not in _rows(_xml())

@@ -77,6 +77,25 @@ EFFECTS: Tuple[Effect, ...] = (
 )
 
 
+#: skills whose other part PoB gets at the wrong attack damage at one gem level: PoB's data
+#: leaves the multiplier out of that level where it is 100%, so the first part's stays
+#: (CalcActiveSkill.lua lays a stat set's level over the gem's). Skill: (part, gem level,
+#: percent PoB uses). Checked over data.skills of CHECKED_WITH.
+STAT_SET_GAPS: Dict[str, Tuple[str, int, int]] = {
+    "Arctic Cyclone": ("Blood-Enhanced", 5, 26),
+    "Blood Hunt": ("Explosion", 1, 50),
+    "Cyclone": ("Blood-Enhanced", 5, 26),
+    "Oil Barrage": ("Empowered", 1, 90),
+    "Primal Strikes": ("Final Strike", 1, 80),
+    "Rapid Assault": ("Final Strike", 1, 25),
+    "Shield Charge": ("Collision", 5, 43),
+    "Sword Slash": ("Sand Disk", 25, 398),
+    "Viper's Bite": ("Serpent", 5, 142),
+    "Whirling Slash": ("Whirlwind", 7, 115),
+    "Whirlwind Lance": ("Whirlwind", 7, 180),
+}
+
+
 # --- reading a build -------------------------------------------------------------------
 
 _TAGS = re.compile(r"\{(\w+):([^}]*)\}")
@@ -382,6 +401,24 @@ def explain_damage(result: PoBCalc) -> List[str]:
     return out
 
 
+def _stat_set_rows(result: PoBCalc) -> List[Dict[str, str]]:
+    """The groups with a skill at the one gem level where PoB's data is wrong for one of its parts."""
+    rows = []
+    for group in result.groups:
+        for gem in group.gems:
+            gap = STAT_SET_GAPS.get(gem.get("name"))
+            if not gap or not group.enabled or (gem.get("effective_level") or gem.get("level")) != gap[1]:
+                continue
+            part, level, used = gap
+            rows.append({"effect": f"{gem['name']}: {part}", "where": f"{gem['name']} in group {group.index}",
+                         "pob": f"At gem level {level}, PoB calculates the {part} part with {used}% attack damage, "
+                                "the first part's, where it is 100%. Its numbers for that part are wrong; the "
+                                "other parts and levels are not affected.",
+                         "source": "the skill's data: this level has no multiplier for that part, the levels "
+                                   "around it go through 100%"})
+    return rows
+
+
 def notes(build: Union[Build, str], result: Optional[PoBCalc] = None, *, party: bool = False) -> Dict[str, Any]:
     """What a tool adds to its answer: ``not_modelled`` and ``damage_notes``, each only when
     there is something to say. Never raises: a note that cannot be made must not cost the
@@ -389,6 +426,7 @@ def notes(build: Union[Build, str], result: Optional[PoBCalc] = None, *, party: 
     out: Dict[str, Any] = {}
     try:
         rows = not_modelled(build, party=party, main_group=result.main_group if result else None)
+        rows += _stat_set_rows(result) if result else []
         if rows:
             out["not_modelled"] = rows
         damage = explain_damage(result) if result else []
