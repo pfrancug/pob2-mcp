@@ -276,7 +276,7 @@ end
 -- then go to a copy that is no build of the user's.
 local HIDDEN_NAMES = {}
 for _, prefix in ipairs({ "pob2-mcp-", "poblink-" }) do
-  for _, kind in ipairs({ "calc", "whatif", "check", "level", "party", "explain" }) do HIDDEN_NAMES[prefix .. kind] = true end
+  for _, kind in ipairs({ "calc", "whatif", "check", "level", "party", "explain", "banners" }) do HIDDEN_NAMES[prefix .. kind] = true end
 end
 
 local function hiddenCopyOpen()
@@ -1729,6 +1729,22 @@ local function guardUnsaved(req)
   end
 end
 
+-- The class and level a build file records, from the <Build> line at its top
+local function buildFacts(path, entry)
+  local file = io.open(path, "r")
+  if not file then return entry end
+  local head = file:read(2000) or ""
+  file:close()
+  local line = head:match("<Build%s[^>]*>")
+  if line then
+    entry.level = tonumber(line:match('%slevel="(%d+)"'))
+    local class, ascendancy = line:match('%sclassName="([^"]*)"'), line:match('%sascendClassName="([^"]*)"')
+    entry.class = class ~= "" and class or nil
+    entry.ascendancy = ascendancy ~= "" and ascendancy ~= "None" and ascendancy or nil
+  end
+  return entry
+end
+
 function handlers.lib_list(req)
   local root, start = libPath(req.folder, true)
   local out = {}
@@ -1736,8 +1752,8 @@ function handlers.lib_list(req)
     local handle = NewFileSearch(root .. sub .. "*.xml")
     while handle do
       local name = handle:GetFileName()
-      out[#out + 1] = { kind = "build", name = name:gsub("%.xml$", ""), path = start .. sub .. name,
-        modified = handle:GetFileModifiedTime() }
+      out[#out + 1] = buildFacts(root .. sub .. name, { kind = "build", name = (name:gsub("%.xml$", "")),
+        path = start .. sub .. name, modified = handle:GetFileModifiedTime() })
       if not handle:NextFile() then break end
     end
     local folders = {}

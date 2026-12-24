@@ -232,6 +232,14 @@ function handlers.look_gem(req)
                       int = calcLib.getGemStatRequirement(needed, gem.reqInt, supp) }
     end
     at.stats = statLines(effect, level, quality)
+    -- what the gem's other skills do, at the same gem level
+    for _, other in ipairs(gem.additionalGrantedEffects or {}) do
+      if type(other) == "table" and other.name and other.levels then
+        at.also_grants = at.also_grants or {}
+        at.also_grants[#at.also_grants + 1] = { name = other.name, description = other.description,
+          stats = statLines(other, other.levels[level] and level or 1, quality) }
+      end
+    end
     info.at_level = at
   end
   return { gem = info }

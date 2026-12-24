@@ -41,7 +41,8 @@ def get_build(stored_items: bool = False) -> Dict[str, Any]:
             if item is not None:
                 items[slot] = _item_name(item)
         out = {"info": info.raw, "skills": live_gems.read_skill_groups(build),
-               "items": items, "passive_nodes": len(build.tree.nodes())}
+               "items": items, "passive_nodes": len(build.tree.nodes()),
+               "weapon_set": build.items.active_weapon_set()}
         idle = sorted(set(build.items.jewel_sockets()) - set(items))
         if idle:
             out["jewels_in_sockets_not_taken"] = {
@@ -205,6 +206,7 @@ def edit_build(changes: List[Dict[str, Any]], save: bool = False, expected_build
           be switched off
       {"type": "main_group", "group": 2}
     Groups and indexes are 1-based (see get_build). save=true also writes the file.
+    The open build must have a file: save a new one first with save_build_as.
     expected_build: name or path of the build that must be open; refuses if another one is.
     The answer's `build` names the build that was changed.
     """
@@ -559,6 +561,8 @@ def list_config(query: str = "", relevant_only: bool = True, changed_only: bool 
 
 
 def _config_value(option: Dict[str, Any], value: Any) -> Any:
+    if value is None:
+        return None
     kind = option.get("type")
     if kind == "check":
         if isinstance(value, str):
@@ -583,7 +587,8 @@ def set_config(settings: Dict[str, Any], save: bool = False, expected_build: str
     """Change Configuration options of the open build, e.g.
     {"enemyIsBoss": "Uber", "conditionMoving": true, "conditionFullLife": true}.
 
-    Keys are vars from list_config; list options take their value or label. Returns
+    Keys are vars from list_config; list options take their value or label, and null sets
+    an option back to PoB's own value. Returns
     PoB's numbers before and after. Not written to disk unless save=true.
     expected_build: name or path of the build that must be open; refuses if another one is.
     """

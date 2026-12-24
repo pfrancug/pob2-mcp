@@ -451,6 +451,12 @@ class ItemsHandle(_Handle):
         out.update(self.jewel_sockets(taken_only=True))
         return out
 
+    def active_weapon_set(self) -> int:
+        """The number of the weapon set PoB shows for the active item set."""
+        item_set = self._active_set_element()
+        number = item_set.get("weaponSet") or ""
+        return int(number) if number.isdigit() else 2 if item_set.get("useSecondWeaponSet") == "true" else 1
+
     def stored(self) -> List[Dict[str, Any]]:
         """Items the build keeps but does not wear now: ``id``, the item, and ``in_item_sets``
         (item set name -> slot) for those another item set wears."""

@@ -346,6 +346,12 @@ def set_config(build: Build, name: str, value: Any) -> Dict[str, Any]:
         raise EditError("config name must not be empty")
     config_set = active_config_set(build)
     element = _find_input(config_set, name)
+    if value is None:  # back to PoB's own value
+        old = _typed_input(element)
+        if element is not None:
+            config_set.remove(element)
+            _touch(build)
+        return {"field": f"config.{name}", "old": old, "new": None}
     if element is None:
         element = append_child(config_set, etree.Element("Input"))
         element.set("name", name)

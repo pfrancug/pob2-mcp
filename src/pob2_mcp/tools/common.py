@@ -172,12 +172,21 @@ def _skills(result: Any, fields: Optional[List[str]] = None) -> List[Dict[str, A
     return out
 
 
+#: what a stat that is not a plain amount is measured in
+UNITS = {"CritMultiplier": "times a normal hit (2 is 200% damage)",
+         "MovementSpeedMod": "times base movement speed (1.2 is 20% faster)",
+         "EffectiveMovementSpeedMod": "times base movement speed (1.2 is 20% faster)"}
+
+
 def _calc(xml: str, fields: Optional[List[str]] = None, skills: bool = False) -> Dict[str, Any]:
     wanted = [f for f in fields or [] if not f.endswith("*")] if skills else []
     result = calculate(xml, groups=skills, **({"fields": wanted} if wanted else {}))
     answer = {"stats": _pick(result.output, fields), "level": result.level, "class": result.class_name,
               "ascendancy": result.ascendancy, "main_skill_group": result.main_group}
     answer.update(_unknown_stats(result.output, fields))
+    units = {key: UNITS[key] for key in UNITS if key in answer["stats"]}
+    if units:
+        answer["units"] = units
     if skills:
         answer["skills"] = _skills(result, fields)
         if getattr(result, "spirit", None):

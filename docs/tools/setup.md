@@ -25,7 +25,7 @@ its own build list does.
 
 | Tool | Does |
 |---|---|
-| `list_builds(folder="", recursive=true)` | Builds and folders with modification times, and which file is open. |
+| `list_builds(folder="", recursive=true)` | Builds and folders with modification times, each build's level, class and ascendancy, and which file is open. |
 | `open_build(path, discard_unsaved=false)` | Opens a saved build and answers once it is open, with its name, file, level and class. An error means it did not open (PoB's reason is given), so later edits have no build to go to. Refuses when the open build has unsaved changes. |
 | `new_build(name, xml="", discard_unsaved=false)` | Opens a new empty build, or one from build XML, and answers once it is open. Unsaved until `save_build_as`. |
 | `save_build_as(path, overwrite=false, expected_build="")` | Saves the open build under a new path; creates folders; refuses to overwrite another build unless `overwrite=true`, which copies the old file to the backups first. |

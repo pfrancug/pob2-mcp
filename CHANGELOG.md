@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `list_builds` gives each build's level and class, `get_build` the weapon set in use, `gem_info` a gem's other skills, and `get_stats` the units of multipliers.
+- `set_config` can set an option back to PoB's own value (`null`), `edit_build` says it needs a saved build, and PoB's banner copy is on the list of hidden copies an edit refuses.
 - `get_stats` and `analyze_build` warn when a skill is at the one gem level where PoB 0.27's data gets the attack damage of one of its parts wrong (11 skills, among them Whirling Slash at level 7).
 
 ## [0.9.0] - 2026-12-24
