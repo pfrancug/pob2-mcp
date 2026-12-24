@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from typing import Any, Iterable, Mapping, Sequence
 
+from pob2_mcp import background
 from pob2_mcp.live import Bridge, BridgeCommandError, LiveError
 from pob2_mcp.pob_calc import PoBCalcError, PoBUnavailable, numbers
 
@@ -40,7 +41,7 @@ class WhatIf:
         self.fields = list(fields) if fields else None
         self._own = bridge is None
         try:
-            self.bridge = bridge or Bridge(timeout=timeout).connect()
+            self.bridge = bridge or background.current(timeout) or Bridge(timeout=timeout).connect()
         except LiveError as exc:
             raise PoBUnavailable(f"Path of Building could not be reached: {exc}") from exc
         self.config = dict(config) if config else None
