@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Minions of every skill group show poison, bleed and ignite damage and take `Minion.*` fields; a minion skill's stat set can be read (`skill_options`) and chosen (`edit_build` `minion_part`); `spectre_info` and `find_spectres(summoned=true)` cover summoned minions.
 - `get_item` shows what PoB works out about the item: weapon DPS, defences, flask and charm values, what a charm does while active, final requirements, rolled values and Pragmatism's charm empowerments.
 - `optimize_tree` and `optimize_build` give the level and quest points they counted as numbers, and list recorded in-game results that disagree with PoB.
 - The server instructions also name `list_sets`, `list_config`, `change_class`, the notes, in-game results and `list_characters`; the rankings mention the `mapping` goal.

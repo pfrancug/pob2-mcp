@@ -61,6 +61,14 @@ local function describeSkill(bm, group, place, skill)
         out.minion_skills[i] = minionSkill.activeEffect.grantedEffect.name
       end
       out.minion_skill = src.skillMinionSkill or 1
+      local shown = minion.activeSkillList[out.minion_skill] or minion.activeSkillList[1]
+      local sets = shown.activeEffect.grantedEffect.statSets
+      if sets and #sets > 1 then
+        out.minion_parts = {}
+        for i, set in ipairs(sets) do out.minion_parts[i] = tostring(set.label or "") end
+        local lookup = src.skillMinionSkillStatSetIndexLookup and src.skillMinionSkillStatSetIndexLookup[granted.id]
+        out.minion_part = lookup and lookup[out.minion_skill] or 1
+      end
     end
   end
   return out

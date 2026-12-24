@@ -1208,7 +1208,15 @@ function handlers.look_spectres(req)
   if type(data.spectres) ~= "table" then error("Path of Building's spectre list is not loaded", 0) end
   local category = lower(req.category)
   local out = {}
-  for _, id in ipairs(sortedKeys(data.spectres)) do
+  -- req.summoned: the minions skills summon (skeletons and so on) instead of the library
+  local ids = data.spectres
+  if req.summoned then
+    ids = {}
+    for id in pairs(data.minions) do
+      if not data.spectres[id] then ids[id] = true end
+    end
+  end
+  for _, id in ipairs(sortedKeys(ids)) do
     local minion = data.minions[id]
     if minion and (category == "" or lower(minion.monsterCategory) == category)
         and (not req.recommended or (minion.extraFlags and (minion.extraFlags.recommendedSpectre or minion.extraFlags.recommendedBeast)))
@@ -1232,6 +1240,18 @@ function handlers.look_spectre(req)
       if lower(minion.name) == want or lower(id) == want then
         if exact then sameName[#sameName + 1] = id else exact = id end
       elseif lower(minion.name):find(want, 1, true) then partial[#partial + 1] = minion.name .. " (" .. id .. ")" end
+    end
+  end
+  if not exact then
+    -- not in the spectre library: a minion a skill summons
+    local summoned = {}
+    for _, id in ipairs(sortedKeys(data.minions)) do
+      local minion = data.minions[id]
+      if not data.spectres[id] and (lower(minion.name) == want or lower(id) == want) then summoned[#summoned + 1] = id end
+    end
+    if #summoned > 0 then
+      exact = summoned[1]
+      for i = 2, #summoned do sameName[#sameName + 1] = summoned[i] end
     end
   end
   if not exact then

@@ -541,6 +541,22 @@ def set_gem_values(build: Build, group: int, index: int, *, stages: Optional[int
     _touch(build)
 
 
+def set_gem_minion_part(build: Build, group: int, index: int, effect_id: str, skill: int, part: int) -> None:
+    """Choose the part (PoB: stat set) of skill *skill* (1-based) of this gem's minion."""
+    element = _gem_at(_group_at(build, group), index)
+    for tag in ("MinionSkillIndexLookup", "MinionSkillIndexLookupCalcs"):
+        lookup = next((c for c in element if c.tag == tag and c.get("grantedEffect") == effect_id), None)
+        if lookup is None:
+            lookup = append_child(element, etree.Element(tag))
+            lookup.set("grantedEffect", effect_id)
+        entry = next((c for c in lookup if c.get("skillIndex") == str(skill)), None)
+        if entry is None:
+            entry = append_child(lookup, etree.Element("MinionSkillIndexMap"))
+            entry.set("skillIndex", str(skill))
+        entry.set("statSetIndex", str(part))
+    _touch(build)
+
+
 def set_main_group(build: Build, group: int) -> Dict[str, Any]:
     """Point ``<Build mainSocketGroup>`` at group ``group`` (1-based)."""
     groups = _groups(build)

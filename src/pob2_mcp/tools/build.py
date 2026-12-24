@@ -71,7 +71,7 @@ def skill_options(group: int = 0, expected_build: str = "") -> Dict[str, Any]:
     of a group is shown, a skill's `parts` (e.g. projectile or explosion), its stages (with the
     most PoB counts), the minion (spectre, companion or a list) and which of its skills is used.
 
-    Each entry also has what is chosen now (`part`, `stages`, `minion`, `minion_skill`), and
+    Each entry also has what is chosen now (`part`, `stages`, `minion`, `minion_skill`, `minion_part`), and
     `gem`, the index edit_build's set_gem takes to change it. group: only that skill group (0 =
     all). A switched-off gem has no entry. Nothing is changed.
     """
@@ -191,7 +191,7 @@ def edit_build(changes: List[Dict[str, Any]], save: bool = False, expected_build
           or change its "level" or "quality". Choices of the gem's skill, also for add_gem,
           replace_gem and the gems of add_group (skill_options lists them; names or numbers):
           "minion": "Chaos Zealot" (the spectre or companion, by name or id; add_gem takes
-          "Spectre: <name>" and "Companion: <name>" too), "minion_skill", "part", "stages",
+          "Spectre: <name>" and "Companion: <name>" too), "minion_skill", "minion_part", "part", "stages",
           and "count" (how many PoB counts, e.g. in Full DPS)
       {"type": "add_group", "label": "Boss", "gems": ["Spark", {"name": "...", "level": 18}]}:
           a new skill group at the end of the list; optional "enabled" and "main": true

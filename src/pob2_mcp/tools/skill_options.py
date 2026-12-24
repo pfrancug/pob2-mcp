@@ -15,7 +15,7 @@ from ..live_validate import gem_catalogue, resolve_gem
 from . import common
 
 #: keys of a gem change that choose something for the gem's skill
-CHOICES = ("minion", "minion_skill", "part", "stages", "count")
+CHOICES = ("minion", "minion_skill", "minion_part", "part", "stages", "count")
 
 #: the two gems whose name in PoB depends on the monster chosen, by the skill they grant
 _MONSTER_GEMS = (
@@ -107,6 +107,13 @@ def choose(build: Build, group: int, index: int, change: Dict[str, Any], bridge:
         place = _pick(skill["minion_skills"], wanted["minion_skill"], "minion skill")
         live_gems.set_gem_values(build, group, index, minion_skill=place)
         chosen["minion_skill"] = skill["minion_skills"][place - 1]
+        if "minion_part" in wanted:  # another skill has other parts
+            skills = _gem_skills(build, group, index, bridge)
+    if "minion_part" in wanted:
+        skill = _having(skills, "minion_parts", "minion skill with parts to choose from")[0]
+        place = _pick(skill["minion_parts"], wanted["minion_part"], "part of the minion's skill")
+        live_gems.set_gem_minion_part(build, group, index, skill["effect_id"], int(skill.get("minion_skill") or 1), place)
+        chosen["minion_part"] = skill["minion_parts"][place - 1]
     if "part" in wanted:
         chosen["part"] = _choose_part(build, group, index, skills, wanted["part"])
     if "stages" in wanted:

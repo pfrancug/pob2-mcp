@@ -62,6 +62,8 @@ SKILL_HEADLINE = ["TotalDPS", "CombinedDPS", "AverageHit", "AverageDamage", "Mai
 #: the minion of a skill (one of them), from PoB's minion sidebar
 MINION_HEADLINE = ["CombinedDPS", "TotalDPS", "TotalDotDPS", "AverageDamage", "Speed", "CritChance",
                    "Cooldown", "Life", "EnergyShield"]
+#: shown for a minion only when it has them
+MINION_AILMENTS = ["PoisonDPS", "BleedDPS", "IgniteDPS"]
 
 
 def _clean(value: Any) -> Any:
@@ -159,6 +161,12 @@ def _skills(result: Any, fields: Optional[List[str]] = None) -> List[Dict[str, A
             minion = getattr(group, "minion_output", None)
             if minion:
                 shown = {k: minion[k] for k in MINION_HEADLINE if k in minion}
+                shown.update({k: minion[k] for k in MINION_AILMENTS if minion.get(k)})
+                for key in fields or []:  # "Minion.Armour" or "Minion.*" asks for more, of every minion
+                    if key.startswith("Minion."):
+                        name = key[len("Minion."):]
+                        shown.update({k: v for k, v in minion.items()
+                                      if k == name or name.endswith("*") and k.startswith(name[:-1])})
                 entry["minion"] = {"name": getattr(group, "minion", None), "stats": shown}
         out.append(entry)
     return out

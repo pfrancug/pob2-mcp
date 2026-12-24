@@ -35,14 +35,15 @@ def gem_info(name: str, level: int = 0, quality: int = 0) -> Dict[str, Any]:
 
 @mcp.tool()
 def find_spectres(query: str = "", category: str = "", recommended: bool = False,
-                  limit: int = 30, offset: int = 0) -> Dict[str, Any]:
+                  limit: int = 30, offset: int = 0, summoned: bool = False) -> Dict[str, Any]:
     """Search PoB's spectre and beast library by name, area, skill or category.
 
     category: Beast, Humanoid, Eldritch, Construct, Demon or Undead. recommended=true
     keeps only the ones PoB's own library marks as recommended spectres or beasts.
     Every word of query must match. offset skips matches, for the next page.
+    summoned=true searches the minions skills summon (skeletons and so on) instead.
     """
-    return common._look("look_spectres", query=query, category=category or None,
+    return common._look("look_spectres", summoned=summoned or None, query=query, category=category or None,
                  recommended=recommended or None, limit=limit, offset=offset or None)
 
 
@@ -50,7 +51,8 @@ def find_spectres(query: str = "", category: str = "", recommended: bool = False
 def spectre_info(name: str, level: int = 0) -> Dict[str, Any]:
     """One spectre or beast from PoB's library: life and damage scaling, resistances (as a
     spectre and as a companion), reservation costs, where it spawns and its skills, with
-    what each skill does (`skill_details`) at monster level `level` (default 80). Several monsters
+    what each skill does (`skill_details`) at monster level `level` (default 80). The name may also be of a
+    minion a skill summons. Several monsters
     can share a name: `others_with_this_name` lists the rest, ask for one by its id.
     `skills_without_data` are skills PoB has no data for, so nothing it says covers them."""
     return common._look("look_spectre", name=name, level=level or None)
