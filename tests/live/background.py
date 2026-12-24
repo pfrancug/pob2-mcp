@@ -663,7 +663,8 @@ def child(mode: str) -> int:
         call = getattr(importlib.import_module(f"pob2_mcp.tools.{module}"), function)
         parameters = inspect.signature(call).parameters
         # compare_builds and diff_builds name their builds as `a` and `b`
-        converted = "build" in parameters and parameters["build"].default == "" or {"a", "b"} <= set(parameters)
+        converted = "build" in parameters and parameters["build"].default == "" or {"a", "b"} <= set(parameters) \
+            or function == "rank_party"  # `carry` and `support` name its builds
         if mode == "hidden" and not converted:
             say({"tool": name, "converted": False})
             continue

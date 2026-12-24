@@ -109,12 +109,12 @@ def test_quick_reads_use_the_hidden_pob_only_for_a_saved_build(pob):
     (pob.folder / "S.xml").write_text(XML, encoding="utf-8")
     pob.xml = XML
     pob.answers["skill_options"] = {"groups": []}
-    tools = [build_tools.get_build, build_tools.get_build_xml, build_tools.skill_options, build_tools.list_sets,
+    tools = [build_tools.get_build, build_tools.get_build_xml, build_tools.list_sets,
              build_tools.list_config, lambda **kw: build_tools.get_item("Helmet", **kw)]
     for tool in tools:
         assert "error" not in tool() and "error" not in tool(build="open")
     assert not pob.workers
-    for tool in tools:
+    for tool in [*tools, build_tools.skill_options]:  # skill_options also works there for the open build
         pob.on_screen.clear()
         assert tool(build="S")["build"] == "S.xml"
         assert "info" not in pob.on_screen and "read" not in pob.on_screen
