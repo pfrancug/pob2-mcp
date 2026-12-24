@@ -163,6 +163,11 @@ Below 0 means the carry is better off without it. Effects that change nothing ar
 in `effects_without_change`. `leave_out` only removes the effect: the Spirit or gem slot it
 would free on the support is not used for anything else.
 
+When PoB gets the support's banners wrong (see [Banners](compare.md#banners)), the carry is
+measured a second time with them as strong as in game: `banners_in_game` has that base, and
+each option and effect an `in_game` part. The order follows PoB's own numbers. The carry's own
+banners are not corrected.
+
 **Curse limit.** PoB allows as many curses on the enemy as the carry's own curse limit, also
 when the support brings them. The carry's own curses go first, and PoB picks among the
 support's in no fixed order, so two calls can differ. `curses` shows which ones landed and

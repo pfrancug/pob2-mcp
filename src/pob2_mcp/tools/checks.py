@@ -4,15 +4,48 @@ one-call analysis."""
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from .. import legality
-from . import build as build_tools, common, rankings as rankings_tools, solve as solve_tools
+from .. import legality, live_edit, party
+from ..api import Build
+from ..pob_calc import calculate
+from . import build as build_tools, changes as changes_tools, common, evaluate as evaluate_tools
+from . import rankings as rankings_tools, solve as solve_tools
 from .common import mcp
 
 
+def _with_config(xml: str, settings: Dict[str, Any]) -> str:
+    """The build's XML with these (checked) Configuration options set."""
+    build = Build.loads(xml)
+    for var, value in settings.items():
+        live_edit.set_config(build, var, value)
+    return build.to_xml()
+
+
+def _numbers_with_config(config: Dict[str, Any]) -> Dict[str, Any]:
+    """The parts of PoB's `look_warnings` answer that depend on the Configuration, calculated by
+    PoB on a hidden copy with these options."""
+    settings = evaluate_tools._config_settings(config)
+    result = calculate(_with_config(common._open_xml(), settings), groups=False, flags=True)
+    out, flags = result.output, result.flags or {}
+    answer: Dict[str, Any] = {"measured_with": settings, "resists": [], "reservation": [],
+                              "granted_groups_counted": flags.get("granted_groups_counted")}
+    if "warnings" in flags:
+        answer["warnings"] = flags["warnings"]
+    for kind in ("Fire", "Cold", "Lightning", "Chaos"):
+        if f"{kind}Resist" in out:
+            answer["resists"].append({"type": kind, "value": out[f"{kind}Resist"],
+                                      "missing": out.get(f"Missing{kind}Resist"),
+                                      "over_cap": out.get(f"{kind}ResistOverCap")})
+    for pool in ("Life", "Mana", "Spirit"):
+        if pool in out and f"{pool}Unreserved" in out:
+            answer["reservation"].append({"pool": pool, "total": out[pool], "unreserved": out[f"{pool}Unreserved"],
+                                          "reserved": out.get(f"{pool}Reserved")})
+    return common._clean(answer)
+
+
 @mcp.tool()
-def build_warnings() -> Dict[str, Any]:
+def build_warnings(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """What PoB itself flags about the open build: the lines of its red "Warnings" badge
     (a Strength, Dexterity or Intelligence requirement you do not meet, too many passive
     or ascendancy points, an unreserved Life, Mana or Spirit pool below zero, damage over
@@ -29,9 +62,14 @@ def build_warnings() -> Dict[str, Any]:
     do nothing, item lines and custom modifiers PoB cannot read (`unread_item_lines`,
     `custom_modifiers`; PoB leaves them out of every number), and quest reward passives not
     taken, so the problems are easy to spot. The open build is not changed.
+
+    config: Configuration options to check with, for this answer only, e.g. {"bannerPlanted": true};
+    PoB then calculates the warnings, resistances and pools on a hidden copy.
     """
     def run() -> Dict[str, Any]:
         answer = common._request("look_warnings")
+        if config:
+            answer.update(_numbers_with_config(config))
         attention = []
         for res in answer.get("resists", []):
             if (res.get("missing") or 0) > 0:
@@ -140,6 +178,9 @@ SCENARIOS = {
 }
 
 
+_RESISTS = ("FireResist", "ColdResist", "LightningResist", "ChaosResist")
+
+
 @mcp.tool()
 def evaluate_scenarios(scenarios: Optional[Dict[str, Dict[str, Any]]] = None,
                        fields: Optional[List[str]] = None) -> Dict[str, Any]:
@@ -151,7 +192,9 @@ def evaluate_scenarios(scenarios: Optional[Dict[str, Dict[str, Any]]] = None,
     pinnacle and uber. A scenario may be any {"var": value} set, e.g.
     {"pinnacle, 84": {"enemyIsBoss": "Pinnacle", "enemyLevel": 84}}. `fields` are PoB stat
     names (default: the get_stats headline list). Returns the stats per scenario, and for
-    each one how it differs from the first.
+    each one how it differs from the first. A scenario has `banners_in_game` when PoB gets the
+    build's banners wrong: the stats that differ, as PoB shows them (`pob`) and with the banners as
+    strong as in game (`in_game`); `banners` says why. Tell the user both.
     """
     def run() -> Dict[str, Any]:
         chosen = scenarios or SCENARIOS
@@ -159,6 +202,7 @@ def evaluate_scenarios(scenarios: Optional[Dict[str, Dict[str, Any]]] = None,
         with common.Bridge(timeout=120.0) as bridge:
             xml = bridge.read()
             rows: Dict[str, Any] = {}
+            notes: Dict[str, Any] = {}
             for name, config in chosen.items():
                 known = common._request("look_config", vars=list(config), limit=200)
                 options = {option["var"]: option for option in known.get("options", [])}
@@ -169,12 +213,17 @@ def evaluate_scenarios(scenarios: Optional[Dict[str, Dict[str, Any]]] = None,
                 settings = {var: build_tools._config_value(options[var], value) for var, value in config.items()}
                 with common.WhatIf(xml, fields=keys, bridge=bridge, config=settings) as wi:
                     rows[name] = {"config": settings, "stats": common._clean(dict(wi.base))}
+                found = common._banners_in_game(_with_config(xml, settings), rows[name]["stats"], keys)
+                if found:
+                    found = found["banners_in_game"]
+                    notes = notes or {k: found[k] for k in ("why", "strength", "error") if k in found}
+                    rows[name]["banners_in_game"] = found.get("stats", {})
         first = next(iter(rows.values()))["stats"]
         for index, row in enumerate(rows.values()):
             if index:
                 row["vs_first"] = {k: {"after": v, "change": v - first[k]} for k, v in row["stats"].items()
                                    if k in first and v != first[k]}
-        return {"source": "Path of Building", "scenarios": rows}
+        return {"source": "Path of Building", "scenarios": rows, **({"banners": notes} if notes else {})}
     return common._safe(run)
 
 
@@ -278,14 +327,58 @@ def _advice_why(row: Dict[str, Any], what: str) -> str:
     return f"PoB: removing {what}{tail} changes none of the reported stats"
 
 
-def _advice_items(top: int, metric: str, config: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+#: how many things beyond `top` the advisor looks at, to replace those that help the party
+_PARTY_EXTRA = 6
+
+
+def _advice_rank(rank: Callable[..., Dict[str, Any]], metric: str, **params: Any) -> Tuple[Dict[str, Any], Dict[str, float]]:
+    """A ranking by the advisor's goals, and the goals used: a build without damage of its own
+    (a support) is ranked by TotalEHP alone."""
     goals = _advice_goals(metric)
-    ranked = rankings_tools.rank_items(config=config, verify=0, goals=goals)
+    ranked = rank(goals=goals, **params)
+    if metric in goals and len(goals) > 1 and f"{metric} is 0 for this build" in str(ranked.get("error")):
+        goals = _advice_goals("TotalEHP")
+        ranked = rank(goals=goals, **params)
+    return ranked, goals
+
+
+def _split_party(rows: List[Dict[str, Any]], top: int, config: Optional[Dict[str, Any]],
+                 change: Callable[[Dict[str, Any]], Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """The first `top` rows (weakest first) whose removal changes nothing PoB's party export
+    holds, and the rows before them whose removal does, each with those effects in `gives`."""
+    own: List[Dict[str, Any]] = []
+    helps: List[Dict[str, Any]] = []
+    if not rows:
+        return own, helps
+    settings = evaluate_tools._config_settings(config)
+    with common.Bridge(timeout=120.0) as bridge:
+        xml = _with_config(bridge.read(), settings)
+
+        def export(text: str) -> List[Dict[str, str]]:
+            return bridge.request("party_export", timeout=60, xml=text).get("sections") or []
+
+        before = export(xml)
+        for row in rows:
+            if len(own) == top:
+                break
+            build = Build.loads(xml)
+            changes_tools._apply_changes(build, [change(row)])
+            gives = party.describe_change(before, export(build.to_xml()))
+            if gives:
+                helps.append(dict(row, gives=[f"{g['kind']}: {g['name']} ({g['what']} without it)" for g in gives]))
+            else:
+                own.append(row)
+    return own, helps
+
+
+def _advice_items(top: int, metric: str, config: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    ranked, goals = _advice_rank(rankings_tools.rank_items, metric, config=config, verify=0)
     if "error" in ranked:
         return ranked
-    weakest = [r["slot"] for r in ranked.get("results", [])[::-1][:top]]
-    if not weakest:
-        return {"weakest": []}
+    candidates = [r["slot"] for r in ranked.get("results", [])[::-1][:top + _PARTY_EXTRA]]
+    if not candidates:
+        return {"weakest": [], "helps_party": [], "goals": goals}
+    weakest = candidates
     checked = rankings_tools.rank_items(slots=weakest, config=config, verify=len(weakest), goals=goals)
     if "error" in checked:
         return checked
@@ -295,15 +388,18 @@ def _advice_items(top: int, metric: str, config: Optional[Dict[str, Any]]) -> Di
         rows.append({"slot": r["slot"], "item": r.get("item"), "worth": verified.get("worth", r["worth"]),
                      "why": _advice_why(r, "it"),
                      "checked_with_full_calculation": bool(verified.get("ok") and verified.get("matches"))})
-    return {"weakest": rows}
+    own, helps = _split_party(rows, top, config, lambda r: {"type": "remove_item", "slot": r["slot"]})
+    return {"weakest": own, "helps_party": helps, "goals": goals}
 
 
 def _advice_passives(top: int, metric: str, config: Optional[Dict[str, Any]]) -> Dict[str, Any]:
-    ranked = rankings_tools.rank_allocated(config=config, limit=top, verify=top, goals=_advice_goals(metric))
+    look_at = min(top + _PARTY_EXTRA, evaluate_tools.MAX_VERIFY)
+    ranked, goals = _advice_rank(rankings_tools.rank_allocated, metric, config=config, limit=look_at, verify=look_at)
     if "error" in ranked:
         return ranked
-    rows = []
+    rows, behind = [], {}
     for r in ranked.get("results", []):
+        behind[r["node"]] = [n["id"] for n in r.get("also_removed") or []]
         verified = r.get("verified") or {}
         row: Dict[str, Any] = {"name": r["name"], "node": r["node"], "type": r["type"], "stats": r.get("stats"),
                                "worth": verified.get("worth", r["worth"]), "why": _advice_why(r, "it"),
@@ -313,7 +409,9 @@ def _advice_passives(top: int, metric: str, config: Optional[Dict[str, Any]]) ->
         if r.get("also_removed"):
             row["also_removed"] = len(r["also_removed"])
         rows.append(row)
-    return {"least_valuable": rows}
+    own, helps = _split_party(rows, top, config,
+                              lambda r: {"type": "deallocate", "nodes": [r["node"], *behind[r["node"]]]})
+    return {"least_valuable": own, "helps_party": helps, "goals": goals}
 
 
 @mcp.tool()
@@ -326,14 +424,23 @@ def analyze_build(metric: str = "CombinedDPS", top: int = 3, config: Optional[Di
     * `gaps`: each problem with what closes it (the smallest modifier an item or rune must
       add, and the best unallocated passive path), each with `why`.
     * `weakest_items`: the `top` equipped items worth least, each re-checked with PoB's full
-      calculation, with `why` (what the build loses without it).
+      calculation, with `why` (what the build loses without it) and `not_counted` (its lines
+      PoB cannot read).
     * `wasted_passives`: the `top` allocated passives worth least, with `why`; one that
       changes none of the reported stats may be a wasted point, unless it helps allies or does
       something PoB does not count (read its `stats`). `worth` for both is the weighted percent
-      score of `metric` and TotalEHP lost without the thing (equal weights).
+      score of `metric` and TotalEHP lost without the thing (equal weights; TotalEHP alone when
+      the build has no `metric` of its own, as a support often has).
+    * `helps_party`: items and passives that are worth as little to the build itself, but change
+      what it gives allies or puts on enemies (`gives`, from PoB's party export). They are not
+      weak: measure them for the carry with rank_party.
     * `scenarios`: `metric` and TotalEHP against PoB's mapping, boss, pinnacle and uber enemies.
+    * `banners_in_game`, when PoB gets the build's banners wrong: the scenarios' stats and
+      resistances that differ, as PoB shows them (`pob`) and with the banners as strong as in game
+      (`in_game`). Tell the user both. The other parts of the report use PoB's banners.
 
-    A part PoB could not answer shows under `could_not_answer` with the reason. About 20 to 40 s.
+    config: Configuration options for every part of this report, e.g. {"bannerPlanted": true}.
+    A part PoB could not answer shows under `could_not_answer` with the reason. About 20 to 80 s.
     Apply a fix with edit_build; measure alternatives with compare_options or optimize_build.
     """
     def run() -> Dict[str, Any]:
@@ -342,6 +449,7 @@ def analyze_build(metric: str = "CombinedDPS", top: int = 3, config: Optional[Di
         started = datetime.now()
         answer: Dict[str, Any] = {"source": "Path of Building", "metric": metric}
         failed: Dict[str, str] = {}
+        unread: Dict[str, List[str]] = {}
 
         def part(name: str, call, build) -> None:
             try:
@@ -354,18 +462,42 @@ def analyze_build(metric: str = "CombinedDPS", top: int = 3, config: Optional[Di
                 return
             answer.update(build(reply))
 
-        part("warnings", build_warnings, lambda r: {"warnings": {
-            "pob_lines": r.get("warnings", []), "attention": r.get("attention", [])}})
+        def ranked(kind: str, name: str, key: str) -> Callable[[Dict[str, Any]], Dict[str, Any]]:
+            def build(reply: Dict[str, Any]) -> Dict[str, Any]:
+                if reply.get("helps_party"):
+                    answer.setdefault("helps_party", {})[kind] = reply["helps_party"]
+                if metric not in reply.get("goals", {metric: 1}):
+                    answer["note"] = (f"{metric} is 0 for this build, so items and passives are ranked by TotalEHP "
+                                      "alone. For a support, rank_party shows what its choices do for the carry")
+                for row in reply[key] if kind == "items" else ():
+                    if unread.get(row["slot"]):
+                        row["why"] += "; PoB cannot read these lines of it, so what they do is not in this number"
+                        row["not_counted"] = unread[row["slot"]]
+                return {name: reply[key]}
+            return build
+
+        def warned(reply: Dict[str, Any]) -> Dict[str, Any]:
+            unread.update((i["slot"], i["lines"]) for i in reply.get("unread_item_lines") or [])
+            return {"warnings": {"pob_lines": reply.get("warnings", []), "attention": reply.get("attention", [])}}
+
+        part("warnings", lambda: build_warnings(config=config), warned)
         part("gaps", lambda: solve_tools.fix_gaps(config=config), lambda r: {"gaps": _advice_gaps(r)})
-        part("weakest_items", lambda: _advice_items(top, metric, config), lambda r: {
-            "weakest_items": r["weakest"]})
+        part("weakest_items", lambda: _advice_items(top, metric, config), ranked("items", "weakest_items", "weakest"))
         part("wasted_passives", lambda: _advice_passives(top, metric, config),
-             lambda r: {"wasted_passives": r["least_valuable"]})
+             ranked("passives", "wasted_passives", "least_valuable"))
 
         def scenarios(reply: Dict[str, Any]) -> Dict[str, Any]:
-            return {"scenarios": {name: {k: row["stats"][k] for k in (metric, "TotalEHP") if k in row["stats"]}
-                                  for name, row in reply["scenarios"].items()}}
-        part("scenarios", lambda: evaluate_scenarios(fields=list(dict.fromkeys([metric, "TotalEHP"]))), scenarios)
+            found: Dict[str, Any] = {"scenarios": {
+                name: {k: row["stats"][k] for k in (metric, "TotalEHP") if k in row["stats"]}
+                for name, row in reply["scenarios"].items()}}
+            if reply.get("banners"):
+                found["banners_in_game"] = {**reply["banners"], "scenarios": {
+                    name: row["banners_in_game"] for name, row in reply["scenarios"].items()
+                    if row.get("banners_in_game")}}
+            return found
+        part("scenarios", lambda: evaluate_scenarios(
+            scenarios={name: {**(config or {}), **preset} for name, preset in SCENARIOS.items()},
+            fields=list(dict.fromkeys([metric, "TotalEHP", *_RESISTS]))), scenarios)
         if failed:
             answer["could_not_answer"] = failed
         answer["seconds"] = round((datetime.now() - started).total_seconds(), 1)

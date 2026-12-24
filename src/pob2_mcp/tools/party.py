@@ -10,7 +10,7 @@ from __future__ import annotations
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
-from .. import diagnostics, legality, party
+from .. import banners, diagnostics, legality, party
 from ..api import Build
 from ..exceptions import PoB2Error
 from ..live import BridgeCommandError
@@ -87,6 +87,12 @@ class _Pair:
         return {"sections": sections, "flags": reply.get("flags"), "curse_limit": int(stats.get("EnemyCurseLimit") or 0),
                 "stats": {k: stats[k] for k in SUPPORT_FIELDS if k in stats}}
 
+    def in_game(self, xml: str) -> Optional[Tuple[Dict[str, Any], List[Dict[str, Any]]]]:
+        """The support's export with its banners as strong as in game, and those strengths; None
+        when there is nothing to correct."""
+        copy = banners.in_game_copy(xml, self.bridge)
+        return None if copy is None else (self.export(copy[0]), copy[1])
+
     def limit(self, wanted: Any, export: Dict[str, Any]) -> Optional[int]:
         return max(self.own_limit, export["curse_limit"]) if wanted == "support" else wanted
 
@@ -142,6 +148,26 @@ def _measured(result: Dict[str, Any], base: Dict[str, Any], objective: Objective
     return row
 
 
+def _all_effects(*exports: List[Dict[str, str]]) -> List[Tuple[str, str]]:
+    """The effects in any of these exports, each once."""
+    return list(dict.fromkeys(key for sections in exports for key in party.effects(sections)))
+
+
+def _worth(row: Dict[str, Any]) -> Dict[str, Any]:
+    """A row measured without an effect, read as what the effect is worth."""
+    out = dict(row)
+    for old, new in (("gain", "worth"), ("score", "worth"), ("gain_percent", "worth_percent")):
+        if old in out:
+            out[new] = -out.pop(old) or 0
+    return out
+
+
+def _in_game_row(result: Dict[str, Any], base: Dict[str, Any], objective: Objective) -> Dict[str, Any]:
+    """The part of a row that is worth repeating with the banners as strong as in game."""
+    measured = _measured(result, base, objective)
+    return {k: measured[k] for k in ("gain", "gain_percent", "score", "meets_limits", "change", "error") if k in measured}
+
+
 def _order(row: Dict[str, Any]) -> Tuple[bool, bool, bool, float]:
     return (bool(row.get("ok")), not row.get("support_problems"), row.get("meets_limits", True),
             row.get("score", row.get("gain", 0)) if row.get("ok") else 0)
@@ -185,6 +211,10 @@ def rank_party(support: str, options: Optional[Dict[str, Any]] = None, carry: st
     without that effect (below 0: the carry is better off without it); effects worth nothing
     are listed in `effects_without_change`. `curses` says which curses PoB put on the enemy;
     read `curse_note` when it is there.
+    `banners_in_game` is there when PoB gets the support's banners wrong: PoB calculated the carry
+    again with them as strong as in game (`base`, and `in_game` in each row, measured against that
+    base). The order of the rows follows PoB's own numbers, and the carry's
+    own banners are not corrected. Tell the user both numbers.
     """
     def run() -> Dict[str, Any]:
         wanted = _checked(options)
@@ -215,12 +245,20 @@ def rank_party(support: str, options: Optional[Dict[str, Any]] = None, carry: st
                 pair.own_limit = int(session.base.get("EnemyCurseLimit") or 0)
                 now = pair.export(support_xml)
                 sections = now["sections"]
-                known = party.effects(sections)
                 base_limit = pair.limit(default_limit, now)
                 base = pair.carry(sections, base_limit)
                 objective.check(base["stats"])
                 alone = pair.carry([], base_limit)
                 checker = legality.Checker(now["flags"])
+                # the same again with the support's banners as strong as in game
+                banner_error = ""
+                try:
+                    fixed = pair.in_game(support_xml)
+                except Exception as exc:  # noqa: BLE001 - must not cost the caller PoB's own numbers
+                    fixed, banner_error = None, str(exc)
+                real_sections = fixed[0]["sections"] if fixed else sections
+                real_base = pair.carry(real_sections, base_limit)
+                strength = fixed[1] if fixed else []
 
                 rows: List[Dict[str, Any]] = []
                 for name, option in wanted.items():
@@ -229,7 +267,7 @@ def rank_party(support: str, options: Optional[Dict[str, Any]] = None, carry: st
                     row: Dict[str, Any] = {"option": name}
                     rows.append(row)
                     try:
-                        after = now
+                        after, real = now, fixed
                         if option["support"] or option["changes"]:
                             xml = support_xml
                             if option["support"]:
@@ -240,15 +278,22 @@ def rank_party(support: str, options: Optional[Dict[str, Any]] = None, carry: st
                                 row["applied"] = changes_tools._apply_changes(build, option["changes"], bridge)
                                 xml = build.to_xml()
                             after = pair.export(xml)
+                            if not banner_error:
+                                real = pair.in_game(xml)
                         given = after["sections"]
+                        real_given = real[0]["sections"] if real else given
                         if option["leave_out"]:
-                            gives = party.effects(given)
+                            gives = _all_effects(given, real_given)
                             gone = [k for e in option["leave_out"] for k in party.find_effects(gives, e)]
                             given = party.without(given, gone)
+                            real_given = party.without(real_given, gone)
                             row["left_out"] = [f"{kind}: {effect}" for kind, effect in gone]
                         limit = pair.limit(option.get("curse_limit", default_limit), after)
                         result = pair.carry(given, limit)
                         row.update(_measured(result, base, objective))
+                        if fixed or real:
+                            strength = strength or real[1]
+                            row["in_game"] = _in_game_row(pair.carry(real_given, limit), real_base, objective)
                         row["party_change"] = party.describe_change(sections, given)
                         unused = _unused_curses(given, result)
                         if unused:
@@ -269,20 +314,20 @@ def rank_party(support: str, options: Optional[Dict[str, Any]] = None, carry: st
 
                 worth: List[Dict[str, Any]] = []
                 nothing: List[str] = []
-                for key in known if leave_out else ():
+                for key in _all_effects(sections, real_sections) if leave_out else ():
                     label = f"{key[0]}: {key[1]}"
                     if late(label):
                         continue
                     result = pair.carry(party.without(sections, [key]), base_limit)
                     measured = _measured(result, base, objective)
-                    if measured["ok"] and not measured["change"] and "curses" not in measured:
+                    if fixed:
+                        measured["in_game"] = _worth(_in_game_row(
+                            pair.carry(party.without(real_sections, [key]), base_limit), real_base, objective))
+                    if (measured["ok"] and not measured["change"] and "curses" not in measured
+                            and not measured.get("in_game", {}).get("change")):
                         nothing.append(label)
                         continue
-                    entry: Dict[str, Any] = {"effect": key[1], "kind": key[0], **measured}
-                    for old, new in (("gain", "worth"), ("score", "worth"), ("gain_percent", "worth_percent")):
-                        if old in entry:
-                            entry[new] = -entry.pop(old) or 0
-                    worth.append(entry)
+                    worth.append({"effect": key[1], "kind": key[0], **_worth(measured)})
                 worth.sort(key=lambda e: e.get("worth", float("-inf")), reverse=True)
 
         answer: Dict[str, Any] = {
@@ -291,6 +336,14 @@ def rank_party(support: str, options: Optional[Dict[str, Any]] = None, carry: st
             "curse_limit": base["curse_limit"], "curses": base["curses"],
             "without_support": _measured(alone, base, objective).get("change", {}),
         }
+        if banner_error:
+            answer["banners_in_game"] = {"error": "the numbers are PoB's own; PoB could not calculate them with the "
+                                                  f"banners as in game ({banner_error})"}
+        elif strength:
+            answer["banners_in_game"] = {
+                "why": banners.WHY, "strength": strength, "base": real_base["stats"],
+                "stats": banners.differences(base["stats"], real_base["stats"]),
+                "without_support": _measured(alone, real_base, objective).get("change", {})}
         if wanted:
             answer["options"] = rows
         if leave_out:

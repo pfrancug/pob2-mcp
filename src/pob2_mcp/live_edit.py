@@ -30,7 +30,7 @@ from .api import Build
 from .exceptions import EditError, NotFoundError
 from .item_labels import Lookup, complete
 from .itemtext import ItemText
-from .xmlio import append_child, set_attribute
+from .xmlio import append_child, set_attribute, set_text_block
 
 __all__ = [
     "CLASS_IDS",
@@ -316,6 +316,21 @@ def config_inputs(build: Build) -> Dict[str, Any]:
         for child in config_set
         if child.tag == "Input" and child.get("name")
     }
+
+
+def add_custom_mods(build: Build, lines: Sequence[str]) -> None:
+    """Add a block of custom modifiers to the Configuration tab, keeping those already there."""
+    config_set = active_config_set(build)
+    # builds saved by older PoB versions have one text instead, which PoB reads only without blocks
+    old = _find_input(config_set, "customMods")
+    texts = [("Default", old.get("string"))] if old is not None and (old.get("string") or "").strip() and not any(
+        "".join(b.itertext()).strip() for b in config_set.findall("CustomModifierBlock")) else []
+    for title, text in [*texts, ("pob2-mcp", "\n".join(lines))]:
+        block = append_child(config_set, etree.Element("CustomModifierBlock"))
+        block.set("enabled", "true")
+        block.set("title", title)
+        set_text_block(block, text)
+    _touch(build)
 
 
 def set_config(build: Build, name: str, value: Any) -> Dict[str, Any]:

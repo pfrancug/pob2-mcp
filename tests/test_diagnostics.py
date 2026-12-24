@@ -60,7 +60,9 @@ def test_banners_that_are_not_planted_and_the_same_banner_twice():
     rows = _rows(_with_group(_xml(), "Enduring Legacy", "War Banner"))
     assert "Enduring Legacy" in rows["Banners"]["pob"]
     assert rows["The same banner twice"]["where"] == "War Banner in groups 3, 7"
+    assert "do not add up" in rows["The same banner twice"]["pob"] and "Banner strength" not in rows
     assert "Banners" not in _rows(_planted(_xml()))
+    assert "the game adds them" in _rows(_planted(_xml()))["Banner strength"]["pob"]
     assert "The same banner twice" not in _rows(_xml())
 
 

@@ -10,7 +10,7 @@ from typing import Any, Dict, List, Optional
 
 from mcp.server.mcpserver import MCPServer
 
-from .. import control, diagnostics, item_labels, prompts
+from .. import banners, control, diagnostics, item_labels, prompts
 from ..exceptions import PoB2Error
 from ..live import Bridge, BridgeCommandError, LiveError, NoBuildOpenError
 from ..pob_calc import PoBCalcError, PoBUnavailable, calculate
@@ -170,6 +170,22 @@ def _calc(xml: str, fields: Optional[List[str]] = None, skills: bool = False) ->
         answer["skills"] = _skills(result, fields)
         answer.update(diagnostics.notes(xml, result))
     return answer
+
+
+def _banners_in_game(xml: str, stats: Dict[str, Any], fields: Optional[List[str]] = None) -> Dict[str, Any]:
+    """`banners_in_game`: the stats that change when PoB calculates the build with its banners as
+    strong as in game. Empty when there is nothing to correct; never costs the caller PoB's numbers."""
+    try:
+        with Bridge(timeout=120.0) as bridge:
+            copy = banners.in_game_copy(xml, bridge)
+            if copy is None:
+                return {}
+            result = calculate(copy[0], groups=False, bridge=bridge)
+        changed = banners.differences(stats, _pick(result.output, fields))
+        return {"banners_in_game": {"why": banners.WHY, "strength": copy[1], "stats": changed}}
+    except Exception as exc:  # noqa: BLE001 - a second calculation must not cost the first one
+        return {"banners_in_game": {"error": f"the numbers above are PoB's own; PoB could not calculate them with the "
+                                             f"banners as in game ({exc})"}}
 
 
 def _open_xml(expected_build: str = "") -> str:

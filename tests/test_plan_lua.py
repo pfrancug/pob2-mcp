@@ -91,3 +91,44 @@ local a = handlers.lvl_check({ xml = xml, level = 12, export = true })
 local b = handlers.lvl_check({ xml = xml, level = 12, remove = { 2 } })
 return table.concat({ a.xml, tostring(b.xml), a.points_used, b.points_used, restored }, "|")
 """) == "<code level=12/>|nil|1|0|2"
+
+
+BANNER_SKILLS = r"""
+SkillType = { Banner = 1, Aura = 2 }
+local function mods(values)
+  return { Sum = function(_, _, _, name) return values[name] or 0 end, More = function() return 1 end }
+end
+local function banner(group, effects, types)
+  return { skillTypes = types or { true, true }, skillCfg = {}, socketGroup = group, effectList = effects,
+    skillModList = mods({ AuraEffect = 54, Magnitude = 75 }),
+    activeEffect = { grantedEffect = { name = "War Banner" } } }
+end
+local g1, g2 = {}, {}
+bm.skillsTab.socketGroupList = { g1, g2 }
+bm.configTab.input = { bannerPlanted = true }
+local legacy = { level = 18, grantedEffect = { id = "SupportEnduringLegacyReservationPlayer", statSets = { {
+  stats = { "other", LESS or "enduring_legacy_aura_effect_+%_final" }, levels = { [18] = { 7, -52 } } } } } }
+bm.calcsTab.mainEnv = { player = { activeSkillList = { banner(g1, {}), banner(g2, { legacy }),
+  banner(g2, { legacy }, { true, false }) } } }
+local req = { xml = ("x"):rep(30) }
+"""
+
+
+def test_banner_facts_reads_each_banner_aura_and_enduring_legacys_weakness():
+    assert _lua(BANNER_SKILLS + """
+local r = handlers.banner_facts(req)
+local out = { tostring(r.planted), #r.banners }
+for _, b in ipairs(r.banners) do
+  out[#out + 1] = table.concat({ b.name, b.group, tostring(b.legacy), tostring(b.legacy_more), b.aura_inc,
+    b.magnitude_inc, b.aura_more }, ",")
+end
+return table.concat(out, "|") .. "|" .. restored
+""") == "true|2|War Banner,1,false,nil,54,75,1|War Banner,2,true,-52,54,75,1|1"
+
+
+def test_banner_facts_says_so_when_pobs_data_changed():
+    out = _lua('LESS = "renamed"\n' + BANNER_SKILLS + """
+local ok, err = pcall(handlers.banner_facts, req)
+return tostring(ok) .. "|" .. err .. "|" .. restored
+""")
+    assert out.startswith("false|PoB's data no longer says") and out.endswith("|1")

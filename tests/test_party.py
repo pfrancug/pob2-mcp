@@ -210,3 +210,32 @@ def test_changes_go_to_the_support_only(pob, monkeypatch):
     monkeypatch.setattr(changes_tools, "_apply_changes", lambda b, c, br: seen.append(c) or real(b, c, br))
     tools.rank_party("sup", {"a": _level(95)})
     assert seen == [_level(95)]
+
+
+def _weaker(xml, _bridge):
+    """Stands for the copy with banners as in game: Haste gives half."""
+    build = Build.loads(xml)
+    build.meta.level = build.meta.level // 2
+    return build.to_xml(), [{"banner": "War Banner"}]
+
+
+def test_banners_are_measured_a_second_time_as_in_game(pob, monkeypatch):
+    monkeypatch.setattr(tools.banners, "in_game_copy", _weaker)
+    out = tools.rank_party("sup", {"high": _level(98), "none": {"leave_out": "Haste"}}, leave_out=True)
+    assert "error" not in out, out
+    assert out["base"]["CombinedDPS"] == 1100 and out["banners_in_game"]["base"]["CombinedDPS"] == 1055
+    assert out["banners_in_game"]["stats"] == {"CombinedDPS": {"pob": 1100, "in_game": 1055}}
+    high, none = out["options"]
+    assert (high["gain"], high["in_game"]["gain"]) == (8, 4)
+    assert (none["gain"], none["in_game"]["gain"]) == (-90, -45)
+    haste = out["effects"][0]
+    assert (haste["worth"], haste["in_game"]["worth"]) == (90, 45)
+
+
+def test_a_failed_second_measurement_keeps_pobs_numbers(pob, monkeypatch):
+    def fails(xml, bridge):
+        raise RuntimeError("older bridge")
+    monkeypatch.setattr(tools.banners, "in_game_copy", fails)
+    out = tools.rank_party("sup", {"high": _level(95)})
+    assert out["options"][0]["gain"] == 5 and "in_game" not in out["options"][0]
+    assert "older bridge" in out["banners_in_game"]["error"]

@@ -4,7 +4,7 @@
 -- nothing of PoB's code is changed; every number is PoB's own.
 --
 -- Loaded by bridge.lua:  dofile(".../lua/plan.lua")(handlers, shared)
--- Commands: wi_links | wi_level | wi_gem_groups | lvl_check | party_export | wi_party
+-- Commands: wi_links | wi_level | wi_gem_groups | lvl_check | party_export | wi_party | banner_facts
 ------------------------------------------------------------------------------
 
 return function(handlers, shared)
@@ -265,6 +265,57 @@ local function setParty(bm, sections)
     xml[#xml + 1] = { elem = "ImportedBuffs", attrib = { name = s[2] }, text[s[2]] or "" }
   end
   tab:Load(xml)
+end
+
+-- How strong PoB makes each banner of a build, for src/pob2_mcp/banners.py: the increases and
+-- multipliers it applies to the banner's aura, and for one in Enduring Legacy the "less aura
+-- magnitude" PoB's data has for the skill's level (`legacy_more`), which PoB does not apply.
+local LEGACY, LEGACY_STAT = "SupportEnduringLegacyReservationPlayer", "enduring_legacy_aura_effect_+%_final"
+
+local function legacyMore(skill)
+  for _, effect in ipairs(skill.effectList or {}) do
+    local granted = effect.grantedEffect
+    if granted and granted.id == LEGACY then
+      local set = granted.statSets and granted.statSets[1]
+      local level = set and set.levels and set.levels[effect.level]
+      for i, stat in ipairs(set and set.stats or {}) do
+        if stat == LEGACY_STAT and level then return true, level[i] end
+      end
+      return true, nil
+    end
+  end
+  return false, nil
+end
+
+function handlers.banner_facts(req)
+  if type(req.xml) ~= "string" or #req.xml < 20 then error("xml parameter missing") end
+  local visible = buildMode()
+  local bm = hidden("pob2-mcp-banners", req.xml)
+  local banners, planted = {}, false
+  local ok, err = pcall(function()
+    fullCalc(bm)
+    planted = bm.configTab.input.bannerPlanted and true or false
+    local number = {}
+    for i, group in ipairs(bm.skillsTab.socketGroupList or {}) do number[group] = i end
+    for _, skill in ipairs(bm.calcsTab.mainEnv.player.activeSkillList or {}) do
+      if skill.skillTypes[SkillType.Banner] and skill.skillTypes[SkillType.Aura] then
+        local mods, cfg = skill.skillModList, skill.skillCfg
+        local legacy, more = legacyMore(skill)
+        if legacy and not more then
+          error("PoB's data no longer says how much weaker Enduring Legacy's banners are", 0)
+        end
+        banners[#banners + 1] = {
+          name = skill.activeEffect.grantedEffect.name, group = number[skill.socketGroup],
+          legacy = legacy, legacy_more = more,
+          aura_inc = mods:Sum("INC", cfg, "AuraEffect"), aura_more = mods:More(cfg, "AuraEffect"),
+          magnitude_inc = mods:Sum("INC", cfg, "Magnitude"), magnitude_more = mods:More(cfg, "Magnitude"),
+        }
+      end
+    end
+  end)
+  restore(visible)
+  if not ok then error(err, 0) end
+  return { banners = banners, planted = planted }
 end
 
 -- PoB's full calculation of the session's build with `sections` (party_export's text) in

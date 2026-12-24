@@ -73,7 +73,7 @@ Targets Path of Building for Path of Exile 2 ("Path of Building 2", 0.27+) and P
     `lua/plan.lua` (`wi_links`, `wi_level`: a session's allocated tree and PoB's Required
     Level for it via `EstimatePlayerProgress`; `lvl_check`: full calc at an earlier level, with
     `export` also that copy's XML;
-    `party_export`: PoB's Export Support text) and `lua/checks.lua` (`shared.flags`: the lines
+    `party_export`: PoB's Export Support text; `banner_facts`: how strong PoB makes each banner aura) and `lua/checks.lua` (`shared.flags`: the lines
     of PoB's "Warnings" badge for a hidden build, and supports of one family in a group;
     returned by `wi_open`, `wi_apply` and `calc` with `flags`; also item lines and
     custom modifiers PoB cannot read, idle supports, item-granted groups it counts). `plan.lua` loads `lua/sets.lua`
@@ -156,6 +156,10 @@ Targets Path of Building for Path of Exile 2 ("Path of Building 2", 0.27+) and P
     count, each row with its source, checked with PoB `CHECKED_WITH`: re-check it after a PoB
     update. `notes(xml, result)` gives a tool's `not_modelled` and `damage_notes` (`get_stats`
     has them through `common._calc(skills=True)`); `party=True` adds the party-only rows.
+  * `banners.py`: the one place where PoB's number is not the last word. `in_game_copy` writes a hidden copy whose
+    banners are as strong as in game (custom modifiers and `bannerPlanted`), PoB calculates it, and `get_stats`,
+    `evaluate_scenarios`, `analyze_build` and `rank_party` show both. Re-check after a PoB update: once PoB adds the
+    two increases or applies Enduring Legacy's penalty, the correction must go.
   * Byte-faithful file layer: `xmlio.py`, `parser.py`, `models.py`, `api.py`,
     `itemtext.py`, `validation.py`, `diff.py`, `build_diff.py` (`diff_builds`),
     `constants.py`. PoB's `"nil"` values mean "not set".

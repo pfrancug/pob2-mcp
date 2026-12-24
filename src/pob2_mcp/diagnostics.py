@@ -186,7 +186,13 @@ def _banner_rows(build: Build, gems: Dict[str, List[int]]) -> List[Dict[str, str
         return []
     where = "; ".join(f"{name} in {_groups_text(groups)}" for name, groups in used.items())
     rows = []
-    if not _config_on(build, _PLANTED):
+    if _config_on(build, _PLANTED):
+        rows.append({"effect": "Banner strength", "where": where,
+                     "pob": "Too strong when the build has both \"Banner Skills have increased Aura Magnitudes\" and "
+                            "\"Aura Skills have increased Magnitudes\": PoB multiplies the two, the game adds them.",
+                     "source": "CalcOffence.lua AuraEffectMod (AuraEffect times Magnitude); resistances read in game, "
+                               "December 2026"})
+    else:
         held = " That includes banners in Enduring Legacy, which in game work without being planted, though " \
                "weaker than a planted one." if "Enduring Legacy" in gems else ""
         rows.append({"effect": "Banners", "where": where,
@@ -205,9 +211,11 @@ def _banner_rows(build: Build, gems: Dict[str, List[int]]) -> List[Dict[str, str
     if twice:
         rows.append({"effect": "The same banner twice",
                      "where": "; ".join(f"{name} in {_groups_text(groups)}" for name, groups in twice.items()),
-                     "pob": "PoB counts one copy, at full strength. In game a planted copy and the one in Enduring "
-                            "Legacy both work, the second at its lower strength.",
-                     "source": "CalcPerform.lua mergeBuff; measured; stacking checked in game, December 2026"})
+                     "pob": "PoB counts one copy, at full strength. In game too only the stronger copy of a banner "
+                            "counts: a planted one replaces the weaker one in Enduring Legacy, they do not add up. "
+                            "While it is not planted, only the weaker one is left.",
+                     "source": "CalcPerform.lua mergeBuff; measured; resistances read in game with and without the "
+                               "Enduring Legacy banners, December 2026"})
     return rows
 
 

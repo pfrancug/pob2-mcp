@@ -123,10 +123,17 @@ def get_stats(fields: Optional[List[str]] = None, xml: str = "", skills: bool = 
     build uses and PoB does not (fully) count, so a 0 there is not "worth nothing", and
     `damage_notes` explains a 0 (no usable weapon, a skill switched off, a main skill without
     damage) and what TotalDPS, CombinedDPS and FullDPS each cover. Pass both on to the user.
+    `banners_in_game` is there when the build uses banners PoB makes too strong or leaves out:
+    the stats that differ, as PoB shows them (`pob`) and with the banners as strong as in game
+    (`in_game`). Tell the user both.
     expected_build: name or path of the build that must be open; refuses if another one is.
     """
-    return common._safe(lambda: {"source": "Path of Building",
-                                 **common._calc(xml or common._open_xml(expected_build), fields, skills)})
+    def run() -> Dict[str, Any]:
+        text = xml or common._open_xml(expected_build)
+        answer = {"source": "Path of Building", **common._calc(text, fields, skills)}
+        answer.update(common._banners_in_game(text, answer["stats"], fields))
+        return answer
+    return common._safe(run)
 
 
 @mcp.tool()
@@ -372,16 +379,23 @@ def _wait_out_rate_limit(status: Dict[str, Any]) -> bool:
     return True
 
 
+_LOGIN_NEEDED = ("not logged in to the Path of Exile API: call character_login, let the user log in on "
+                 "pathofexile.com in the browser, then try again")
+
+
 def _character_list() -> Dict[str, Any]:
-    status = _wait_import_tab(lambda st: st["mode"] not in ("AUTHENTICATION",) or not st["logged_in"], 10)
+    status = common._request("char_status")
     if not status["logged_in"]:
-        raise RuntimeError("not logged in to the Path of Exile API: call character_login, let the user log in "
-                           "on pathofexile.com in the browser, then try again")
+        raise RuntimeError(_LOGIN_NEEDED)
     for _attempt in range(3):
         if status["mode"] == "SELECTCHAR":
             break
+        # PoB renews a saved login that ran out while it asks for the list, and drops it when it cannot
         common._request("char_list")
-        status = _wait_import_tab(lambda st: not st["busy"] and st["mode"] != "DOWNLOADCHARLIST")
+        status = _wait_import_tab(lambda st: not st["busy"])
+        if not status["logged_in"]:
+            raise RuntimeError("the saved login to the Path of Exile API has run out and PoB could not renew it. "
+                               + _LOGIN_NEEDED)
         _wait_out_rate_limit(status)
     if status["mode"] != "SELECTCHAR":
         raise RuntimeError(f"Path of Building could not get the character list: {status.get('status')}")
@@ -392,8 +406,20 @@ def _character_list() -> Dict[str, Any]:
 def character_login() -> Dict[str, Any]:
     """Log Path of Building in to the Path of Exile API (needed once for character import;
     PoB keeps the login). Opens pathofexile.com in the user's browser: the user must log
-    in there and allow Path of Building. Then call list_characters."""
-    return common._safe(common._request, "char_login")
+    in there and allow Path of Building, within about a minute. Then call list_characters.
+    A login PoB still has is tried first; when it has run out, the page opens too."""
+    def run() -> Dict[str, Any]:
+        answer = common._request("char_login")
+        if not answer.get("logged_in"):
+            return answer
+        try:
+            _character_list()
+        except RuntimeError:
+            if common._request("char_status")["logged_in"]:
+                raise  # the login is fine, something else failed
+            return common._request("char_login")
+        return answer
+    return common._safe(run)
 
 
 @mcp.tool()

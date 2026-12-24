@@ -113,6 +113,33 @@ def test_rate_limit_wait_reads_pobs_message(monkeypatch):
     assert not build_tools._wait_out_rate_limit({"status": "Character list successfully retrieved."})
 
 
+def _fake_import_tab(monkeypatch, renews):
+    """PoB's Import tab with a saved login that ran out; `renews`: PoB can renew it."""
+    tab, asked = {"mode": "AUTHENTICATION", "logged_in": True, "busy": False, "status": "Not authenticated"}, []
+
+    def request(command, timeout=20.0, **params):
+        asked.append(command)
+        if command == "char_list":
+            tab.update({"mode": "SELECTCHAR", "characters": [{"name": "A"}]} if renews else {"logged_in": False})
+        if command == "char_login":
+            return {"logged_in": True} if tab["logged_in"] else {"logged_in": False, "started": True}
+        return dict(tab)
+
+    monkeypatch.setattr(common, "_request", request)
+    return asked
+
+
+def test_a_login_that_ran_out_is_renewed_or_asked_for_again(monkeypatch):
+    _fake_import_tab(monkeypatch, renews=True)
+    assert build_tools.list_characters()["characters"] == [{"name": "A"}]
+    _fake_import_tab(monkeypatch, renews=False)
+    assert "has run out" in build_tools.list_characters()["error"]
+    asked = _fake_import_tab(monkeypatch, renews=False)
+    assert build_tools.character_login()["started"] and asked.count("char_login") == 2
+    _fake_import_tab(monkeypatch, renews=True)
+    assert build_tools.character_login() == {"logged_in": True}
+
+
 def test_character_tools_are_registered():
     assert {"character_login", "list_characters", "import_character"} <= _tool_names()
 
@@ -835,7 +862,8 @@ def test_rank_allocated_lists_the_least_valuable_first(monkeypatch):
 
 
 def test_analyze_build_condenses_pobs_answers_and_survives_a_failed_part(monkeypatch):
-    monkeypatch.setattr(checks_tools, "build_warnings", lambda: {"warnings": ["w"], "attention": ["Fire is low"]})
+    monkeypatch.setattr(checks_tools, "build_warnings", lambda config=None: {
+        "warnings": ["w"], "attention": ["Fire is low"], "unread_item_lines": [{"slot": "B", "lines": ["Odd line"]}]})
     monkeypatch.setattr(solve_tools, "fix_gaps", lambda config=None: {"gaps": [{
         "gap": "fire", "problem": "Fire is low",
         "modifier": {"reachable": True, "line": "+6% to Fire Resistance",
@@ -853,7 +881,8 @@ def test_analyze_build_condenses_pobs_answers_and_survives_a_failed_part(monkeyp
 
     monkeypatch.setattr(rankings_tools, "rank_items", fake_items)
     monkeypatch.setattr(rankings_tools, "rank_allocated", lambda **kw: {"error": "PoB is busy"})
-    monkeypatch.setattr(checks_tools, "evaluate_scenarios", lambda fields=None: {"scenarios": {
+    monkeypatch.setattr(checks_tools, "_split_party", lambda rows, top, config, change: (rows[:top], []))
+    monkeypatch.setattr(checks_tools, "evaluate_scenarios", lambda scenarios=None, fields=None: {"scenarios": {
         "mapping": {"stats": {"CombinedDPS": 10, "TotalEHP": 20, "Life": 1}}}})
     out = checks_tools.analyze_build(top=1)
     assert out["warnings"]["attention"] == ["Fire is low"]
@@ -862,10 +891,77 @@ def test_analyze_build_condenses_pobs_answers_and_survives_a_failed_part(monkeyp
     assert gap["fix_with_passives"]["allocate"] == [1, 2]
     assert [r["slot"] for r in out["weakest_items"]] == ["B"]
     assert "none of the reported stats" in out["weakest_items"][0]["why"]
-    assert calls[1][0] == ["B"] and calls[0][1] == {"CombinedDPS": 1.0, "TotalEHP": 1.0}
+    assert out["weakest_items"][0]["not_counted"] == ["Odd line"]
+    assert calls[1][0] == ["B", "A"] and calls[0][1] == {"CombinedDPS": 1.0, "TotalEHP": 1.0}
     assert out["scenarios"] == {"mapping": {"CombinedDPS": 10, "TotalEHP": 20}}
     assert out["could_not_answer"] == {"wasted_passives": "PoB is busy"}
     assert "error" in checks_tools.analyze_build(top=0)
+
+
+def test_analyze_build_uses_config_in_every_part_and_ranks_a_support_by_ehp(monkeypatch):
+    seen = {}
+    monkeypatch.setattr(checks_tools, "build_warnings", lambda config=None: seen.update(warnings=config) or {})
+    monkeypatch.setattr(solve_tools, "fix_gaps", lambda config=None: seen.update(gaps=config) or {})
+
+    def rank(name):
+        def fake(metric="CombinedDPS", slots=None, config=None, verify=5, goals=None, limit=0):
+            seen[name] = config
+            if "CombinedDPS" in goals:
+                return {"error": "CombinedDPS is 0 for this build, so a percent change cannot be weighed"}
+            return {"results": [{"slot": "Ring 1", "node": 1, "name": "N", "type": "Notable", "worth": 0}]}
+        return fake
+
+    monkeypatch.setattr(rankings_tools, "rank_items", rank("items"))
+    monkeypatch.setattr(rankings_tools, "rank_allocated", rank("passives"))
+    monkeypatch.setattr(checks_tools, "_split_party",
+                        lambda rows, top, config, change: ([], [dict(rows[0], gives=["Aura: X"], change=change(rows[0]))]))
+    monkeypatch.setattr(checks_tools, "evaluate_scenarios",
+                        lambda scenarios=None, fields=None: seen.update(scenarios=scenarios) or {"scenarios": {}})
+    planted = {"bannerPlanted": True}
+    out = checks_tools.analyze_build(config=planted)
+    assert all(seen[k] == planted for k in ("warnings", "gaps", "items", "passives"))
+    assert seen["scenarios"]["uber"] == {"bannerPlanted": True, "enemyIsBoss": "Uber"}
+    assert out["weakest_items"] == [] and "could_not_answer" not in out and "TotalEHP alone" in out["note"]
+    assert out["helps_party"]["items"][0]["change"] == {"type": "remove_item", "slot": "Ring 1"}
+    assert out["helps_party"]["passives"][0]["change"] == {"type": "deallocate", "nodes": [1]}
+
+
+def test_split_party_sets_aside_what_the_party_export_loses(monkeypatch):
+    aura = [{"name": "EnemyMods", "text": "FireResist\n-9|Item:3:Ring|FireResist|BASE|-|-|-"}]
+    monkeypatch.setattr(checks_tools, "_with_config", lambda xml, settings: "all")
+
+    class FakeBuild:
+        def __init__(self, xml):
+            self.xml = xml
+
+        def to_xml(self):
+            return self.xml
+
+    monkeypatch.setattr(checks_tools, "Build", type("B", (), {"loads": staticmethod(FakeBuild)}))
+    monkeypatch.setattr(checks_tools.changes_tools, "_apply_changes",
+                        lambda build, changes: setattr(build, "xml", changes[0]["slot"]))
+    fake = _fake_bridge(lambda command, params: {"sections": [] if params["xml"] == "Ring 1" else aura})
+    fake.read = lambda self: "x"
+    monkeypatch.setattr(common, "Bridge", fake)
+    rows = [{"slot": "Ring 1"}, {"slot": "Charm 1"}, {"slot": "Belt"}]
+    own, helps = checks_tools._split_party(rows, 1, None, lambda r: {"slot": r["slot"]})
+    assert [r["slot"] for r in own] == ["Charm 1"]
+    assert [r["slot"] for r in helps] == ["Ring 1"] and "FireResist" in helps[0]["gives"][0]
+
+
+def test_build_warnings_with_config_reads_the_hidden_copy(monkeypatch):
+    live = {"warnings": ["old"], "resists": [{"type": "Fire", "value": 4, "missing": 71}], "reservation": []}
+    monkeypatch.setattr(common, "_request", lambda command, timeout=20.0, **params: dict(live))
+    monkeypatch.setattr(common, "_open_xml", lambda: "x")
+    monkeypatch.setattr(checks_tools.evaluate_tools, "_config_settings", lambda config: config)
+    monkeypatch.setattr(checks_tools, "_with_config", lambda xml, settings: xml)
+    result = type("R", (), {"output": {"FireResist": 85.0, "MissingFireResist": 0.0, "Spirit": 10.0,
+                                       "SpiritUnreserved": -5.0}, "flags": {"warnings": ["new"]}})
+    monkeypatch.setattr(checks_tools, "calculate", lambda xml, **kw: result)
+    out = checks_tools.build_warnings(config={"bannerPlanted": True})
+    assert out["warnings"] == ["new"] and out["measured_with"] == {"bannerPlanted": True}
+    assert out["attention"] == ["Spirit is over-reserved (unreserved -5.0)"]
+    assert "71% below" in checks_tools.build_warnings()["attention"][0]
 
 
 def test_apply_winner_picks_the_ranked_result(monkeypatch):

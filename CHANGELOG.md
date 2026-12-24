@@ -34,6 +34,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `rank_spirit` shows what each skill that reserves Spirit gives per Spirit, in the build and new; `rank_supports` shows `per_spirit` and can rank by it.
 - `find_mods` lists hand-wrap mods under Fists of Stone and says which alloy mods have no item type in PoB.
 - `rank_runes` ranks every rune, soul core and idol PoB offers for an item in one of its sockets.
+- `get_stats`, `evaluate_scenarios`, `analyze_build` and `rank_party` have PoB calculate a build with banners twice where PoB and the game differ: as PoB shows it, and with the banners as strong as in game (`banners_in_game`). Needs bridge 1.38.
+- `build_warnings` takes `config`, to check with other Configuration options.
 - Per-weapon numbers (`MainHand.*`, `OffHand.*`), `MinionDPS` and `Minion.*`; `get_stats` fields reach each skill group.
 
 ### Changed
@@ -48,12 +50,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Wrong or misleading answers, corrected. Restart PoB after updating (bridge 1.37).
+- Wrong or misleading answers, corrected. Restart PoB after updating (bridge 1.38).
   - `diff_builds` no longer calls different builds identical: it compares chosen Configuration options, tree jewels, item quality and runes, weapon-set passives, attribute choices and every gem setting.
   - `get_build` lists the passives taken and the jewels on the tree; passives show the attribute and quest reward chosen; `get_item`, `rank_items` and `edit_build` take the slot `Jewel <passive id>`.
   - Item lines and custom modifiers PoB cannot read are named in `get_item`, `edit_build`, `evaluate_many` and `build_warnings` instead of being dropped in silence.
   - `optimize_build` keeps to `max_seconds`, and neither optimiser says "no change helps" when the time was up first.
   - `optimize_tree`, `optimize_build`, `rank_supports` and `rank_spirit` take `spirit_free` and warn that PoB charges too little Spirit for banners in Enduring Legacy; `not_modelled` says PoB shows those banners too strong.
+  - `analyze_build` uses `config` in every part, and lists items and passives that help the party under `helps_party` instead of calling them weak.
+  - An expired game login is renewed or asked for again; `character_login` no longer says "already logged in" while the import fails.
+  - The banner notes say what the game does: a planted banner replaces its copy in Enduring Legacy, they do not add up.
   - `find_mods` finds every mod an item type can have, `increased Armour` on a helmet for example, and refuses an unknown type.
   - `audit_config` and `list_config` show the enemy values PoB fills in and the custom modifiers.
   - `get_stats` names supports that do nothing, gems PoB calculates at another level, and stat names it does not know.
