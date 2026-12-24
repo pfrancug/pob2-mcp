@@ -25,8 +25,9 @@ Ask in plain words. Get answers in Path of Building's own numbers.
 > optimise my tree for EHP, then plan my leveling order
 ```
 
-Your agent opens the build in the Path of Building you already use, tries the change
-and answers with **PoB's own calculation**. The AI never estimates a number.
+Your agent works with the Path of Building you already use: it tries the change in a hidden
+copy, so your screen stays yours, and answers with **PoB's own calculation**. The AI never
+estimates a number.
 
 > [!IMPORTANT]
 > Made for **Path of Exile 2 version 1.0** and **Path of Building 2** (Path of Building Community for PoE2, 0.27 or newer).
@@ -36,13 +37,13 @@ and answers with **PoB's own calculation**. The AI never estimates a number.
 
 | Feature | What your agent can do |
 |---|---|
-| 📥 **Import** | Your character straight from your PoE account, or any build code or link (poe.ninja, pobb.in, Maxroll). |
+| 📥 **Import** | Your character straight from your PoE account, or any build code or link (poe.ninja, pobb.in, Maxroll), saved to your build list. |
 | ⚖️ **Compare** | Gear, gems, passives and levels side by side, or two whole builds diffed. |
 | 📊 **Rank** | Every reachable passive, support gem or anoint, measured by PoB in seconds. |
 | 🌳 **Optimise** | The passive tree or the whole build (gems, uniques, anoints, spare items, crafts), applied in one step. |
 | 🩺 **Report** | PoB's warnings, resistance and attribute gaps and what closes them, and how the build holds up against bosses. |
 | 🪜 **Plan** | The order to take passives in while leveling, with PoB's numbers at each checkpoint. |
-| ✏️ **Edit** | Items, gems, passives (weapon sets too), quest rewards and config, with undo. Nothing is saved until you say so. |
+| ✏️ **Edit** | Items, gems, passives (weapon sets too), quest rewards and config, with undo. The open build is not saved until you say so; a saved build can be changed without opening it, with a backup. |
 | 🗂️ **Organise** | Open, save, rename and move builds in PoB's own build list. |
 
 ## Quick start

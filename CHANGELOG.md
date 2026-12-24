@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Breaking: `import_build` and `import_character` no longer open the build. They save it in PoB's build folder (`imports`, or `save_as`) and leave the open build alone; `open=true` opens it as before. A build PoB cannot load is not saved. Needs a PoB restart (bridge 1.42).
+- `get_build`, `get_build_xml`, `get_item`, `get_stats`, `skill_options`, `list_sets`, `list_config`, `get_notes`, `find_passives`, `passive_path`, `find_routes`, `compare_sets` and `export_planner` take `build`, a saved build's path, and read it without opening it.
+- `edit_build`, `set_config`, `switch_set`, `manage_set`, `change_class`, `set_notes` and `undo_edit` can change a saved build without opening it (`build`), with a backup and undo steps of its own.
+- `optimize_tree`, `optimize_build`, `leveling_plan`, `party_export` and `party_apply` work in the hidden PoB and take a saved build as `build`; `apply` can change that build's file. `apply` refuses when the open build changed since it was measured. `leveling_plan` is about 2 to 3 times faster.
+- `get_stats`, `skill_options`, `compare_sets`, party ranking, in-game results and the version comparison calculate in the hidden PoB.
+- `list_builds` marks the open build, and `pob_status` shows the hidden PoB. `pob_inject`, `pob_stop`, `pob_restart` and the exe's self-update close it.
+
+### Fixed
+
+- Importing a build whose class or ascendancy text contains a path can no longer write outside the chosen folder.
+
 ## [0.12.0] - 2026-12-24
 
 ### Changed

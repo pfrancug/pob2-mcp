@@ -8,7 +8,9 @@ data: every figure still comes from Path of Building.
 from __future__ import annotations
 
 INSPECT = """\
-Look at the build open in Path of Building and tell me where it stands. Do not change anything.
+Look at my build (the one open in Path of Building, or a saved one I name) and tell me where it
+stands. Do not change anything. For a saved build pass its path as `build` to each tool; do not
+open it.
 
 1. get_build: class, ascendancy, level, main skill, items, passive count.
 2. get_stats (defaults), then build_warnings: what PoB itself flags.
@@ -24,20 +26,22 @@ and name the two or three weakest points: a resistance below its cap, an over-re
 unmet attribute requirements, a thin defence layer. Say when PoB could not answer."""
 
 COMPARE = """\
-Find out whether this idea is better for the open build in Path of Building: {idea}
+Find out whether this idea is better for my build in Path of Building: {idea}
+If I name a saved build, pass its path as `build` to the tools; do not open it.
 
 1. get_build and audit_config first, so you know the baseline and its settings.
 2. Turn the idea into concrete changes (find_gems, find_passives, find_uniques, find_mods
    and passive_path give names and node ids; get_item shows an item to edit).
 3. For one or a few alternatives use compare_options; for many independent ones use
    evaluate_many with verify set, or rank_passives, rank_supports or rank_anoints.
-   These work on a hidden copy: the open build does not change.
+   These work on a hidden copy: no build changes.
 4. Report PoB's before and after for damage, life, energy shield, effective health and the
    resistances, with the change in percent. Say what got worse, not only what got better.
    Do not apply anything yet."""
 
 IMPROVE = """\
-Improve the open build in Path of Building. Goal: {goal}
+Improve my build in Path of Building. Goal: {goal}
+If I name a saved build, pass its path as `build` to the tools; do not open it.
 
 Work in four steps and stop after each to say what you found.
 
@@ -49,16 +53,18 @@ Work in four steps and stop after each to say what you found.
    fix_gaps; for "how much of X do I need" use solve_for.
    Measure against the stat that matches the goal and keep an eye on the others.
 3. Apply: only after I agree, make the smallest set of changes with edit_build. If
-   find_routes helps reach a passive through or around certain nodes, use it. Nothing is
-   written to disk yet.
+   find_routes helps reach a passive through or around certain nodes, use it. Changes to the
+   open build are not written to disk yet; with `build`, edit_build writes that file at once
+   (a backup is kept).
 4. Verify: get_stats and build_warnings again. Report before and after side by side. If
-   anything important got worse than promised, undo_edit. Save with save_build only when I
-   say so.
+   anything important got worse than promised, undo_edit (with the same `build`). Save the
+   open build with save_build only when I say so.
 
 Every number comes from Path of Building. If PoB cannot answer, say why."""
 
 CHECK = """\
-Check the open build in Path of Building before I save it. Change nothing.
+Check the open build in Path of Building before I save it. Change nothing. If I name a saved
+build instead, pass its path as `build`; do not open it.
 
 Run build_warnings, get_stats and audit_config. List every warning, every
 resistance below its cap and every pool that is over-reserved, using PoB's wording.
@@ -92,11 +98,11 @@ After a PoB update: compare_pob_versions (remember_builds stores the numbers bef
 def register(mcp) -> None:
     """Add the workflow prompts to the MCP server."""
 
-    @mcp.prompt(name="inspect_build", description="Read the open build: stats, warnings, settings and weak points.")
+    @mcp.prompt(name="inspect_build", description="Read a build: stats, warnings, settings and weak points.")
     def inspect_build() -> str:
         return INSPECT
 
-    @mcp.prompt(name="compare_idea", description="Measure an idea (gem, passive, item) against the open build without applying it.")
+    @mcp.prompt(name="compare_idea", description="Measure an idea (gem, passive, item) against a build without applying it.")
     def compare_idea(idea: str) -> str:
         return COMPARE.format(idea=idea)
 
@@ -104,6 +110,6 @@ def register(mcp) -> None:
     def improve_build(goal: str = "more damage without losing survivability") -> str:
         return IMPROVE.format(goal=goal)
 
-    @mcp.prompt(name="check_before_saving", description="Final check of the open build before it is saved.")
+    @mcp.prompt(name="check_before_saving", description="Final check of a build before it is saved.")
     def check_before_saving() -> str:
         return CHECK

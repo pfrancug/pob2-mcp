@@ -69,7 +69,9 @@ Targets Path of Building for Path of Exile 2 ("Path of Building 2", 0.27+, check
   * It loads `lua/lookup.lua` (`look_*` game-data searches over PoB's loaded tables: gems,
     uniques, mods, passives, the spectre and beast library, `look_spares`/`look_crafts` for
     `optimize_build`, `look_config`, `look_quests`; `code_*` build codes and PoB's
-    build-site list), `lua/character.lua` (`char_*`: drives PoB's Import tab) and
+    build-site list), `lua/character.lua` (`char_*`: drives PoB's Import tab; `char_download`/`char_data` download a character on a
+    stand-in for the Import tab, so the screen does not change, and `apply_character` imports it into an empty
+    hidden build: no `char_` prefix, those commands always go to PoB on screen) and
     `lua/plan.lua` (`wi_links`, `wi_level`: a session's allocated tree and PoB's Required
     Level for it via `EstimatePlayerProgress`; `lvl_check`: full calc at an earlier level, with
     `export` also that copy's XML;
@@ -108,26 +110,28 @@ Targets Path of Building for Path of Exile 2 ("Path of Building 2", 0.27+, check
   on/off, build summary).
 * **Python** (`src/pob2_mcp`):
   * MCP tools: `tools/`, one module per docs page (`setup`, `build`, `compare`,
-    `rankings`, `optimise`, `game_data`); `planner` and `skill_options` belong to the build page, `party` (`rank_party`) to the
+    `rankings`, `optimise`, `game_data`); `planner`, `skill_options` and `character` (login, list, import through
+    PoB's Import tab) belong to the build page, `party` (`rank_party`) to the
     optimise page; the compare
     group also has `solve` (`solve_for`, `fix_gaps`), `sets` (`manage_set`, `change_class`,
     notes on the build page, `compare_sets` on the compare page) and `checks` (`analyze_build`
     composes `build_warnings`, `fix_gaps`,
     `rank_items`, `rank_allocated` and `evaluate_scenarios`). Shared parts: `common` (the
     `mcp` object, instructions, bridge request, `_safe`), `changes` (applying `edit_build`
-    changes), `evaluate` (trials with the fast calculator). Call another module's function
+    changes; `edit_saved` for a saved build), `evaluate` (trials with the fast calculator). Call another module's function
     through the module (`common._request`, `rankings_tools.rank_items`), and use
     `common.Bridge` / `common.WhatIf`, so tests can replace them in one place.
   * Server and app: `server.py` starts the MCP server; `prompts.py` MCP prompts; `cli.py` + `core_cli.py` the command line; `app.py` the window (tkinter, closes
     to a pystray tray icon, settings in `.state/app-settings.json`, shows the pob2-mcp,
     installed bridge and running bridge versions); `importer.py` the window's "Import a
-    build" box; `agents.py` the HTTP link server (127.0.0.1:49572), "Add to Claude" and the
+    build" box (`import_code` is shared with `import_build`, which passes `check`: PoB calculates the
+    document before it is written); `agents.py` the HTTP link server (127.0.0.1:49572), "Add to Claude" and the
     desktop shortcut.
   * PoB control: `control.py` inject/detach/start/stop/restart/version and the version
     guard (bridge version on disk vs the one PoB runs); `live*.py` bridge client and
     verified push; `framepump.py` (while a reply is awaited, posts `WM_MOUSEMOVE` to a
     minimised or background PoB so its frame loop keeps polling; `POB2_MCP_FRAME_PUMP=0`
-    turns it off); `undo.py` edit history in `.state/undo/`.
+    turns it off); `undo.py` edit history in `.state/undo/`, for saved files apart in `.state/undo/files/`.
   * `updater.py`: exe self-update from GitHub releases of `pfrancug/pob2-mcp` (public API,
     no token; verifies size, the asset's `digest` SHA-256 and the `MZ` header; renames the
     running exe to `.old`, relaunches with `POB2_MCP_UPDATED_FROM`/`POB2_MCP_WAIT_PID`; the
@@ -154,18 +158,22 @@ Targets Path of Building for Path of Exile 2 ("Path of Building 2", 0.27+, check
     numbers). `lua/versions.lua` (`ver_diff`, a frame-sliced job) runs both versions' data files in an
     empty environment with stand-ins for `mod`, `flag`, `skill`, `SkillType`, ... and compares record by
     record. A data file that uses a new global lands in `could_not_compare`: add a stand-in to `newSide`.
-  * `engine.py` (`Sessions`, `Pool`, `ParallelWhatIf`; used by `optimize_tree` and `optimize_build` only): worker
+  * `engine.py` (`Sessions`, `Pool`, `ParallelWhatIf`; extra workers for `optimize_tree` and `optimize_build` only): worker
     processes (`engine_worker.py`, the exe's hidden `engine-worker` command) load PoB's `lua51.dll` with ctypes and run
     PoB's own files without a window through `lua/headless.lua`, which stands in for SimpleGraphic, refuses every file
     write and hands `bridge.lua` its requests over stdin/stdout. Trials are shared out, changes made in every worker. The
-    first session must equal the running PoB's (`_same`), else, or when workers fail, the search runs in the running PoB
-    (`slower_because`). Workers never read `Settings.xml` (sign-in data): options that change numbers come from the
+    first session must equal that of the PoB they are checked against (the hidden PoB of `background.py`, else the one
+    on screen; `_same`), else, or when workers fail, the search runs in that PoB (`slower_because`). Workers never read `Settings.xml` (sign-in data): options that change numbers come from the
     running PoB (`_OPTIONS`); add one there when PoB gets a new one. `tests/conftest.py` sets `POB2_MCP_WORKERS=0`.
   * `background.py`: tool calls in one hidden PoB (an `engine.Worker`) that stays open for 15 idle minutes. A tool passes
     `build` to `common._safe` ("": a snapshot of the open build, else a path in the build folder); inside,
     `common.Bridge`, `_request`, `calculate` and `WhatIf` reach the hidden PoB, and `LiveSession`, `common.LiveBridge`,
     `lib_*`, `code_*` and `char_*` always PoB on screen. `headless.lua`'s `worker_load` makes the build the worker's own
-    open one. When the worker dies the body runs again on screen, so it must have no side effects.
+    open one. When the worker dies the body runs again on screen, so it must have no side effects;
+    `optimise._Work` keeps a finished search and the clock for that run, and the snapshot `apply` is compared with.
+    `changes.edit_saved` changes a saved build's file: the hidden PoB makes and measures the change inside
+    `background.run`, and Python writes the file once afterwards (backup, comparison with the bytes read, replace,
+    undo step). It keeps the file's own text and takes only the sections PoB changed.
     `tests/live/background.py` (`--tools all`) compares the answers of both; run it after a change to either.
   * `diagnostics.py`: text notes, never numbers. `EFFECTS` is the table of what PoB does not
     count, each row with its source, checked with PoB `CHECKED_WITH`: re-check it after a PoB
