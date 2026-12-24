@@ -206,11 +206,11 @@ def _goal(metric: str, target: Union[float, int, str], at_most: bool) -> Meets:
 def solve_for(metric: str, target: Union[float, str], modifier: str, at_most: bool = False,
               max_amount: int = 10000, fields: Optional[List[str]] = None,
               config: Optional[Dict[str, Any]] = None, verify: bool = True,
-    expected_build: str = "") -> Dict[str, Any]:
-    """How much of a modifier the open build needs to reach a goal: the smallest whole
+    expected_build: str = "", build: str = "") -> Dict[str, Any]:
+    """How much of a modifier a build needs to reach a goal: the smallest whole
     amount of `modifier` at which PoB's `metric` reaches `target`. The modifier is added
     like a line in PoB's Configuration tab "Custom Modifiers", on a hidden copy of the
-    build; the open build is not changed and nothing is saved.
+    build; no build is changed and nothing is saved.
 
     metric: a PoB stat ("CombinedDPS", "TotalEHP", "Life", "FireResist", ...).
     target: a number, or another PoB stat name to compare with at the same amount (e.g.
@@ -230,6 +230,7 @@ def solve_for(metric: str, target: Union[float, str], modifier: str, at_most: bo
     steadily (they fall again at a larger amount) is noted.
 
     expected_build: name or path of the build that must be open; refuses if another one is.
+    build: a path in PoB's build folder to work on instead of the open build (it is not opened on screen).
     """
     def run() -> Dict[str, Any]:
         template = _modifier_template(modifier)
@@ -267,7 +268,7 @@ def solve_for(metric: str, target: Union[float, str], modifier: str, at_most: bo
             answer["note"] = (f'even "{solved["line"]}" does not get {metric} to {target}: PoB shows '
                               f'{solved["at_max"].get(metric)} there. Raise max_amount or try another modifier')
         return common._clean(answer)
-    return common._safe(run, expected_build=expected_build)
+    return common._safe(run, expected_build=expected_build, build=build)
 
 
 _RESIST_GAPS = ("Fire", "Cold", "Lightning", "Chaos")
@@ -449,11 +450,11 @@ def _gap_kinds() -> Dict[str, Dict[str, Any]]:
 def fix_gaps(gaps: Optional[List[str]] = None, max_path_cost: int = 3, passives: int = 3,
              config: Optional[Dict[str, Any]] = None, verify: bool = True,
              spirit_free: Optional[float] = None,
-    expected_build: str = "") -> Dict[str, Any]:
-    """What closes the open build's gaps: resistances below their cap, Strength, Dexterity
+    expected_build: str = "", build: str = "") -> Dict[str, Any]:
+    """What closes a build's gaps: resistances below their cap, Strength, Dexterity
     or Intelligence below what its gems and items need, and Spirit, Mana or Life pools
     reserved past zero. For each gap PoB shows, it answers two ways, all measured by PoB
-    on a hidden copy (the open build is not changed and nothing is saved):
+    on a hidden copy (no build is changed and nothing is saved):
 
     * `modifier`: the smallest amount of the matching modifier that closes it ("+#% to
       Fire Resistance", "+# to Strength", "+# to Spirit", ...), found like solve_for: what
@@ -478,6 +479,7 @@ def fix_gaps(gaps: Optional[List[str]] = None, max_path_cost: int = 3, passives:
     PoB's full calculation (see solve_for and evaluate_many).
 
     expected_build: name or path of the build that must be open; refuses if another one is.
+    build: a path in PoB's build folder to work on instead of the open build (it is not opened on screen).
     """
     def run() -> Dict[str, Any]:
         kinds = _gap_kinds()
@@ -571,10 +573,10 @@ def fix_gaps(gaps: Optional[List[str]] = None, max_path_cost: int = 3, passives:
                           "mods that grant it); apply a passive path with edit_build")
         answer["seconds"] = round((datetime.now() - started).total_seconds(), 1)
         return common._clean(answer)
-    return common._safe(run, expected_build=expected_build)
+    return common._safe(run, expected_build=expected_build, build=build)
 
 
-def _gap_passives(bridge: common.Bridge, wi: common.WhatIf, kinds: Dict[str, Dict[str, Any]], found: List[str],
+def _gap_passives(bridge: common.LiveBridge, wi: common.WhatIf, kinds: Dict[str, Dict[str, Any]], found: List[str],
                   rows: Dict[str, Dict[str, Any]], base: Dict[str, Any], max_path_cost: int,
                   per_gap: int, verify: bool) -> None:
     """Measure every reachable Normal and Notable passive's path once, then pick the best
