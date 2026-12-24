@@ -1,12 +1,25 @@
-"""Applying a list of ``edit_build`` changes to a build."""
+"""Applying a list of ``edit_build`` changes to a build, and changing a saved build's file."""
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+import os
+import threading
+import uuid
+import xml.etree.ElementTree as ElementTree
+from dataclasses import replace
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Tuple
+from xml.parsers import expat
 
-from .. import item_labels, live_edit, live_gems
+from .. import background, item_labels, live_edit, live_gems, undo
 from ..api import Build
+from ..live import LiveSession, backup_build_file
 from . import common, skill_options
+
+#: makes a change in the hidden PoB, which holds the file's build, given the session and the
+#: file's text. Returns the changed document (None when PoB itself was asked to change its
+#: build), the answer, and a function for the part of the answer read from the changed build
+SavedChange = Callable[[LiveSession, str], Tuple[Optional[Build], Dict[str, Any], Callable[[], Dict[str, Any]]]]
 
 
 def _apply_changes(build: Build, changes: List[Dict[str, Any]], bridge: Optional[common.Bridge] = None) -> List[Any]:
@@ -305,3 +318,218 @@ def _take_quest_rewards(build: Build, special: Dict[str, Any]) -> Dict[str, Any]
 
 _ATTRIBUTES = {"strength": "Strength", "dexterity": "Dexterity", "intelligence": "Intelligence",
                "str": "Strength", "dex": "Dexterity", "int": "Intelligence"}
+
+
+# ---------------------------------------------------------------------------
+# a saved build that is not open
+# ---------------------------------------------------------------------------
+_writing = threading.Lock()
+
+
+def edit_saved(build: str, changes: Any, change: SavedChange, expected_build: str = "") -> Dict[str, Any]:
+    """Change a saved build without opening it on screen. The hidden PoB makes the change and
+    loads and calculates the very text that is to be the file; only then the file is written,
+    once, with a backup and an undo step. There is no way around the hidden PoB: without it
+    nothing is changed. PoB on screen is not touched, so its version guard has no say here (the
+    hidden PoB checks its own version).
+
+    What is written is the file's own text with the change in it. PoB would write every line
+    anew (attributes in another order, and without what it cannot read), so only what PoB itself
+    has to write is taken from it: see ``_as_pob_writes``."""
+    todo: Dict[str, Any] = {}
+
+    def measure() -> Dict[str, Any]:
+        place, file, old = _saved_file()
+        document, crlf = _text(old)
+        session = LiveSession(background.bridge())
+        before = session.read_xml()
+        edited, answer, finish = change(session, document)
+        if edited is not None:
+            text = edited.to_xml()  # now: reading a build (fingerprint) may add the sets a sparse file leaves out
+            with _holding(place, text):
+                session.bridge = background.bridge()
+                notes = session._verify_live(live_edit.fingerprint(edited), ("level", "class", "config_inputs"))
+                if notes:
+                    answer["notes"] = notes
+                after = session.read_xml()
+            new = _as_pob_writes(_with_tree_link(text, before, after), before, after, only=("Build",))
+        else:
+            new = _as_pob_writes(document, before, session.read_xml())
+        with _holding(place, new):
+            session.bridge = background.bridge()
+            answer.update(finish())
+        todo.update(file=file, old=old, new=(new.replace("\n", "\r\n") if crlf else new).encode("utf-8"),
+                    same=new == document, label=place.label)
+        return answer
+
+    answer = background.run(measure, build, expected_build)
+    file, label = todo["file"], todo["label"]
+    answer.update(build=label, saved=True, path=label)
+    if todo["same"]:
+        answer["note"] = "the file already was like that, so it was not written"
+        return answer
+    answer["backup"] = _write_file(file, todo["old"], todo["new"])
+    try:
+        step = undo.push_file(file, todo["old"], todo["new"], name=label, changes=changes)
+        answer["undo"] = f'undo_edit(build="{label}") restores the file as it was (step {step})'
+    except OSError as exc:  # the file is written: say so instead of looking like a failed edit
+        answer["undo"] = f"no undo step could be kept ({exc}); the backup has the file as it was"
+    return answer
+
+
+def undo_saved(build: str, expected_build: str = "") -> Dict[str, Any]:
+    """Give a saved build's file the bytes it had before its last edit."""
+    todo: Dict[str, Any] = {}
+
+    def measure() -> Dict[str, Any]:
+        place, file, now = _saved_file()
+        step = undo.peek_file(file)
+        if step is None:
+            raise ValueError(f'nothing to undo for "{place.label}": no edit of this file is kept')
+        if undo.digest(now) != step["after"]:
+            raise ValueError(f'"{place.label}" was changed since that edit, so it was not undone; the backups folder '
+                             "has the file as it was before the edit")
+        before = common._calc(common._open_xml())["stats"]
+        old = step["xml"].encode("utf-8")
+        with _holding(place, _text(old)[0]):
+            stats = common._delta(before, common._calc(common._open_xml())["stats"])
+        todo.update(file=file, now=now, old=old, label=place.label)
+        return {"undone": step.get("changes"), "stats": stats}
+
+    answer = background.run(measure, build, expected_build)
+    file = todo["file"]
+    answer.update(build=todo["label"], saved=True, path=todo["label"],
+                  backup=_write_file(file, todo["now"], todo["old"]))
+    undo.pop_file(file)
+    answer["steps_left"] = undo.count_file(file)
+    return answer
+
+
+def _holding(place: background.Place, xml: str) -> Any:
+    """A block in which the hidden PoB has `xml` as its open build, under the same name and file."""
+    return background._at(background._keyed(replace(place, xml=xml)))
+
+
+def _saved_file() -> Tuple[background.Place, Path, bytes]:
+    """The place a call about a saved build runs in, with its file and the file's bytes."""
+    place = background.bridge().place
+    file = Path(place.file or "").resolve()
+    _not_on_screen(file, place.label or file.name)
+    data = file.read_bytes()
+    if _text(data)[0].replace("\r", "\n") != place.xml:
+        raise ValueError(f'"{place.label}" is being changed by something else; nothing was written, try again')
+    return place, file, data
+
+
+def _text(data: bytes) -> Tuple[str, bool]:
+    """A build file's text with plain line ends, and whether the file has Windows ones, as PoB writes."""
+    text = data.decode("utf-8")
+    return text.replace("\r\n", "\n"), "\r\n" in text
+
+
+def _not_on_screen(file: Path, label: str) -> None:
+    """Refuse the file of the build open in PoB: its next save there would undo the change."""
+    opened = common.live_request("info").get("file")
+    if opened and os.path.normcase(str(Path(opened).resolve())).casefold() == os.path.normcase(str(file)).casefold():
+        raise ValueError(f'"{label}" is the build open in Path of Building, so its file was not changed; leave out '
+                         "build to change the open build (and save_build to write it)")
+
+
+def _write_file(file: Path, old: bytes, new: bytes) -> str:
+    """Replace a build file, after a backup, unless it is no longer the `old` one. Returns the backup's path."""
+    with _writing:
+        _not_on_screen(file, file.name)
+        backup = backup_build_file(file)
+        temp = file.with_name(f"{file.name}.{uuid.uuid4().hex[:8]}.tmp")  # PoB lists only .xml files
+        try:
+            with temp.open("xb") as out:
+                out.write(new)
+                out.flush()
+                os.fsync(out.fileno())
+            if file.read_bytes() != old:
+                raise RuntimeError(f'"{file.name}" was changed by something else meanwhile; nothing was written')
+            os.replace(temp, file)
+        finally:
+            temp.unlink(missing_ok=True)
+    return str(backup)
+
+
+def _with_tree_link(document: str, before: str, after: str) -> str:
+    """The tree also stands in the file as a link, which only PoB can make: when the change gave
+    it a new one, `document` with that."""
+    links = [Build.loads(xml).tree._active_spec_element().find("URL") for xml in (before, after)]
+    if None in links or links[0].text == links[1].text:
+        return document
+    edited = Build.loads(document)
+    mine = edited.tree._active_spec_element().find("URL")
+    if mine is not None:
+        mine.text = links[1].text
+        edited._touch()
+    return edited.to_xml()
+
+
+def _as_pob_writes(document: str, before: str, after: str, only: Optional[Tuple[str, ...]] = None) -> str:
+    """`document` with the sections (Build, Items, Tree, ...; or just those in `only`) that PoB
+    writes with another content `after` the change than `before` it, in PoB's text. The Build
+    section holds the numbers PoB stores with a build. All other sections keep every byte."""
+    mine, new = _sections(document), _sections(after)
+    if mine is None or new is None:
+        return after
+    was, now = ({e.tag: _content(e) for e in ElementTree.fromstring(xml.encode("utf-8"))} for xml in (before, after))
+    data, pob = document.encode("utf-8"), after.encode("utf-8")
+    changed = [tag for tag in new if was.get(tag) != now[tag] and (only is None or tag in only)]
+    out, at = [], 0
+    for tag, (start, end) in mine.items():
+        if tag in changed:
+            out += [data[at:start], pob[slice(*new[tag])]]
+            at = end
+    last = max((end for _, end in mine.values()), default=None)
+    missing = [tag for tag in changed if tag not in mine]
+    if missing and last is None:
+        return after
+    if missing:
+        out += [data[at:last], *(b"\n\t" + pob[slice(*new[tag])] for tag in missing)]
+        at = last
+    return b"".join([*out, data[at:]]).decode("utf-8")
+
+
+def _content(element: ElementTree.Element) -> Tuple[Any, ...]:
+    """An element as plain data: PoB writes attributes in no fixed order."""
+    return (element.tag, sorted(element.attrib.items()), (element.text or "").strip(),
+            [_content(child) for child in element])
+
+
+def _sections(xml: str) -> Optional[Dict[str, Tuple[int, int]]]:
+    """Where each section stands in a build document (in its UTF-8 bytes); None when one is there twice."""
+    parser = expat.ParserCreate()
+    found: List[Tuple[str, int, int]] = []
+    depth, open_at, ended = 0, 0, None
+
+    def event() -> None:  # a section ends where the next thing begins
+        nonlocal ended
+        if ended is not None:
+            found.append((ended, open_at, parser.CurrentByteIndex))
+            ended = None
+
+    def start(_tag: str, _attributes: Any) -> None:
+        nonlocal depth, open_at
+        event()
+        if depth == 1:
+            open_at = parser.CurrentByteIndex
+        depth += 1
+
+    def end(tag: str) -> None:
+        nonlocal depth, ended
+        event()
+        depth -= 1
+        if depth == 1:
+            ended = tag
+
+    def other(*_: Any) -> None:
+        event()
+
+    parser.StartElementHandler, parser.EndElementHandler = start, end
+    parser.CharacterDataHandler = parser.CommentHandler = parser.ProcessingInstructionHandler = other
+    parser.Parse(xml.encode("utf-8"), True)
+    places = {tag: (begin, stop) for tag, begin, stop in found}
+    return places if len(places) == len(found) else None
