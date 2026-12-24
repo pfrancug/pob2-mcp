@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
-import contextlib
 import json
+import re
+import time
+from types import SimpleNamespace
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from .. import diagnostics, engine, ingame, legality, undo
@@ -24,8 +26,93 @@ OPTIMIZE_SECONDS = 120
 #: most changes an answer lists as left out because PoB flags them
 MAX_NOT_ALLOWED = 10
 
+#: parts of a build's XML that say how PoB shows it, or repeat its results: looking around in PoB
+#: changes them, not the build
+_ONLY_SHOWN = re.compile(r'\sviewMode="[^"]*"|<TreeView\b[^>]*/>|<Section\b[^>]*/>'
+                         r'|<(?:PlayerStat|MinionStat|FullDPSSkill)\b[^>]*/>')
 
-def _full_check(xml: str, keys: List[str], bridge: common.Bridge, checker: legality.Checker,
+_CHANGED = ("nothing was applied: the build open in Path of Building was changed since this was measured, so the "
+            "numbers are not about it any more. Run it again")
+
+
+class _Work:
+    """What a tool's body keeps between its runs, and what its `apply` needs afterwards. The body
+    runs a second time, in PoB on screen, when the hidden PoB stops on the way (background.py):
+    the time already used then still counts, and a finished search is not done again."""
+
+    def __init__(self, expected_build: str = "") -> None:
+        self.expected = expected_build
+        self.started: Optional[float] = None
+        self.found: Optional[SimpleNamespace] = None
+        #: the open build as PoB on screen gave it, and its path or name
+        self.on_screen = ""
+        self.measured = ""
+
+    def clock(self) -> float:
+        """When the first run began."""
+        if self.started is None:
+            self.started = time.monotonic()
+        return self.started
+
+    def read(self, bridge: Any) -> str:
+        """The XML of the build this is about."""
+        xml = bridge.read()
+        place = getattr(bridge, "place", None)
+        self.on_screen = place.xml if place is not None else xml
+        self.measured = getattr(bridge, "open_file", None) or getattr(bridge, "open_name", None) or self.expected
+        return xml
+
+    def search(self, bridge: Any, search: Callable[[Any, float], SimpleNamespace]) -> SimpleNamespace:
+        if self.found is None:
+            self.found = search(bridge, self.clock())
+        return self.found
+
+    def changed(self, now: str) -> bool:
+        """Is `now`, a new read of the open build, another build than the one measured?"""
+        return _fingerprint(now) != _fingerprint(self.on_screen)
+
+
+def _fingerprint(xml: str) -> str:
+    import hashlib
+
+    return hashlib.sha256(_ONLY_SHOWN.sub("", xml).encode("utf-8", "surrogatepass")).hexdigest()
+
+
+def _is_open(build: str) -> bool:
+    return (build or "").strip() in ("", "open")
+
+
+def _check_apply(apply: Any, build: str) -> None:
+    if apply and not _is_open(build):
+        raise ValueError(f'apply changes the build open in Path of Building, not a saved one: open "{build}" first '
+                         "(open_build) and leave build out, or leave apply out")
+
+
+def _finish(answer: Dict[str, Any], work: _Work, apply: int) -> Dict[str, Any]:
+    """A search's answer once the hidden PoB is done: why it was slower, and `apply`."""
+    if "error" in answer:
+        return answer
+    alone = work.found.searched_with.get("slower_because") if work.found else None
+    if alone and answer.get("slower_because") not in (None, alone):  # background.py wrote over it
+        answer["slower_because"] += f"; and the search could not use its extra hidden copies throughout: {alone}"
+    if not apply:
+        return answer
+
+    def put() -> Dict[str, Any]:
+        if 1 <= apply <= len(answer["results"]):  # else _apply_winner says why not
+            with common.LiveBridge(timeout=60.0) as screen:
+                now = screen.read(expect=work.measured or None)
+            if work.changed(now):
+                return {"error": _CHANGED + ", or pass a result's `changes` to edit_build if they still fit"}
+        build_tools._apply_winner(answer, apply, work.measured)
+        return {}
+    failed = common._safe(put)
+    if failed:
+        answer["applied"] = failed
+    return common._clean(answer)
+
+
+def _full_check(xml: str, keys: List[str], bridge: Any, checker: legality.Checker,
                 remarks: Dict[str, List[str]]) -> Callable[[List[Dict[str, Any]]], Tuple[Dict[str, Any], List[str]]]:
     """What the searches' `verify_runs` calls: PoB's full calculation of the build with a
     change list applied, and the problems PoB flags in it that the build did not have.
@@ -144,8 +231,9 @@ def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
                   candidates: int = 3, fields: Optional[List[str]] = None,
                   apply: int = 0, max_seconds: int = OPTIMIZE_SECONDS,
                   expected_build: str = "", quest_points: Optional[int] = None,
-                  keep_requirements: bool = True, spirit_free: Optional[float] = None) -> Dict[str, Any]:
-    """Find a better passive tree for the open build: spend points (and, with `respec`,
+                  keep_requirements: bool = True, spirit_free: Optional[float] = None,
+                  build: str = "") -> Dict[str, Any]:
+    """Find a better passive tree for a build (default: the open one): spend points (and, with `respec`,
     move points) where PoB says they help most. Works on hidden copies; the open build is
     not changed and nothing is saved. Returns the best few trees, each with a change list
     ready for edit_build.
@@ -200,15 +288,16 @@ def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
 
     apply: a result rank (1 = the best) to put into the open build right away, as
     edit_build would: not saved, one undo_edit step, and PoB's before/after under
-    `applied`. Default 0: change nothing. If another build was opened during the search,
-    nothing is applied.
+    `applied`. Default 0: change nothing. If the open build was changed, or another one opened,
+    during the search, nothing is applied. Only for the open build, not with `build`.
     expected_build: name or path of the build that must be open; refuses if another one is.
+    build: a path in PoB's build folder to work on instead of the open build (it is not opened on screen).
     """
-    def run() -> Dict[str, Any]:
-        import time
+    from .. import tree_opt
 
-        from .. import tree_opt
+    work = _Work(expected_build)
 
+    def prepare() -> Tuple[Objective, List[str], List[str]]:
         objective = Objective.parse(metric, goals, limits)
         if not 1 <= candidates <= 5:
             raise ValueError("candidates is 1 to 5")
@@ -216,6 +305,7 @@ def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
             raise ValueError("max_path_cost is 1 to 10")
         if respec < 0:
             raise ValueError("respec is 0 or more points")
+        _check_apply(apply, build)
         if not 0 <= apply <= candidates:
             raise ValueError("apply is 0 (change nothing) or a result rank up to candidates")
         if points is not None and points < 0:
@@ -232,29 +322,28 @@ def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
         keys = objective.keys(fields or common.HEADLINE)
         if keep_requirements:
             keys = list(dict.fromkeys(keys + _REQUIREMENT_STATS))
-        started = time.monotonic()
-        with contextlib.ExitStack() as opened, common.Bridge(timeout=180.0) as bridge:
-            xml = bridge.read(expect=expected_build) if expected_build else bridge.read()
-            measured = getattr(bridge, "open_file", None) or getattr(bridge, "open_name", None) or expected_build
-            original_build = Build.loads(xml)
-            chosen = list(original_build.tree.attribute_choices().values())
-            default_attribute = (max(("Strength", "Dexterity", "Intelligence"), key=chosen.count)
-                                 if chosen else "Strength")
-            settings = tree_opt.Settings(objective, 0, respec, max_path_cost or tree_opt.PATH_COST,
-                                         [known[t] for t in wanted],
-                                         require=list(require or []), avoid=list(avoid or []), keep=list(keep or []),
-                                         default_attribute=default_attribute,
-                                         deadline=started + max_seconds)
+        return objective, [known[w] for w in wanted], keys
 
-            def open_live(source: str) -> common.WhatIf:
-                session = common.WhatIf(source, fields=keys, bridge=bridge)
-                session.full_dps = objective.full_dps
-                return session
+    def search(bridge: Any, started: float) -> SimpleNamespace:
+        objective, aims, keys = prepare()
+        xml = work.read(bridge)
+        original_build = Build.loads(xml)
+        chosen = list(original_build.tree.attribute_choices().values())
+        default_attribute = (max(("Strength", "Dexterity", "Intelligence"), key=chosen.count)
+                             if chosen else "Strength")
+        settings = tree_opt.Settings(objective, 0, respec, max_path_cost or tree_opt.PATH_COST,
+                                     aims,
+                                     require=list(require or []), avoid=list(avoid or []), keep=list(keep or []),
+                                     default_attribute=default_attribute,
+                                     deadline=started + max_seconds)
 
-            sessions = opened.enter_context(engine.Sessions(bridge, open_live, fields=keys,
-                                                            full_dps=objective.full_dps))
+        def open_live(source: str) -> common.WhatIf:
+            session = common.WhatIf(source, fields=keys, bridge=bridge)
+            session.full_dps = objective.full_dps
+            return session
+
+        with engine.Sessions(bridge, open_live, fields=keys, full_dps=objective.full_dps) as sessions:
             open_session = sessions.open
-
             runs: List[tree_opt.Run] = []
             wi = open_session(xml)
             try:
@@ -305,11 +394,19 @@ def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
                 distinct += 1
             searched = round(time.monotonic() - started, 1)
             searched_with = sessions.summary()
-            sessions.close()
+        return SimpleNamespace(objective=objective, keys=keys, xml=xml, base=base, spirit=spirit, checker=checker,
+                               budget=settings.budget, unspent=unspent, assumed=assumed, weapon_points=weapon_points,
+                               original=original, names=names, runs=runs, searched=searched,
+                               searched_with=searched_with, level=tree.get("level"), points=pts)
 
+    def run() -> Dict[str, Any]:
+        with common.Bridge(timeout=180.0) as bridge:
+            done = work.search(bridge, search)
+            objective, keys, xml, checker = done.objective, done.keys, done.xml, done.checker
+            runs, names = done.runs, done.names
             full_base = common._pick(calculate(xml, groups=False, bridge=bridge).output, keys)
             remarks: Dict[str, List[str]] = {}
-            checked = tree_opt.verify_runs(runs, original, objective, full_base,
+            checked = tree_opt.verify_runs(runs, done.original, objective, full_base,
                                            _full_check(xml, keys, bridge, checker, remarks))
         for found in runs:
             for step in found.steps:
@@ -354,25 +451,28 @@ def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
             if len(results) >= candidates:
                 break
         answer: Dict[str, Any] = rankings_tools._head(metric, objective, {
-            "base": full_base, **({"objective": objective.summary(base)} if objective.active else {})})
+            "base": full_base, **({"objective": objective.summary(done.base)} if objective.active else {})})
         answer.update({
             "base": full_base,
-            "points": {"available": settings.budget, "unspent_now": unspent, "respec": respec,
-                       "assumed": assumed, **_point_numbers(pts, quest_points, tree.get("level")), **weapon_points},
-            "searched_seconds": searched, **searched_with, "trials": sum(r.trials for r in runs),
+            "points": {"available": done.budget, "unspent_now": done.unspent, "respec": respec, "assumed": done.assumed,
+                       **_point_numbers(done.points, quest_points, done.level), **done.weapon_points},
+            "searched_seconds": done.searched, **done.searched_with, "trials": sum(r.trials for r in runs),
             "results": results,
         })
         answer.update(_stopped(max_seconds, runs))
         if not results:
             answer["note"] = _no_result(checked, "stopped_early" in answer, "passive change", "trees")
-        answer.update(spirit)
+        answer.update(done.spirit)
         _add_flags(answer, checker, runs, checked, objective.endless)
         disagreeing = ingame.disagreements()
         if disagreeing:
             answer["ingame_disagrees"] = disagreeing
-        build_tools._apply_winner(answer, apply, measured)
         return answer
-    return common._safe(run)
+
+    refused = common._safe(prepare)  # before PoB is asked for anything
+    if isinstance(refused, dict):
+        return refused
+    return _finish(common._safe(run, expected_build=expected_build, build=build), work, apply)
 
 
 #: item slots optimize_build tries uniques in, and the unique item type each takes
@@ -475,8 +575,9 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
                    protect_defences: bool = True, exclude: Optional[List[str]] = None, candidates: int = 3,
                    fields: Optional[List[str]] = None, apply: int = 0, craft_roll: Optional[float] = None,
                    max_seconds: int = OPTIMIZE_BUILD_SECONDS, expected_build: str = "",
-                   quest_points: Optional[int] = None, spirit_free: Optional[float] = None) -> Dict[str, Any]:
-    """Improve the open build's passives, support gems and items together, one swap at a
+                   quest_points: Optional[int] = None, spirit_free: Optional[float] = None,
+                   build: str = "") -> Dict[str, Any]:
+    """Improve a build's (default: the open one's) passives, support gems and items together, one swap at a
     time, where PoB says it helps most. Works on hidden copies; the open build is not
     changed and nothing is saved. Returns the best few builds, each with one change list
     ready for edit_build.
@@ -546,15 +647,16 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
 
     apply: a result rank (1 = the best) to put into the open build right away, as
     edit_build would: not saved, one undo_edit step, and PoB's before/after under
-    `applied`. Default 0: change nothing. If another build was opened during the search,
-    nothing is applied.
+    `applied`. Default 0: change nothing. If the open build was changed, or another one opened,
+    during the search, nothing is applied. Only for the open build, not with `build`.
     expected_build: name or path of the build that must be open; refuses if another one is.
+    build: a path in PoB's build folder to work on instead of the open build (it is not opened on screen).
     """
-    def run() -> Dict[str, Any]:
-        import time
+    from .. import build_opt, tree_opt
 
-        from .. import build_opt, tree_opt
+    work = _Work(expected_build)
 
+    def prepare() -> SimpleNamespace:
         objective = Objective.parse(metric, goals, limits)
         wanted_parts = [str(p).strip().lower() for p in (parts or BUILD_PARTS)]
         bad = [p for p in wanted_parts if p not in BUILD_PARTS]
@@ -566,6 +668,7 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
             raise ValueError("max_path_cost is 1 to 10")
         if respec < 0:
             raise ValueError("respec is 0 or more points")
+        _check_apply(apply, build)
         if not 0 <= apply <= candidates:
             raise ValueError("apply is 0 (change nothing) or a result rank up to candidates")
         if points is not None and points < 0:
@@ -588,26 +691,27 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
             if not name:
                 raise ValueError(f"slot {s} is not one of {', '.join(ITEM_SLOTS)}")
             item_slots.append(name)
-        chosen_slots = [s for s in item_slots if s in BUILD_SLOTS]
-        excluded = {str(name).strip().lower() for name in exclude or [] if str(name).strip()}
         keys = objective.keys(fields or common.HEADLINE)
         if keep_requirements or protect_defences:
             keys = list(dict.fromkeys(keys + _AUTO_LIMIT_STATS))
-        started = time.monotonic()
+        return SimpleNamespace(objective=objective, parts=wanted_parts, slots=item_slots, keys=keys,
+                               types=[known[w] for w in wanted_types])
+
+    def search(bridge: Any, started: float) -> SimpleNamespace:
+        asked = prepare()
+        objective, wanted_parts, item_slots, keys = asked.objective, asked.parts, asked.slots, asked.keys
+        chosen_slots = [s for s in item_slots if s in BUILD_SLOTS]
+        excluded = {str(name).strip().lower() for name in exclude or [] if str(name).strip()}
         notes: List[str] = []
-        with contextlib.ExitStack() as opened, common.Bridge(timeout=180.0) as bridge:
-            xml = bridge.read(expect=expected_build) if expected_build else bridge.read()
-            measured = getattr(bridge, "open_file", None) or getattr(bridge, "open_name", None) or expected_build
+        xml = work.read(bridge)
 
-            def open_live(source: str) -> common.WhatIf:
-                session = common.WhatIf(source, fields=keys, bridge=bridge)
-                session.full_dps = objective.full_dps
-                return session
+        def open_live(source: str) -> common.WhatIf:
+            session = common.WhatIf(source, fields=keys, bridge=bridge)
+            session.full_dps = objective.full_dps
+            return session
 
-            sessions = opened.enter_context(engine.Sessions(bridge, open_live, fields=keys,
-                                                            full_dps=objective.full_dps))
+        with engine.Sessions(bridge, open_live, fields=keys, full_dps=objective.full_dps) as sessions:
             open_session = sessions.open
-
             original_build = Build.loads(xml)
             level = original_build.meta.level
             chosen = list(original_build.tree.attribute_choices().values())
@@ -675,7 +779,7 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
             catalog = build_opt.Catalog(supports, uniques, anoints, spares=spares, crafts=crafts)
 
             tree_settings = tree_opt.Settings(objective, 0, respec, max_path_cost,
-                                              [known[t] for t in wanted_types], require=list(require or []),
+                                              asked.types, require=list(require or []),
                                               avoid=list(avoid or []), keep=list(keep or []),
                                               default_attribute=default_attribute)
 
@@ -732,11 +836,20 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
                 runs.append(current)
             searched = round(time.monotonic() - started, 1)
             searched_with = sessions.summary()
-            sessions.close()
+        return SimpleNamespace(objective=objective, parts=wanted_parts, keys=keys, xml=xml, base=base, spirit=spirit,
+                               checker=checker, budget=tree_settings.budget, unspent=unspent, assumed=assumed,
+                               weapon_points=weapon_points, points=pts, level=level, original=original, names=names,
+                               runs=runs, searched=searched, searched_with=searched_with, notes=notes, catalog=catalog,
+                               craft_info=craft_info, build=original_build)
 
+    def run() -> Dict[str, Any]:
+        with common.Bridge(timeout=180.0) as bridge:
+            done = work.search(bridge, search)
+            objective, keys, xml, checker = done.objective, done.keys, done.xml, done.checker
+            runs, names, catalog, craft_info = done.runs, done.names, done.catalog, done.craft_info
             full_base = common._pick(calculate(xml, groups=False, bridge=bridge).output, keys)
             remarks: Dict[str, List[str]] = {}
-            checked = build_opt.verify_runs(runs, original, objective, full_base,
+            checked = build_opt.verify_runs(runs, done.original, objective, full_base,
                                             _full_check(xml, keys, bridge, checker, remarks))
         for found in runs:
             for step in found.steps:
@@ -785,33 +898,36 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
             if len(results) >= candidates:
                 break
         answer: Dict[str, Any] = rankings_tools._head(metric, objective, {
-            "base": full_base, **({"objective": objective.summary(base)} if objective.active else {})})
+            "base": full_base, **({"objective": objective.summary(done.base)} if objective.active else {})})
         answer.update({
             "base": full_base,
-            "parts": wanted_parts,
+            "parts": done.parts,
             "measured": {**catalog.measured, "trials": catalog.trials + sum(r.trials for r in runs)},
-            "points": {"available": tree_settings.budget, "unspent_now": unspent, "respec": respec,
-                       "assumed": assumed, **_point_numbers(pts, quest_points, level), **weapon_points},
+            "points": {"available": done.budget, "unspent_now": done.unspent, "respec": respec, "assumed": done.assumed,
+                       **_point_numbers(done.points, quest_points, done.level), **done.weapon_points},
             **({"craft_roll": next(iter(craft_info.values())).get("roll")} if craft_info else {}),
-            "searched_seconds": searched, **searched_with,
+            "searched_seconds": done.searched, **done.searched_with,
             "results": results,
         })
-        if notes:
-            answer["notes"] = notes
+        if done.notes:
+            answer["notes"] = done.notes
         answer.update(_stopped(max_seconds, runs, catalog.not_measured))
         if not results:
             answer["note"] = _no_result(checked, "stopped_early" in answer, "change", "builds")
-        answer.update(spirit)
-        uncounted = diagnostics.gem_notes([s["name"] for s in supports], original_build)
+        answer.update(done.spirit)
+        uncounted = diagnostics.gem_notes([s["name"] for s in catalog.supports], done.build)
         if uncounted:
             answer["not_counted_by_pob"] = uncounted
         _add_flags(answer, checker, runs, checked, objective.endless)
         disagreeing = ingame.disagreements()
         if disagreeing:
             answer["ingame_disagrees"] = disagreeing
-        build_tools._apply_winner(answer, apply, measured)
         return answer
-    return common._safe(run)
+
+    refused = common._safe(prepare)  # before PoB is asked for anything
+    if isinstance(refused, dict):
+        return refused
+    return _finish(common._safe(run, expected_build=expected_build, build=build), work, apply)
 
 
 LEVELING_SECONDS = 180
@@ -841,9 +957,8 @@ def leveling_plan(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
                   checkpoints: Optional[List[int]] = None, gems: bool = True, items: bool = True,
                   fields: Optional[List[str]] = None, max_seconds: int = LEVELING_SECONDS,
                   item_sets: Optional[Dict[str, Any]] = None,
-                  trials: Optional[List[int]] = None,
-    expected_build: str = "") -> Dict[str, Any]:
-    """A leveling plan for the open build: the order to take its passives in, the character
+                  trials: Optional[List[int]] = None, expected_build: str = "", build: str = "") -> Dict[str, Any]:
+    """A leveling plan for a build (default: the open one): the order to take its passives in, the character
     level PoB says each step needs, and PoB's numbers at earlier levels. Works on hidden
     copies; the open build is not changed.
 
@@ -888,17 +1003,21 @@ def leveling_plan(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
     and `items` (each item's level requirement).
 
     expected_build: name or path of the build that must be open; refuses if another one is.
+    build: a path in PoB's build folder to work on instead of the open build (it is not opened on screen).
     """
-    def run() -> Dict[str, Any]:
-        import time
+    from .. import level_plan
 
-        from .. import level_plan
+    work = _Work(expected_build)
 
+    def prepare() -> Objective:
         if not 30 <= max_seconds <= 600:
             raise ValueError("max_seconds is 30 to 600")
-        objective = Objective.parse(metric, goals, None)
+        return Objective.parse(metric, goals, None)
+
+    def run() -> Dict[str, Any]:
+        objective = prepare()
         keys = objective.keys(fields or common.HEADLINE)
-        deadline = time.monotonic() + max_seconds
+        deadline = work.clock() + max_seconds
         worn = _leveling_sets(item_sets)
         xml = common._open_xml()
         with common.WhatIf(xml, fields=keys, timeout=180) as own:
@@ -907,7 +1026,7 @@ def leveling_plan(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
             tree = own.links()
             names = {n["id"]: n["name"] for n in tree["nodes"]}
             if all(n["fixed"] for n in tree["nodes"]):
-                raise ValueError("the open build has no passives to order")
+                raise ValueError("the build has no passives to order")
             build_level = int(tree.get("level") or 1)
             levels = level_plan.checkpoint_levels(checkpoints, build_level)
 
@@ -1000,7 +1119,9 @@ def leveling_plan(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
                 **({"ascendancy_order": ascendancy} if trials_at else {}), "checkpoints": rows,
                 "gems": tree.get("gems") or [], "items": tree.get("items") or [], "trials": plan["trials"],
                 "notes": notes}
-    return common._safe(run, expected_build=expected_build)
+
+    refused = common._safe(prepare)  # before PoB is asked for anything
+    return refused if isinstance(refused, dict) else common._safe(run, expected_build=expected_build, build=build)
 
 
 def _any_build_xml(ref: str, expected_build: str = "") -> str:
@@ -1036,7 +1157,11 @@ def party_export(build: str = "open", expected_build: str = "") -> Dict[str, Any
         return {"source": "Path of Building", "build": build, "buffs": reply.get("buffs") or [],
                 "curse_limit": reply.get("curse_limit"), "sections": reply.get("sections") or [],
                 **diagnostics.notes(xml, party=True)}
-    return common._safe(run)
+    if (build or "").strip() == "open":
+        return common._safe(run, expected_build=expected_build, build="")
+    # the hidden PoB gets this build with the request, whatever it holds; but to start it needs an open one
+    ready = common._safe(lambda: bool(common.live_request("info").get("open")))
+    return common._safe(run, build="" if ready is True else None)
 
 
 def _party_curses(xml: str, sections: List[Dict[str, str]]) -> Dict[str, Any]:
@@ -1061,8 +1186,8 @@ def _party_curses(xml: str, sections: List[Dict[str, str]]) -> Dict[str, Any]:
 
 @mcp.tool()
 def party_apply(support: str = "", apply: bool = False, clear: bool = False,
-                fields: Optional[List[str]] = None, expected_build: str = "") -> Dict[str, Any]:
-    """Put a support build into the open build's Party tab and show what it changes, with
+                fields: Optional[List[str]] = None, expected_build: str = "", build: str = "") -> Dict[str, Any]:
+    """Put a support build into a build's (default: the open one's) Party tab and show what it changes, with
     PoB's numbers before and after (its full calculation, Party tab effects included).
 
     support: the support build: a path in PoB's build folder, or a build code or link.
@@ -1070,56 +1195,77 @@ def party_apply(support: str = "", apply: bool = False, clear: bool = False,
     imported before (like PoB's Party tab import with "All" and Append off).
     clear: true empties the Party tab instead (support is then not needed).
     apply: false (default) only measures, on a hidden copy. true puts it into the open
-    build in PoB (not saved), with one undo_edit step.
+    build in PoB (not saved), with one undo_edit step; refused with `build`, and when the open build was
+    changed since it was measured.
     fields: stats to show (default the get_stats headline list).
     expected_build: name or path of the build that must be open; refuses if another one is.
+    build: a path in PoB's build folder to work on instead of the open build (it is not opened on screen).
     The answer's `build` names the build that was measured, `curses` the curses that count on
     the enemy and `curses_not_used` those of the support PoB leaves out.
     """
-    def run() -> Dict[str, Any]:
-        from .. import party
+    from .. import party
 
+    work = _Work(expected_build)
+    sections: List[Dict[str, str]] = []
+
+    def check() -> None:
         if not clear and not support:
             raise ValueError("give support (a build path, code or link), or clear=true")
-        sections: List[Dict[str, str]] = []
+        _check_apply(apply, build)
+
+    def run() -> Dict[str, Any]:
         buffs: List[Any] = []
         support_notes: Dict[str, Any] = {}
+        sections.clear()
         if not clear:
-            support_xml = _any_build_xml(support)
+            if support.strip() == "open" and not _is_open(build):  # not the saved build this is about
+                with common.LiveBridge() as screen:
+                    support_xml = screen.read()
+            else:
+                support_xml = _any_build_xml(support)
             support_notes = diagnostics.notes(support_xml, party=True)
             reply = common._request("party_export", timeout=60, xml=support_xml)
-            sections = [s for s in (reply.get("sections") or []) if s.get("name") in party.SECTIONS]
+            sections.extend(s for s in (reply.get("sections") or []) if s.get("name") in party.SECTIONS)
             buffs = reply.get("buffs") or []
         with common.Bridge() as bridge:
-            original = bridge.read(expect=expected_build) if expected_build else bridge.read()
-            measured, name = bridge.open_file or bridge.open_name, bridge.open_name
-        build = Build.loads(original)
-        change = party.set_imported(build, sections)
+            original = work.read(bridge)
+            name = bridge.open_name
+        changed = Build.loads(original)
+        change = party.set_imported(changed, sections)
         before = common._calc(original, fields)["stats"]
-        after = common._calc(build.to_xml(), fields)["stats"]
-        out: Dict[str, Any] = {"source": "Path of Building", "build": name, "support": None if clear else support,
+        after = common._calc(changed.to_xml(), fields)["stats"]
+        out: Dict[str, Any] = {"source": "Path of Building", **({"build": name} if _is_open(build) else {}),
+                               "support": None if clear else support,
                                "buffs": buffs, **change, "stats": common._delta(before, after, fields)}
         if any(s.get("name") == "Curse" and s.get("text") for s in sections):
             out.update(_party_curses(original, [{"name": s["name"], "text": s.get("text") or ""} for s in sections]))
         if support_notes:
             out["support_notes"] = support_notes
-        if apply:
-            common._guard()
-            with LiveSession(expect=measured) as session:
-                current = session.read_xml()
-                live = Build.loads(current)
-                party.set_imported(live, sections)
-                info = session.info()
-                try:
-                    session.push(live, save=False)
-                except Exception:
-                    build_tools._rollback(session, current, info)
-                    raise
-                step = undo.push(current, file=info.file, name=info.name,
-                                 changes=[{"party": change["party_after"], "support": out["support"]}])
-            out["applied"] = True
-            out["undo"] = f"undo_edit restores the Party tab as it was (step {step})"
-        else:
-            out["applied"] = False
+        out["applied"] = False
         return out
-    return common._safe(run)
+
+    def put() -> Dict[str, Any]:
+        common._guard()
+        with LiveSession(expect=work.measured) as session:
+            current = session.read_xml()
+            if work.changed(current):
+                return {"error": _CHANGED}
+            live = Build.loads(current)
+            change = party.set_imported(live, sections)
+            info = session.info()
+            try:
+                session.push(live, save=False)
+            except Exception:
+                build_tools._rollback(session, current, info)
+                raise
+            step = undo.push(current, file=info.file, name=info.name,
+                             changes=[{"party": change["party_after"], "support": None if clear else support}])
+        return {"applied": True, "undo": f"undo_edit restores the Party tab as it was (step {step})"}
+
+    refused = common._safe(check)  # before PoB is asked for anything
+    if refused:
+        return refused
+    out = common._safe(run, expected_build=expected_build, build=build)
+    if apply and "error" not in out:
+        out.update(common._safe(put))
+    return out

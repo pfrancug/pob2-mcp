@@ -8,10 +8,11 @@ PoB ships with, and share the trials of one what-if session:
     with Sessions(live_bridge, open_live) as sessions:
         wi = sessions.open(xml)   # used like WhatIf
 
-Every number is still PoB's. The first session is compared with the running PoB before a
-search relies on it, and the optimisers check their results with the running PoB's full
-calculation, as before. Whenever workers cannot be used, the search runs in the PoB on
-screen instead. ``POB2_MCP_WORKERS`` sets how many workers to start (0: none).
+Every number is still PoB's. ``live_bridge`` is the PoB the workers are checked against: the
+hidden one a tool's body works in (background.py), else the one on screen. The first session
+is compared with it before a search relies on the workers, and the optimisers check their
+results with its full calculation. Whenever workers cannot be used, the search runs in that
+PoB instead. ``POB2_MCP_WORKERS`` sets how many workers to start (0: none).
 """
 
 from __future__ import annotations
@@ -228,11 +229,13 @@ def _same(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
 class ParallelWhatIf:
     """One what-if session held by every worker of a pool: trials are shared out, changes
     are made in all of them. Has the parts of ``WhatIf`` the searches use. When the workers
-    are lost or stop agreeing, a session of the running PoB (`open_live`) takes over."""
+    are lost or stop agreeing, a session of the PoB they are checked against (`open_live`) takes
+    over, and `lost` is told why."""
 
     def __init__(self, xml: str, pool: Pool, open_live: Callable[[str], Any], *,
-                 fields: Optional[Sequence[str]] = None) -> None:
+                 fields: Optional[Sequence[str]] = None, lost: Callable[[str], None] = lambda why: None) -> None:
         self.pool = pool
+        self.lost = lost
         self.open_live = open_live
         self._xml = xml
         self._changes: List[Mapping[str, Any]] = []
@@ -247,8 +250,9 @@ class ParallelWhatIf:
     def _agree(self) -> bool:
         return all(_same(self.sessions[0].base, other.base) for other in self.sessions[1:])
 
-    def _take_over(self) -> None:
-        """Go on in the running PoB, from the same build with the same changes made."""
+    def _take_over(self, why: str) -> None:
+        """Go on in the PoB of `open_live`, from the same build with the same changes made."""
+        self.lost(why)
         session = self.open_live(self._xml)
         for change in self._changes:
             session.apply(change)
@@ -311,7 +315,7 @@ class ParallelWhatIf:
         if left:
             self.sessions = left
         else:
-            self._take_over()
+            self._take_over("the hidden copies of Path of Building stopped during the search")
             job(self.sessions[0])
 
     def apply(self, change: Mapping[str, Any]) -> Dict[str, float]:
@@ -319,7 +323,7 @@ class ParallelWhatIf:
         self._each(lambda session: session.apply(change))
         self._changes.append(dict(change))
         if not self._agree():
-            self._take_over()
+            self._take_over("the hidden copies of Path of Building stopped agreeing during the search")
         return self.base
 
     def tree(self, *args: Any, **kwargs: Any) -> Dict[str, Any]:
@@ -340,14 +344,15 @@ class ParallelWhatIf:
 
 class Sessions:
     """Opens an optimiser's what-if sessions: in workers when they calculate the build exactly
-    as the running PoB does, else in the running PoB (``open_live``)."""
+    as the PoB of `live` does, else in that PoB (``open_live``)."""
 
     def __init__(self, live: Any, open_live: Callable[[str], Any], *, fields: Optional[Sequence[str]] = None,
                  full_dps: bool = False) -> None:
         self.open_live = open_live
         self.fields = fields
         self.full_dps = full_dps
-        #: why the search did not use workers although this PC could (None: it did, or they are off)
+        #: why the search did without workers, or without them for a part, although this PC could
+        #: (None: it used them throughout, or they are off)
         self.reason: Optional[str] = None
         self.pool: Optional[Pool] = None
         self._starting: Optional["Future[Pool]"] = None
@@ -372,12 +377,15 @@ class Sessions:
 
     def _open_parallel(self, xml: str) -> ParallelWhatIf:
         assert self.pool is not None
-        session = ParallelWhatIf(xml, self.pool, self.open_live, fields=self.fields)
+        session = ParallelWhatIf(xml, self.pool, self.open_live, fields=self.fields, lost=self._lost)
         session.full_dps = self.full_dps
         return session
 
+    def _lost(self, why: str) -> None:
+        self.reason = why
+
     def _open_first(self, xml: str) -> Any:
-        """The first session, opened in the workers and in the running PoB, which must agree."""
+        """The first session, opened in the workers and with `open_live`, which must agree."""
         starting, self._starting = self._starting, None
 
         def both() -> ParallelWhatIf:
@@ -396,7 +404,7 @@ class Sessions:
             self._drop(str(exc))
             return live
         if not _same(live.base, session.base):
-            self._drop("the hidden copies of Path of Building gave other numbers than the running one")
+            self._drop("the hidden copies of Path of Building gave other numbers than the one they are checked against")
             return live
         live.close()
         return session
@@ -418,7 +426,7 @@ class Sessions:
     def summary(self) -> Dict[str, Any]:
         """What an answer says about it."""
         if self.pool is not None:
-            return {"hidden_copies": len(self.pool.alive)}
+            return {"hidden_copies": len(self.pool.alive), **({"slower_because": self.reason} if self.reason else {})}
         return {"hidden_copies": 0, "slower_because": self.reason} if self.reason else {}
 
     def __enter__(self) -> "Sessions":

@@ -134,6 +134,22 @@ def test_a_search_uses_the_running_pob_when_the_workers_give_other_numbers(monke
         assert "other numbers" in sessions.summary()["slower_because"]
 
 
+def test_a_search_says_when_its_workers_stopped_agreeing_on_the_way(monkeypatch):
+    waiting = [FakeSession(), FakeSession(skew=1)]
+    monkeypatch.setattr(engine, "WhatIf", lambda xml, **_: waiting.pop())
+
+    def start(*_):
+        pool = engine.Pool(2)
+        pool.workers = [type("W", (), {"_sock": 1, "close": lambda self: None})() for _ in range(2)]
+        return pool
+
+    with _sessions(monkeypatch, start, FakeSession()) as sessions:
+        wi = sessions.open("<xml/>")
+        assert sessions.summary() == {"hidden_copies": 2}
+        wi.apply({"add": [7]})
+        assert "stopped agreeing" in sessions.summary()["slower_because"]
+
+
 def test_workers_can_be_switched_off(monkeypatch):
     monkeypatch.setenv("POB2_MCP_WORKERS", "0")
     live = FakeSession()
