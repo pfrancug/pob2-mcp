@@ -124,8 +124,48 @@ def test_rune_text_and_item_types():
     chunk = source[start:source.index("local function runeRows")]
     out = _run_lua(
         'local function lower(s) return tostring(s or ""):lower() end\n' + chunk +
-        'return table.concat({ runeText({ "a", "b", bonded = { "c" } }), tostring(runeFits("armour", "boots")),\n'
-        '  tostring(runeFits("weapon", "Bow")), tostring(runeFits("boots", "helmet")),\n'
-        '  tostring(runeFits("caster", "wand")) }, "|")\n'
+        'return runeText({ "a", "b", bonded = { "c" } })\n'
     )
-    assert out == "a / b / Bonded: c|true|true|false|true"
+    assert out == "a / b / Bonded: c"
+
+
+BASES = """
+local tag = function(...) local t = { default = true } for _, k in ipairs({...}) do t[k] = true end return t end
+local ITEM, JEWEL = {}, {}
+data = { itemBases = {
+  ["Iron Cap"] = { type = "Helmet", subType = "Armour", tags = tag("helmet", "armour", "str_armour") },
+  ["Felt Cap"] = { type = "Helmet", subType = "Evasion", tags = tag("helmet", "armour", "dex_armour") },
+  ["Long Staff"] = { type = "Staff", subType = "Warstaff", tags = tag("warstaff") },
+  ["Ash Staff"] = { type = "Staff", tags = tag("staff") },
+  ["Ruby"] = { type = "Jewel", tags = tag("jewel", "strjewel") },
+  ["Bow"] = { type = "Bow", tags = tag("bow") }, ["Crossbow"] = { type = "Crossbow", tags = tag("crossbow") } } }
+itemLib = { getAffixPool = function(b) return b.type == "Jewel" and JEWEL or ITEM end }
+local function names(wanted)
+  local groups, total = basesOf(wanted)
+  if not groups then return "none" end
+  local out = {}
+  for _, g in ipairs(groups) do out[#out + 1] = g.name end
+  return total .. ":" .. table.concat(out, ",")
+end
+"""
+
+
+def _bases_chunk():
+    source = LOOKUP.read_text(encoding="utf-8")
+    chunk = source[source.index("local function modItemTypes"):source.index("local function runeText")]
+    return 'local function lower(s) return tostring(s or ""):lower() end\n' + chunk + BASES
+
+
+@pytest.mark.parametrize("wanted, expected", [
+    ("helmet", "2:Felt Cap,Iron Cap"), ("Helmets", "2:Felt Cap,Iron Cap"), ("quarterstaff", "1:Long Staff"),
+    ("staff", "1:Ash Staff"), ("bow", "1:Bow"), ("ruby", "1:Ruby"), ("dex_armour", "1:Felt Cap"), ("hat", "none")])
+def test_bases_of_a_named_item_type(wanted, expected):
+    assert _run_lua(_bases_chunk() + f'return names("{wanted}")') == expected
+
+
+def test_the_first_tag_an_item_has_decides_where_a_mod_spawns():
+    mod = '{ weightKey = { "helmet", "armour", "default" }, weightVal = { 0, 1, 0 } }'
+    out = _run_lua(_bases_chunk() + f"local mod = {mod}\nlocal on, never = modItemTypes(mod)\n"
+                   'return table.concat(on, ",") .. "|" .. table.concat(never, ",") .. "|" .. '
+                   'tostring(spawnsOn(mod, tag("helmet", "armour"))) .. "|" .. tostring(spawnsOn(mod, tag("armour")))')
+    assert out == "armour|helmet|false|true"

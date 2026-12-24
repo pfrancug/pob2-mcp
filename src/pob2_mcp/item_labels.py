@@ -69,6 +69,55 @@ def _recall(found: Dict[str, Any], body: str) -> Any:
     return found[body] if body in found else found.get(_key(body))
 
 
+#: PoB's marks in front of a line that say what kind of modifier it is
+_KIND = re.compile(r"\{(?:enchant|rune|implicit|prefix|suffix|crafted|fractured|desecrated|corrupted|mutated)\}")
+_IMPLICITS = re.compile(r"^(\s*Implicits:\s*)(\d+)\s*$")
+
+
+def _implicits(lines: List[str]) -> Optional[Tuple[int, int]]:
+    """Where the "Implicits: N" line is, and N."""
+    for i, line in enumerate(lines):
+        match = _IMPLICITS.match(line)
+        if match:
+            return i, int(match.group(2))
+    return None
+
+
+def _restore_kinds(lines: List[str], source: str) -> List[str]:
+    """Mark the lines again that lost what kind of modifier they are, from the same item.
+
+    PoB makes a rune's lines itself from "Rune: <name>". A rune line without its {rune} mark is
+    a modifier of its own to PoB, so the old rune would stay on the item next to the new one,
+    and with it "Implicits: N" would count other lines. Returns the lines marked."""
+    original = source.splitlines()
+    kinds: Dict[str, Optional[str]] = {}
+    for line in original:
+        prefix, body = _split(line.strip())
+        if body and not _HEADER.match(line.strip()):
+            _remember(kinds, body, "".join(_KIND.findall(prefix)))
+    marked = []
+    for i, line in enumerate(lines):
+        prefix, body = _split(line.strip())
+        if not body or _HEADER.match(line.strip()) or _KIND.search(prefix):
+            continue
+        # a rune's line only when it is the very line of the old item
+        kind = kinds.get(body) or ""
+        if not kind and "{rune}" not in (_recall(kinds, body) or ""):
+            kind = _recall(kinds, body) or ""
+        if kind:
+            lines[i] = kind + line.strip()
+            marked.append(body)
+    # "Implicits: N" also counts the rune and enchant lines: follow the ones taken out or added
+    was, now = _implicits(original), _implicits(lines)
+    if was and now and was[1] == now[1]:
+        def counted(rows: List[str]) -> int:
+            return sum("{rune}" in _split(r.strip())[0] or "{enchant}" in _split(r.strip())[0] for r in rows)
+        count = now[1] + counted(lines) - counted(original)
+        if count != now[1] and count >= 0:
+            lines[now[0]] = f"Implicits: {count}"
+    return marked
+
+
 def complete(text: str, originals: Iterable[str] = (), lookup: Optional[Lookup] = None) -> Tuple[str, Dict[str, Any]]:
     """`text` with lost labels and rolls restored, and what was done (empty when nothing).
 
@@ -85,9 +134,13 @@ def complete(text: str, originals: Iterable[str] = (), lookup: Optional[Lookup] 
     # labels would make PoB add that bonus to the numbers again.
     may_label = own_format or not _SCALES.search(text)
     title = _title(text)
-    source = next((o for o in originals if title and _title(o) == title and (_TAGS.search(o) or _RANGE.search(o))), None)
+    same = [o for o in originals if title and _title(o) == title]
+    source = next((o for o in same if _TAGS.search(o) or _RANGE.search(o)), None)
+    marked = next((o for o in same if _KIND.search(o)), None)
 
     restored: List[str] = []
+    if marked is not None and own_format:
+        restored += _restore_kinds(lines, marked)
     if source is not None:
         tags: Dict[str, Optional[str]] = {}
         rolls: Dict[str, Optional[str]] = {}
@@ -112,7 +165,8 @@ def complete(text: str, originals: Iterable[str] = (), lookup: Optional[Lookup] 
                 added += rolls.get(body) or ""
             if added:
                 lines[i] = added + line.strip()
-                restored.append(body)
+                if body not in restored:
+                    restored.append(body)
 
     unknown: List[str] = []
     blocked: List[str] = []
@@ -265,6 +319,33 @@ end)()
 """
 
 
+def unread(bridge: Any, texts: List[str]) -> List[Dict[str, Any]]:
+    """Per item text, what a tool adds to its answer when PoB cannot read some of its lines
+    (``not_read_by_pob``), or when that could not be checked; empty when PoB reads them all."""
+    from .live import LiveError
+
+    if not texts:
+        return []
+    try:
+        items = bridge.request("look_unread", texts=list(texts)).get("items") or []
+    except LiveError as exc:
+        return [{"not_read_by_pob_unknown": f"could not be checked: {exc}"} for _ in texts]
+    out: List[Dict[str, Any]] = []
+    for item in items:
+        entry: Dict[str, Any] = {}
+        if item.get("lines"):
+            entry["not_read_by_pob"] = {"lines": item["lines"], "note": UNREAD_NOTE}
+        if item.get("error"):
+            entry["warnings"] = [str(item["error"])]
+        out.append(entry)
+    return out + [{} for _ in texts[len(out):]]
+
+
+#: what a line PoB cannot read means
+UNREAD_NOTE = ("PoB does not understand these lines, so none of its numbers count them. Check the wording against "
+               "find_mods or find_uniques; a line that is right is an effect PoB does not support.")
+
+
 def pob_lookup(bridge: Any) -> Lookup:
     """A `lookup` for :func:`complete` that asks the running PoB (read-only)."""
     from .live import LiveError
@@ -279,4 +360,4 @@ def pob_lookup(bridge: Any) -> Lookup:
     return lookup
 
 
-__all__ = ["complete", "pob_lookup"]
+__all__ = ["UNREAD_NOTE", "complete", "pob_lookup", "unread"]

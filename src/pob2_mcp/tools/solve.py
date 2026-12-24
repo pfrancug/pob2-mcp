@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
+from .. import legality
 from . import common, evaluate as evaluate_tools, rankings as rankings_tools
 from .common import mcp
 
@@ -273,11 +274,6 @@ _ATTRIBUTE_GAPS = (("Strength", "Str"), ("Dexterity", "Dex"), ("Intelligence", "
 _POOL_GAPS = (("Spirit", "+# to Spirit"), ("Mana", "+# to maximum Mana"), ("Life", "+# to maximum Life"))
 
 
-#: said for a build with Enduring Legacy: PoB 0.27's Spirit cost for its banners is low
-_ENDURING_LEGACY = ("This build holds banners in Enduring Legacy. PoB charges less Spirit for them than the game "
-                    "does (seen in game with PoB 0.27: 36 Spirit per banner where PoB counts 14 to 15), so PoB's "
-                    "free Spirit is too high.")
-
 #: said when dropping groups changes none of the build's own numbers, as for a support's auras
 _UNWEIGHED = ("some of these groups change none of the build's own numbers in PoB; what they give a party "
               "is not weighed")
@@ -393,6 +389,9 @@ def _gem_group_gap(drops: _GroupDrops, limit: Dict[str, Any]) -> Optional[Dict[s
     entry: Dict[str, Any] = {
         "gap": "gem_groups", "problem": f"PoB counts {count:g} gem groups, at most {allowed:g} are allowed",
         "count": count, "allowed": allowed}
+    granted = [g for g in limit.get("granted") or [] if g.get("group") in (limit.get("counted") or [])]
+    if granted:
+        entry["check_first"] = legality.granted_group_line(granted)
     cut = drop[-1]["_cost"] if drop else None
     tied = [r for r in rows if r["_cost"] == cut]
     certain = [r for r in drop if r["_cost"] != cut]
@@ -496,9 +495,7 @@ def fix_gaps(gaps: Optional[List[str]] = None, max_path_cost: int = 3, passives:
                 full_base, _ = wi.check([])
                 base = full_base or fast_base
                 groups = getattr(wi, "groups", None) or []
-                legacy = "spirit" in wanted and any(
-                    g.get("enabled", True) and any(gem.get("name") == "Enduring Legacy" and gem.get("enabled", True)
-                                                   for gem in g.get("gems") or []) for g in groups)
+                legacy = "spirit" in wanted and rankings_tools._has_legacy(groups)
                 game: Dict[str, Any] = {}
                 if spirit_free is not None:
                     if "SpiritUnreserved" not in base:
@@ -524,7 +521,7 @@ def fix_gaps(gaps: Optional[List[str]] = None, max_path_cost: int = 3, passives:
                     answer["spirit"] = dict(game, note="the spirit gap is judged by the game's number; every other "
                                                        "number is PoB's own")
                 if legacy:
-                    answer["spirit_warning"] = _ENDURING_LEGACY + (
+                    answer["spirit_warning"] = rankings_tools._ENDURING_LEGACY + (
                         "" if spirit_free is not None else " Give spirit_free, the free Spirit the game shows, to "
                                                            "have the gap judged by the game.")
                 crowded = None

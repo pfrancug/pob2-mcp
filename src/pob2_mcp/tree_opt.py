@@ -199,6 +199,26 @@ def resolve(wi: Any, settings: Settings) -> Dict[str, Any]:
     return tree
 
 
+def timed_eval(wi: Any, trials: Sequence[Dict[str, Any]], until: Optional[float],
+               pace: float = 0.0) -> Tuple[List[Dict[str, Any]], int, float]:
+    """PoB's numbers for the trials, in requests sized to end by `until` (None: no limit):
+    the results, how many were measured (the rest say so in their error), and the seconds
+    one trial took, for the next call's `pace`."""
+    out: List[Dict[str, Any]] = []
+    while len(out) < len(trials):
+        now = time.monotonic()
+        if until is not None and now > until:
+            break
+        size = MAX_CHUNK
+        if until is not None:
+            size = int((until - now) / pace) if pace else FIRST_CHUNK
+        chunk = list(trials[len(out):len(out) + max(MIN_CHUNK, min(MAX_CHUNK, size))])
+        out += wi.eval(chunk)
+        pace = (time.monotonic() - now) / len(chunk)
+    missing = len(trials) - len(out)
+    return out + [{"ok": False, "error": "not measured: the time was up"}] * missing, len(out), pace
+
+
 class Run:
     """One greedy search in its own what-if session."""
 
@@ -247,20 +267,11 @@ class Run:
     def _eval(self, trials: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """PoB's numbers for each trial. Once the time is up the rest come back as not
         measured, so a step ends with what it has instead of overrunning the limit."""
-        out: List[Dict[str, Any]] = []
-        while len(out) < len(trials):
-            if self.s.out_of_time():
-                self.stopped_early = True
-                break
-            now = time.monotonic()
-            size = MAX_CHUNK
-            if self.s.deadline is not None:
-                size = int((self.s.deadline - now) / self.pace) if self.pace else FIRST_CHUNK
-            chunk = trials[len(out):len(out) + max(MIN_CHUNK, min(MAX_CHUNK, size))]
-            self.trials += len(chunk)
-            out += self.wi.eval(chunk)
-            self.pace = (time.monotonic() - now) / len(chunk)
-        return out + [{"ok": False, "error": "not measured: the time was up"}] * (len(trials) - len(out))
+        out, measured, self.pace = timed_eval(self.wi, trials, self.s.deadline, self.pace)
+        self.trials += measured
+        if measured < len(trials):
+            self.stopped_early = True
+        return out
 
     def _attrs(self, cand: Mapping[str, Any], attribute: Optional[str] = None) -> Dict[str, str]:
         return {str(n): attribute or self.s.default_attribute for n in cand.get("attr") or []}

@@ -138,6 +138,10 @@ def test_trials_measure_the_same_text_an_edit_would_write(real_xml):
     class Bridge:
         def eval(self, code):
             return {"mods": []}
+
+        def request(self, cmd, **params):
+            assert cmd == "look_unread"
+            return {"items": [{"lines": []}]}
     build = Build.loads(real_xml)
     live_edit.set_item(build, "Amulet", WORN)
     trials = [{"add": [1]}, {"item": {"slot": "Amulet", "text": BARE}}]

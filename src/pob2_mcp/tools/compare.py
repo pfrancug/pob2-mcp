@@ -16,7 +16,8 @@ from .common import mcp
 def compare_changes(changes: List[Dict[str, Any]], fields: Optional[List[str]] = None) -> Dict[str, Any]:
     """What-if: PoB's numbers for the open build before and after `changes` (same shapes as edit_build).
 
-    The open build is not changed; PoB calculates a hidden copy.
+    The open build is not changed; PoB calculates a hidden copy. `not_modelled` lists what the
+    change brings in or takes out (`removed`) that PoB does not count, so the difference leaves it out.
     """
     def run() -> Dict[str, Any]:
         with common.Bridge() as bridge:
@@ -25,7 +26,11 @@ def compare_changes(changes: List[Dict[str, Any]], fields: Optional[List[str]] =
             applied = changes_tools._apply_changes(build, changes, bridge)
         before = common._calc(xml, fields)["stats"]
         after = common._calc(build.to_xml(), fields)["stats"]
-        return {"source": "Path of Building", "applied": applied, "stats": common._delta(before, after, fields)}
+        out = {"source": "Path of Building", "applied": applied, "stats": common._delta(before, after, fields)}
+        uncounted = diagnostics.change_notes(xml, build)
+        if uncounted:
+            out["not_modelled"] = uncounted
+        return out
     return common._safe(run)
 
 
@@ -50,6 +55,9 @@ def compare_options(options: Dict[str, List[Dict[str, Any]]], fields: Optional[L
         for name, (applied, variant_xml) in variants.items():
             stats = common._calc(variant_xml, fields)["stats"]
             results.append({"option": name, "applied": applied, "stats": common._delta(current, stats, fields, keep=sort_by)})
+            uncounted = diagnostics.change_notes(xml, variant_xml)
+            if uncounted:
+                results[-1]["not_modelled"] = uncounted
         if sort_by:
             def key(row: Dict[str, Any]) -> float:
                 value = row["stats"].get(sort_by, {}).get("after")
@@ -152,6 +160,11 @@ def evaluate_many(trials: List[Dict[str, Any]], fields: Optional[List[str]] = No
             rows.sort(key=key, reverse=True)
         if limit and limit > 0:
             rows = rows[:limit]
+        gems = [entry["gem"] for t in trials for entry in t.get("gems") or [] if entry.get("gem")]
+        gems += [name for t in trials for names in t.get("new_groups") or [] for name in names]
+        uncounted = diagnostics.gem_notes([str(g) for g in gems])
+        if uncounted:
+            answer["not_counted_by_pob"] = uncounted
         return {**answer, "results": rows}
     return common._safe(run)
 
@@ -160,9 +173,17 @@ def _passive_names() -> Dict[int, Dict[str, Any]]:
     """Node id -> name and type from PoB's tree; empty when PoB cannot say."""
     try:
         reply = common._request("look_passives", limit=5000, rank=True)
-        return {int(n["id"]): n for n in reply.get("passives", [])}
+        # the tree's own name: a passive the open build has made a choice for is renamed
+        names = {int(n["id"]): {**n, "name": n.get("tree_name") or n.get("name")} for n in reply.get("passives", [])}
     except Exception:  # noqa: BLE001 - names are a nicety, the ids still stand
         return {}
+    try:
+        for reward in common._request("look_quests").get("quest_rewards", []):
+            if reward.get("options") and int(reward["id"]) in names:
+                names[int(reward["id"])]["options"] = {o["effect_id"]: o["name"] for o in reward["options"]}
+    except Exception:  # noqa: BLE001 - the effect ids still stand
+        pass
+    return names
 
 
 def _differences(xml_a: str, xml_b: str) -> Dict[str, Any]:
@@ -175,12 +196,18 @@ def _build_xml(ref: str) -> str:
 
 @mcp.tool()
 def diff_builds(a: str, b: str = "open") -> Dict[str, Any]:
-    """What differs between two builds, in plain terms: gear, passives, gems, configuration.
+    """What differs between two builds in what each has active, in plain terms: gear and tree
+    jewels, passives, gems, configuration, custom modifiers, party buffs.
 
     a, b: a path in PoB's build folder, or "open" for the build open in PoB. Nothing is
-    changed. Shows items per slot (name and modifier lines only on one side), allocated
-    passives only in a or only in b (with names), gem differences per socket group, and
-    Configuration differences. For the numbers, use compare_builds.
+    changed. Shows items per slot (lines only on one side: modifiers, quality, runes; a tree
+    jewel's slot is "Jewel <passive id>"), passives only in a or only in b (with names) and
+    those taken with another choice or in another weapon set, gem differences per socket group
+    (level, quality, on or off, part, minion, stages, count), and Configuration: what the player
+    chose in `config`, what PoB fills in itself in `config_filled_in_by_pob`. `identical` is
+    true only when the saved builds do not differ either; a difference outside what is active
+    (another set, an item not worn) shows as `other_differences`. For the numbers, use
+    compare_builds.
     """
     def run() -> Dict[str, Any]:
         return {"source": "Path of Building", "a": a, "b": b,

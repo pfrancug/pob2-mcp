@@ -36,6 +36,9 @@ def _label_items(bridge: common.Bridge, xml: str, lua_trials: List[Dict[str, Any
         item["text"], note = item_labels.complete(item["text"], live_edit.item_originals(build, item["slot"]), lookup)
         if note:
             notes[i] = note
+    for (i, _), found in zip(items, item_labels.unread(bridge, [item["text"] for _, item in items])):
+        if found:
+            notes.setdefault(i, {}).update(found)
     return notes
 
 

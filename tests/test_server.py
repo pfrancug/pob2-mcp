@@ -738,6 +738,9 @@ class _FakeItems:
     def slots(self):
         return {slot: ("1" if text else "0") for slot, text in self._items.items()}
 
+    def worn(self):
+        return {slot: "1" for slot, text in self._items.items() if text}
+
     def get_item(self, slot):
         text = self._items.get(slot)
         return _FakeItem(text) if text else None

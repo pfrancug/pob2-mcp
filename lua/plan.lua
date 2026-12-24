@@ -110,7 +110,8 @@ function handlers.wi_gem_groups(req)
   -- the count is global in PoB: give it back to the build on screen
   restore(visible)
   if visible and visible.skillsTab then pcall(visible.skillsTab.UpdateGlobalGemCountAssignments, visible.skillsTab) end
-  return { count = total, allowed = allowed, counted = counted }
+  return { count = total, allowed = allowed, counted = counted,
+           granted = shared.countedGranted and shared.countedGranted(bm) or nil }
 end
 
 -- The character level PoB's top bar asks for the tree as it is now ("Required Level",

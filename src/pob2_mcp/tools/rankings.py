@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from .. import live_gems
+from .. import diagnostics, live_gems
 from ..api import Build
 from ..itemtext import pob_item_mods, pob_item_title, pob_item_without
 from ..objective import Objective, endless_damage
@@ -106,7 +106,58 @@ def _head(metric: str, objective: Objective, answer: Dict[str, Any]) -> Dict[str
         out["metric"] = metric
     if "objective" in answer:
         out["objective"] = answer["objective"]
+    note = _metric_note(metric, objective, answer.get("base") or {})
+    if note:
+        out["metric_note"] = note
     return out
+
+
+def _metric_note(metric: str, objective: Objective, base: Dict[str, Any]) -> str:
+    """Why ranking by this stat can mislead, read from PoB's numbers for the build as it is."""
+    stats = list(objective.goals) if objective.weighted else [metric]
+    zero = [s for s in stats if base.get(s) == 0]
+    if zero:
+        note = f"PoB shows {', '.join(zero)} as 0 for this build now, so a change that does nothing here may still help."
+        if any("DPS" in s or "Damage" in s for s in zero):
+            note += (" If the main skill deals its damage through a minion, use MinionDPS; if another group deals it, "
+                     "make that one the main group (edit_build main_group).")
+        return note
+    total, combined = base.get("TotalDPS"), base.get("CombinedDPS")
+    if "CombinedDPS" in stats and total and combined is not None and combined < total * 0.999:
+        return ("PoB shows damage per use for the main skill, so CombinedDPS is one use, not a second: a faster use "
+                "rate does not show in it. TotalDPS is per second.")
+    return ""
+
+
+#: said for a build with Enduring Legacy: PoB 0.27's Spirit cost for its banners is low
+_ENDURING_LEGACY = ("This build holds banners in Enduring Legacy. PoB charges less Spirit for them than the game "
+                    "does (seen in game with PoB 0.27: 36 Spirit per banner where PoB counts 14 to 15), so PoB's "
+                    "free Spirit is too high.")
+
+
+def _has_legacy(groups: Any) -> bool:
+    """Is Enduring Legacy on in one of these socket groups?"""
+    return any(g.get("enabled", True) and any(gem.get("name") == "Enduring Legacy" and gem.get("enabled", True)
+                                              for gem in g.get("gems") or []) for g in groups or [])
+
+
+def _game_spirit(base: Dict[str, Any], spirit_free: Optional[float], groups: Any) -> Tuple[float, Dict[str, Any]]:
+    """How much more free Spirit the game shows than PoB (negative: less), and what the answer
+    says about it: both numbers, and a warning when PoB's is known to be off."""
+    out: Dict[str, Any] = {}
+    offset = 0.0
+    if spirit_free is not None:
+        if not isinstance(base.get(SPIRIT), (int, float)):
+            raise ValueError("PoB reports no Spirit for this build, so spirit_free cannot be compared")
+        offset = spirit_free - base[SPIRIT]
+        out["spirit"] = {"in_game_free": spirit_free, "pob_free": base[SPIRIT],
+                         "note": "whether Spirit is enough is judged by the game's number; what each change "
+                                 "reserves is PoB's"}
+    if _has_legacy(groups):
+        out["spirit_warning"] = _ENDURING_LEGACY + ("" if spirit_free is not None else
+                                                    " Give spirit_free, the free Spirit the game shows, to have "
+                                                    "it judged by the game.")
+    return offset, out
 
 
 def _verify_count(verify: int, limit: int) -> int:
@@ -261,7 +312,8 @@ def rank_passives(metric: str = "CombinedDPS", max_path_cost: int = 3, types: Op
 def rank_supports(group: int, metric: str = "CombinedDPS", fields: Optional[List[str]] = None,
                   config: Optional[Dict[str, Any]] = None, query: str = "", limit: int = 15,
                   verify: int = 5, goals: Optional[Dict[str, float]] = None,
-                  limits: Optional[List[Dict[str, Any]]] = None, rank_by: str = "gain") -> Dict[str, Any]:
+                  limits: Optional[List[Dict[str, Any]]] = None, rank_by: str = "gain",
+                  spirit_free: Optional[float] = None) -> Dict[str, Any]:
     """Which support gem helps most when added to a socket group (1-based, as get_build
     lists them): every support PoB knows is tried on its own, one past the group's last slot,
     against the open build as it is now. Supports that change nothing (they do not fit the
@@ -275,13 +327,16 @@ def rank_supports(group: int, metric: str = "CombinedDPS", fields: Optional[List
     goals / limits: as evaluate_many (goals replace metric; rows that break a limit come last).
     A support that reserves Spirit has `spirit` (how much, by PoB) and `per_spirit` (the gain,
     or the score, per Spirit). rank_by="per_spirit" lists only those, best per Spirit first;
-    rank_spirit does the same for whole skills.
+    rank_spirit does the same for whole skills. `fits` says whether there is enough free Spirit:
+    PoB's, or spirit_free, the free Spirit the game shows, when it differs.
+    `not_counted_by_pob` names supports whose effect PoB leaves out: their gain is not real.
     """
     def run() -> Dict[str, Any]:
         objective = Objective.parse(metric, goals, limits)
         if rank_by not in ("gain", "per_spirit"):
             raise ValueError('rank_by is "gain" or "per_spirit"')
-        groups = live_gems.read_skill_groups(Build.loads(common._open_xml()))
+        build = Build.loads(common._open_xml())
+        groups = live_gems.read_skill_groups(build)
         active = next((s for s in groups["skill_sets"] if s.get("active")), None)
         found = next((g for g in (active or {}).get("groups", []) if g["index"] == group), None)
         if found is None:
@@ -302,6 +357,7 @@ def rank_supports(group: int, metric: str = "CombinedDPS", fields: Optional[List
                                       objective=objective), metric, objective)
         base = answer["base"]
         field = "score" if objective.weighted else "gain"
+        offset, spirit = _game_spirit(base, spirit_free, (active or {}).get("groups"))
         rows, failed = [], 0
         for row in answer["rows"]:
             if not row.get("ok"):
@@ -316,6 +372,8 @@ def rank_supports(group: int, metric: str = "CombinedDPS", fields: Optional[List
             entry["changes"] = row["change"]
             _with_verified(_judged(entry, row), row)
             _per_spirit(entry, field, row["change"])
+            if "spirit" in entry:
+                entry["fits"] = row["change"][SPIRIT]["after"] + offset >= -1e-6
             if by_spirit and "per_spirit" not in entry:
                 continue
             rows.append(entry)
@@ -325,6 +383,10 @@ def rank_supports(group: int, metric: str = "CombinedDPS", fields: Optional[List
                "results": rows[:limit] if limit > 0 else rows}
         if by_spirit:
             out["that_reserve_spirit"] = out.pop("that_change_something")
+        out.update(spirit)
+        uncounted = diagnostics.gem_notes([g["name"] for g in supports], build)
+        if uncounted:
+            out["not_counted_by_pob"] = uncounted
         if failed:
             out["could_not_calculate"] = failed
         if "verification" in answer:
@@ -575,7 +637,8 @@ def rank_items(metric: str = "CombinedDPS", slots: Optional[List[str]] = None,
     `without` every reported stat that moves. Nothing is changed or saved.
 
     metric: a PoB stat ("CombinedDPS", "TotalEHP", "Life", ...). slots: e.g. ["Helmet",
-    "Ring 1"] (default: every slot that holds an item, jewels and flasks included).
+    "Ring 1", "Jewel 20785"] (default: every slot that holds an item, flasks and the jewels on
+    the passive tree included).
     fields / config: as evaluate_many. verify: the biggest N are re-checked with PoB's full
     calculation (see evaluate_many). Use rank_item_mods for what each mod on one item is worth.
     goals: as evaluate_many; `worth` is then the weighted score lost without the item.
@@ -589,8 +652,8 @@ def rank_items(metric: str = "CombinedDPS", slots: Optional[List[str]] = None,
         if slots:
             wanted = {str(s).strip().lower(): str(s).strip() for s in slots}
         found = []
-        for slot, item_id in build.items.slots().items():
-            if item_id in ("0", "", None) or (wanted is not None and slot.lower() not in wanted):
+        for slot in build.items.worn():
+            if wanted is not None and slot.lower() not in wanted:
                 continue
             item = build.items.get_item(slot)
             if item is not None:
@@ -616,6 +679,10 @@ def rank_items(metric: str = "CombinedDPS", slots: Optional[List[str]] = None,
     return common._safe(run)
 
 
+#: lines at the end of an item's text that say what was done to it (Item.lua)
+_ITEM_STATES = {"Corrupted", "Mirrored", "Sanctified"}
+
+
 @mcp.tool()
 def rank_item_mods(slot: str, metric: str = "CombinedDPS", fields: Optional[List[str]] = None,
                    config: Optional[Dict[str, Any]] = None, verify: int = 5,
@@ -635,7 +702,9 @@ def rank_item_mods(slot: str, metric: str = "CombinedDPS", fields: Optional[List
         if item is None:
             raise ValueError(f"no item in {slot}")
         raw = common._item_text(item.raw_text)
-        lines = pob_item_mods(raw)
+        # not modifiers: the item's state, and lines of another version or variant of a unique
+        shown = {" ".join(line.split()) for line in diagnostics.shown_lines(raw)} - _ITEM_STATES
+        lines = [line for line in pob_item_mods(raw) if " ".join(line[2].split()) in shown]
         if not lines:
             raise ValueError(f"the item in {slot} has no modifiers to measure")
         keys = objective.keys(fields or common.HEADLINE)
@@ -666,7 +735,10 @@ def rank_allocated(metric: str = "CombinedDPS", types: Optional[List[str]] = Non
     numbers are compared with the build as it is now. `worth` is how much of `metric` the
     build loses without it, `without` every reported stat that moves. Results are sorted
     least valuable first, so the weakest points come first; a passive that is needed to
-    reach others shows their loss too. Nothing is changed or saved.
+    reach others shows their loss too. Quest reward passives cost no point and are left out.
+    A worth of 0 means PoB's reported stats do not move, not that the passive does nothing: what
+    it gives allies, or an effect PoB does not count, does not show, and a passive in a weapon set
+    (`weapon_set`) counts only while the main skill uses that set. Nothing is changed or saved.
 
     types: any of Notable, Keystone, Normal (default all three). metric, fields, config and
     verify: as rank_items (verify re-checks the least valuable N, the likely waste).
@@ -684,7 +756,12 @@ def rank_allocated(metric: str = "CombinedDPS", types: Optional[List[str]] = Non
         kinds = {known[t] for t in wanted}
         with common.Bridge(timeout=60.0) as bridge:
             reply = bridge.request("look_passives", limit=5000, rank=True)
-        nodes = [n for n in reply.get("passives", []) if n.get("allocated") and n.get("type") in kinds]
+        taken = [n for n in reply.get("passives", []) if n.get("allocated") and n.get("type") in kinds]
+        # quest rewards cost no point, so they can not be a wasted one
+        nodes = [n for n in taken if not (n.get("free") or n.get("quest_reward"))]
+        head = {"order": "least valuable first"}
+        if len(nodes) < len(taken):
+            head["free_passives_left_out"] = f"{len(taken) - len(nodes)} (quest rewards: they cost no passive point)"
         if not nodes:
             return {"source": "Path of Building", "metric": metric, "measured": 0, "results": []}
         keys = objective.keys(fields or common.HEADLINE)
@@ -699,11 +776,13 @@ def rank_allocated(metric: str = "CombinedDPS", types: Optional[List[str]] = Non
 
         def describe(position: int, row: Dict[str, Any]) -> Dict[str, Any]:
             node = nodes[position]
-            return {"node": node["id"], "name": node["name"], "type": node["type"], "stats": node.get("stats")}
+            row = {"node": node["id"], "name": node["name"], "type": node["type"], "stats": node.get("stats")}
+            row.update({k: node[k] for k in ("weapon_set", "ascendancy") if node.get(k)})
+            return row
         rows, failed = _worth_rows(answer, metric, describe, objective)
         rows.sort(key=lambda r: (r.get("needed_for_limits", False), r["worth"]))
         _fix_verified_worth(rows, metric, objective)
-        return _worth_answer(answer, metric, {"order": "least valuable first"}, rows, failed, limit, objective)
+        return _worth_answer(answer, metric, head, rows, failed, limit, objective)
     return common._safe(run)
 
 
@@ -711,7 +790,8 @@ def rank_allocated(metric: str = "CombinedDPS", types: Optional[List[str]] = Non
 def rank_spirit(metric: str = "CombinedDPS", query: str = "", fields: Optional[List[str]] = None,
                 config: Optional[Dict[str, Any]] = None, limit: int = 15, verify: int = 5,
                 goals: Optional[Dict[str, float]] = None,
-                limits: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+                limits: Optional[List[Dict[str, Any]]] = None,
+                spirit_free: Optional[float] = None) -> Dict[str, Any]:
     """What the next Spirit is worth: how much each skill that reserves Spirit gives per Spirit.
     `in_build` has the open build's skill groups that reserve Spirit, each taken out on its
     own (`worth` is what the build loses, as rank_items); `new` has the skills PoB knows that
@@ -721,16 +801,18 @@ def rank_spirit(metric: str = "CombinedDPS", query: str = "", fields: Optional[L
 
     Each row has `spirit` (what it reserves, by PoB) and `per_spirit` (gain, worth or score per
     Spirit); `new` rows also `fits` (false: more Spirit than is free, see `spirit_free`).
+    spirit_free: the free Spirit the game shows, when it differs from PoB's; `fits` then goes by it.
     metric: a PoB stat. The numbers are the main skill's and the character's: a skill that only
     deals its own damage, or needs a choice first (a spectre, a socketed curse), shows no gain
-    and is counted in `new_without_gain`. What a group gives a party is not counted either.
+    and is counted in `new_without_gain`; `not_counted_by_pob` names skills whose effect PoB leaves out. What a group gives a party is not counted either.
     query narrows the new skills by name or tag ("herald", "fire"). fields / config: as evaluate_many.
     limit and verify count for each of the two lists (verify: re-checked with PoB's full
     calculation). goals / limits: as evaluate_many (goals replace metric).
     """
     def run() -> Dict[str, Any]:
         objective = Objective.parse(metric, goals, limits)
-        skills = live_gems.read_skill_groups(Build.loads(common._open_xml()))
+        build = Build.loads(common._open_xml())
+        skills = live_gems.read_skill_groups(build)
         groups = next((s for s in skills["skill_sets"] if s.get("active")), {}).get("groups", [])
         with common.Bridge(timeout=60.0) as bridge:
             known = bridge.request("look_gems", query="", support=False, limit=5000, rank=True).get("gems", [])
@@ -744,6 +826,7 @@ def rank_spirit(metric: str = "CombinedDPS", query: str = "", fields: Optional[L
         new = list(dict.fromkeys(g["name"] for g in known if g.get("reserves") and g["name"].lower() not in present))
         keys = _spirit_keys(objective, fields)
         out: Dict[str, Any] = {}
+        offset = 0.0
 
         def measure(trials: List[Dict[str, Any]], freed: bool) -> Dict[str, Any]:
             return _rank_rows(evaluate_tools._evaluate(
@@ -752,7 +835,10 @@ def rank_spirit(metric: str = "CombinedDPS", query: str = "", fields: Optional[L
 
         def opening(answer: Dict[str, Any]) -> None:
             if not out:
-                out.update(_head(metric, objective, answer), spirit_free=answer["base"].get(SPIRIT), base=answer["base"])
+                nonlocal offset
+                offset, spirit = _game_spirit(answer["base"], spirit_free, groups)
+                out.update(_head(metric, objective, answer), base=answer["base"], **spirit,
+                           spirit_free=answer["base"].get(SPIRIT) if spirit_free is None else spirit_free)
 
         def finish(rows: List[Dict[str, Any]], answer: Dict[str, Any], name: str, failed: List[Any]) -> None:
             out[name] = rows[:limit] if limit > 0 else rows
@@ -797,7 +883,7 @@ def rank_spirit(metric: str = "CombinedDPS", query: str = "", fields: Optional[L
                 if "per_spirit" not in entry or not entry[field]:
                     idle += 1
                     continue
-                entry["fits"] = row["change"][SPIRIT]["after"] >= 0
+                entry["fits"] = row["change"][SPIRIT]["after"] + offset >= -1e-6
                 rows.append(entry)
             rows.sort(key=_better_first("per_spirit"), reverse=True)
             finish(rows, answer, "new", failed)
@@ -806,8 +892,8 @@ def rank_spirit(metric: str = "CombinedDPS", query: str = "", fields: Optional[L
             return {"source": "Path of Building", "metric": metric, "in_build": [], "new": []}
         out.setdefault("in_build", [])
         out.setdefault("new", [])
-        if any(gem["name"] == "Enduring Legacy" and gem["enabled"] for g in groups if g["enabled"] for gem in g["gems"]):
-            from .solve import _ENDURING_LEGACY  # solve builds on this module
-            out["spirit_warning"] = _ENDURING_LEGACY
+        uncounted = diagnostics.gem_notes(new, build)
+        if uncounted:
+            out["not_counted_by_pob"] = uncounted
         return out
     return common._safe(run)

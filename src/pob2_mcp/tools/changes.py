@@ -16,7 +16,11 @@ def _apply_changes(build: Build, changes: List[Dict[str, Any]], bridge: Optional
         kind = change.get("type")
         if kind == "item":
             lookup = item_labels.pob_lookup(bridge) if bridge is not None else None
-            done.append(live_edit.set_item(build, change["slot"], common._item_text(change["text"]), lookup))
+            result = live_edit.set_item(build, change["slot"], common._item_text(change["text"]), lookup)
+            if bridge is not None:
+                text = common._item_text(build.items.get_item(change["slot"]).raw_text)
+                result.update(item_labels.unread(bridge, [text])[0])
+            done.append(result)
         elif kind == "equip":
             done.append(live_edit.equip_item(build, change["slot"], change["item_id"]))
         elif kind == "remove_item":

@@ -21,7 +21,8 @@ from .api import Build
 from .live_gems import read_skill_groups
 from .pob_calc import PoBCalc, PoBGroup
 
-__all__ = ["CHECKED_WITH", "EFFECTS", "Effect", "explain_damage", "not_modelled", "notes"]
+__all__ = ["CHECKED_WITH", "EFFECTS", "Effect", "change_notes", "explain_damage", "gem_notes", "not_modelled",
+           "notes", "shown_lines"]
 
 #: the PoB version the rows below were checked with
 CHECKED_WITH = "0.27.0"
@@ -86,7 +87,7 @@ def _numbers(text: str) -> List[int]:
     return [int(n) for n in re.findall(r"\d+", text)]
 
 
-def _shown_lines(raw: str) -> List[str]:
+def shown_lines(raw: str) -> List[str]:
     """An item's lines as PoB uses them: those of another version or variant than the
     selected one left out, without PoB's {tags}."""
     lines = [line.strip() for line in (raw or "").splitlines() if line.strip()]
@@ -186,20 +187,53 @@ def _banner_rows(build: Build, gems: Dict[str, List[int]]) -> List[Dict[str, str
     where = "; ".join(f"{name} in {_groups_text(groups)}" for name, groups in used.items())
     rows = []
     if not _config_on(build, _PLANTED):
-        held = " That includes banners in Enduring Legacy, which in game are always on." \
-            if "Enduring Legacy" in gems else ""
+        held = " That includes banners in Enduring Legacy, which in game work without being planted, though " \
+               "weaker than a planted one." if "Enduring Legacy" in gems else ""
         rows.append({"effect": "Banners", "where": where,
                      "pob": "Not counted now: PoB counts a banner's aura, also in the party export, only with the "
                             f"Configuration option \"Is Banner Planted?\" ({_PLANTED}) on.{held}",
                      "source": "act_str.lua effectCond BannerPlanted; measured"})
+    if "Enduring Legacy" in gems:
+        rows.append({"effect": "Enduring Legacy", "where": _groups_text(gems["Enduring Legacy"]),
+                     "pob": "Its banners are weaker than planted ones: PoB's own data for the gem lists much less aura "
+                            "magnitude (about half at high levels) and less area, but PoB applies neither. It shows "
+                            "them at full strength, so what they give is less than PoB says. PoB also "
+                            "charges too little Spirit for them.",
+                     "source": "Data/Skills/other.lua SupportEnduringLegacyReservationPlayer; SkillStatMap.lua has no "
+                               "entry for enduring_legacy_aura_effect_+%_final; Spirit seen in game"})
     twice = {name: groups for name, groups in used.items() if len(groups) > 1}
     if twice:
         rows.append({"effect": "The same banner twice",
                      "where": "; ".join(f"{name} in {_groups_text(groups)}" for name, groups in twice.items()),
-                     "pob": "PoB counts one copy (the stronger). In game a planted copy and the one in Enduring "
-                            "Legacy both work, so PoB's number is a lower bound there.",
+                     "pob": "PoB counts one copy, at full strength. In game a planted copy and the one in Enduring "
+                            "Legacy both work, the second at its lower strength.",
                      "source": "CalcPerform.lua mergeBuff; measured; stacking checked in game, December 2026"})
     return rows
+
+
+def gem_notes(names: Sequence[str], build: Optional[Build] = None) -> List[Dict[str, str]]:
+    """Which of these gems do something PoB leaves out, for tools that measure gems: a gain
+    of 0 for them says nothing. With `build`, banners too while its config has none planted."""
+    wanted = {str(name).lower() for name in names}
+    rows = [{"gem": gem, "pob": effect.pob} for effect in EFFECTS for gem in effect.gems if gem.lower() in wanted]
+    try:
+        planted = build is None or _config_on(build, _PLANTED)
+    except Exception:  # noqa: BLE001 - a note must not cost the caller PoB's numbers
+        planted = True
+    if not planted:
+        rows += [{"gem": name, "pob": f"Counted only with the Configuration option \"Is Banner Planted?\" ({_PLANTED}) "
+                                      "on, and it is off."} for name in BANNERS if name.lower() in wanted]
+    return rows
+
+
+def change_notes(before: Union[Build, str], after: Union[Build, str]) -> List[Dict[str, Any]]:
+    """The `not_modelled` rows a change brings in or takes out: there PoB's difference between
+    the two builds leaves something out. Never raises, like :func:`notes`."""
+    try:
+        old, new = not_modelled(before), not_modelled(after)
+    except Exception:  # noqa: BLE001 - a note must not cost the caller PoB's numbers
+        return []
+    return [row for row in new if row not in old] + [dict(row, removed=True) for row in old if row not in new]
 
 
 def _item_rows(build: Build, weapon_set: int) -> Tuple[List[Dict[str, str]], List[Tuple[str, List[str]]]]:
@@ -208,7 +242,7 @@ def _item_rows(build: Build, weapon_set: int) -> Tuple[List[Dict[str, str]], Lis
     counted: List[Tuple[str, List[str]]] = []
     idle: List[str] = []
     for slot, item_id in build.items.slots().items():
-        if item_id in ("", "0"):
+        if item_id in ("", "0") or build.items.jewel_node(slot) is not None:
             continue
         item = build.items.get_item(slot)
         if item is None:
@@ -217,17 +251,13 @@ def _item_rows(build: Build, weapon_set: int) -> Tuple[List[Dict[str, str]], Lis
         if _slot_set(slot) not in (None, weapon_set):
             idle.append(where)
             continue
-        counted.append((where, _shown_lines(item.raw_text)))
+        counted.append((where, shown_lines(item.raw_text)))
     # socketed jewels are listed per passive tree, not per item set
-    spec = build.tree._active_spec_element()  # noqa: SLF001 - package internal
-    allocated = set(build.tree.nodes())
-    for socket in spec.iter("Socket"):
-        node, item_id = socket.get("nodeId") or "", socket.get("itemId") or "0"
-        item = build.items.get_item_by_id(item_id) if item_id != "0" and node.isdigit() \
-            and int(node) in allocated else None
+    for slot in build.items.jewel_sockets(taken_only=True):
+        item = build.items.get_item(slot)
         if item is not None:
-            where = f"{item.name} (jewel socket {node})"
-            lines = _shown_lines(item.raw_text)
+            where = f"{item.name} ({slot})"
+            lines = shown_lines(item.raw_text)
             counted.append((where, lines))
             text = "\n".join(lines).lower()
             if "time-lost" in text and "in radius" in text \

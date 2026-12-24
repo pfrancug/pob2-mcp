@@ -48,6 +48,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Wrong or misleading answers, corrected. Restart PoB after updating (bridge 1.37).
+  - `diff_builds` no longer calls different builds identical: it compares chosen Configuration options, tree jewels, item quality and runes, weapon-set passives, attribute choices and every gem setting.
+  - `get_build` lists the passives taken and the jewels on the tree; passives show the attribute and quest reward chosen; `get_item`, `rank_items` and `edit_build` take the slot `Jewel <passive id>`.
+  - Item lines and custom modifiers PoB cannot read are named in `get_item`, `edit_build`, `evaluate_many` and `build_warnings` instead of being dropped in silence.
+  - `optimize_build` keeps to `max_seconds`, and neither optimiser says "no change helps" when the time was up first.
+  - `optimize_tree`, `optimize_build`, `rank_supports` and `rank_spirit` take `spirit_free` and warn that PoB charges too little Spirit for banners in Enduring Legacy; `not_modelled` says PoB shows those banners too strong.
+  - `find_mods` finds every mod an item type can have, `increased Armour` on a helmet for example, and refuses an unknown type.
+  - `audit_config` and `list_config` show the enemy values PoB fills in and the custom modifiers.
+  - `get_stats` names supports that do nothing, gems PoB calculates at another level, and stat names it does not know.
+  - Rankings and comparisons name gems whose effect PoB does not count, and say when the measured stat is 0 or per use.
+  - Set, class and notes edits keep their undo step when the new numbers cannot be read.
+  - A rune line without its label no longer stays on the item as a second modifier when the rune is changed through the item text.
+  - `find_uniques` shows one version of a unique, `spectre_info` lists monsters that share a name, `explain_stat` names the skill its buff and curse rows are for, `rank_item_mods` leaves out "Corrupted" and other versions' lines, and `party_apply` says which curses count.
 - Planner files: `export_planner` and `import_planner` name what a `.build` file cannot hold, such as pick-one quest rewards and jewels in the tree.
 - `import_planner` keeps the attribute the file names on Attribute passives; PoB's own import turns them all into Strength.
 - `find_gems` and `gem_info` call the gem's attribute shares `attribute_percent`, not `requires`: they are not requirement points.

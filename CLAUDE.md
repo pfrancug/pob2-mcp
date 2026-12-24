@@ -75,7 +75,8 @@ Targets Path of Building for Path of Exile 2 ("Path of Building 2", 0.27+) and P
     `export` also that copy's XML;
     `party_export`: PoB's Export Support text) and `lua/checks.lua` (`shared.flags`: the lines
     of PoB's "Warnings" badge for a hidden build, and supports of one family in a group;
-    returned by `wi_open`, `wi_apply` and `calc` with `flags`). `plan.lua` loads `lua/sets.lua`
+    returned by `wi_open`, `wi_apply` and `calc` with `flags`; also item lines and
+    custom modifiers PoB cannot read, idle supports, item-granted groups it counts). `plan.lua` loads `lua/sets.lua`
     (`set_manage`: PoB's set services and tree list; `set_class`; `set_loadout`; `set_variant`:
     sets switched on a hidden copy, because loading XML with other sets active keeps items that
     switching takes off). `lua/character.lua` loads `lua/planner.lua` (`planner_*`: PoB's own
@@ -90,6 +91,8 @@ Targets Path of Building for Path of Exile 2 ("Path of Building 2", 0.27+) and P
   free, standing alone); they are left out of `wi_tree` and stay fixed in `wi_links`. Seven
   are pick-one (`isMultipleChoiceVariant`), saved as `<Overrides><VariantOverride>` and
   set by `edit_build`'s `choose` change. Charm slots are 1 to 6.
+* **Tree jewels** are saved per passive tree (`<Spec><Sockets>`), not in the item set. `api.py` offers them
+  as slots `Jewel <passive id>`; use `items.worn()` for everything worn.
 * **Weapon-set passives.** A spec lists them in `<WeaponSet1..3 nodes>` (they are also in
   `nodes`); PoB's calculator reads `node.allocMode`. `allocate` with `weapon_set` mirrors
   `PassiveSpec:AllocNode` (ascendancy passives, keystones, jewel sockets stay in the main

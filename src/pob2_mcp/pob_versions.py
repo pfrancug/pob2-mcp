@@ -401,8 +401,8 @@ def uses(xml: str, kinds: Dict[str, Any], tree: Optional[str]) -> List[Dict[str,
     bases, uniques = index("bases", "name"), index("uniques", "name")
     runes, granted = index("runes", "name"), index("other_skills", "name")
     notables = {e["name"]: e for e in kinds.get("passives", {}).get("changed", [])}
-    for slot, item_id in build.items.slots().items():
-        item = build.items.get_item(slot) if item_id not in ("", "0") else None
+    for slot in build.items.worn():
+        item = build.items.get_item(slot)
         if item is None:
             continue
         add("bases", bases.get(item.base_type), slot=slot)

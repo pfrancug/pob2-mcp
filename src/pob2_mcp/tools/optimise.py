@@ -63,6 +63,29 @@ def _add_flags(answer: Dict[str, Any], checker: legality.Checker, runs: List[Any
         answer["not_allowed"] = list(left_out.values())[:MAX_NOT_ALLOWED]
 
 
+def _stopped(max_seconds: int, runs: List[Any], not_measured: Optional[Dict[str, int]] = None) -> Dict[str, Any]:
+    """`stopped_early`, when the time was up before the search was done: what it did not reach."""
+    if not not_measured and not any(r.stopped_early for r in runs):
+        return {}
+    text = f"the search used its {max_seconds} s before it finished"
+    if not_measured:
+        text += "; not measured at all: " + ", ".join(f"{n} {kind}" for kind, n in not_measured.items())
+    return {"stopped_early": text + ". What it did not try may still help: raise max_seconds, or give it less "
+                                    "to try (fewer parts, groups or slots)"}
+
+
+def _no_result(checked: List[Any], stopped: bool, what: str, whole: str) -> str:
+    """The note of an answer without results. A search cut short has not shown that nothing helps."""
+    if checked:
+        note = f"PoB's full calculation found none of the {whole} better than the build as it is and allowed"
+    elif stopped:
+        return (f"no {what} that helps was found before the time was up. The search did not finish, so this does "
+                "not say that there is none")
+    else:
+        note = f"PoB found no {what} that helps within these limits"
+    return note + ("; the search did not finish, so there may be others" if stopped else "")
+
+
 def _fast_total(entry: Dict[str, Any]) -> float:
     """What the fast calculator said the kept steps gain together."""
     return round(sum(step.get("fast_gain") or 0 for step in entry["steps"]), 4)
@@ -107,7 +130,7 @@ def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
                   candidates: int = 3, fields: Optional[List[str]] = None,
                   apply: int = 0, max_seconds: int = OPTIMIZE_SECONDS,
                   expected_build: str = "", quest_points: Optional[int] = None,
-                  keep_requirements: bool = True) -> Dict[str, Any]:
+                  keep_requirements: bool = True, spirit_free: Optional[float] = None) -> Dict[str, Any]:
     """Find a better passive tree for the open build: spend points (and, with `respec`,
     move points) where PoB says they help most. Works on hidden copies; the open build is
     not changed and nothing is saved. Returns the best few trees, each with a change list
@@ -152,6 +175,8 @@ def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
       (default the get_stats headline list). max_seconds: time for the search (10 to 600).
     keep_requirements: keep Strength, Dexterity and Intelligence at what the gems and items
       need, and Spirit not over-reserved (default true).
+    spirit_free: the free Spirit the game shows, when it differs from PoB's (PoB charges too
+      little for banners in Enduring Legacy). Spirit is then kept by the game's number.
 
     Each candidate has `changes` (pass to edit_build as is: deallocate, allocate, and the
     attribute chosen for each Attribute passive), the points it uses, the steps in order,
@@ -181,6 +206,8 @@ def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
             raise ValueError("apply is 0 (change nothing) or a result rank up to candidates")
         if points is not None and points < 0:
             raise ValueError("points is 0 or more")
+        if spirit_free is not None and not keep_requirements:
+            raise ValueError("spirit_free is used by keep_requirements, which is off")
         if not 10 <= max_seconds <= 600:
             raise ValueError("max_seconds is 10 to 600")
         known = {"notable": "Notable", "keystone": "Keystone", "normal": "Normal"}
@@ -214,7 +241,8 @@ def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
             wi = open_session(xml)
             try:
                 base = dict(wi.base)
-                objective.limits += _auto_limits(base, keep_requirements, False)
+                offset, spirit = rankings_tools._game_spirit(base, spirit_free, getattr(wi, "groups", None))
+                objective.limits += _auto_limits(base, keep_requirements, False, offset)
                 objective.check(base)
                 checker = settings.checker = legality.Checker(getattr(wi, "flags", None), keep_requirements)
                 tree = tree_opt.resolve(wi, settings)
@@ -305,8 +333,8 @@ def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
             results.append(row)
             if len(results) >= candidates:
                 break
-        answer: Dict[str, Any] = rankings_tools._head(metric, objective, {"objective": objective.summary(base)}
-                                       if objective.active else {})
+        answer: Dict[str, Any] = rankings_tools._head(metric, objective, {
+            "base": full_base, **({"objective": objective.summary(base)} if objective.active else {})})
         answer.update({
             "base": full_base,
             "points": {"available": settings.budget, "unspent_now": unspent, "respec": respec,
@@ -314,13 +342,10 @@ def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
             "searched_seconds": searched, "trials": sum(r.trials for r in runs),
             "results": results,
         })
-        if any(r.stopped_early for r in runs):
-            answer["stopped_early"] = (f"the search used its {max_seconds} s before it finished; raise "
-                                       "max_seconds for a fuller search")
+        answer.update(_stopped(max_seconds, runs))
         if not results:
-            answer["note"] = ("PoB found no passive change that helps within these points and limits"
-                              if not checked else
-                              "PoB's full calculation found none of the trees better than the build as it is and allowed")
+            answer["note"] = _no_result(checked, "stopped_early" in answer, "passive change", "trees")
+        answer.update(spirit)
         _add_flags(answer, checker, runs, checked, objective.endless)
         build_tools._apply_winner(answer, apply, measured)
         return answer
@@ -339,6 +364,9 @@ BUILD_PARTS = ("passives", "gems", "uniques", "anoints", "spares", "crafts")
 #: most seconds optimize_build searches by default (the full-calculation checks come after)
 OPTIMIZE_BUILD_SECONDS = 180
 
+#: most of that time the first measurement of the candidates may take
+MEASURE_SHARE = 0.5
+
 #: attribute and Spirit limits the optimisers keep unless keep_requirements is false
 _REQUIREMENT_LIMITS = (("Str", "ReqStr", "Strength meets gem and item requirements"),
                        ("Dex", "ReqDex", "Dexterity meets gem and item requirements"),
@@ -352,8 +380,9 @@ _AUTO_LIMIT_STATS = [*_REQUIREMENT_STATS, "MissingFireResist", "MissingColdResis
 PROTECT_EHP_DROP_PERCENT = 10
 
 
-def _auto_limits(base: Dict[str, Any], requirements: bool, defences: bool) -> List[Any]:
-    """The optimisers' own limits, for the stats PoB reports for this build."""
+def _auto_limits(base: Dict[str, Any], requirements: bool, defences: bool, spirit_offset: float = 0) -> List[Any]:
+    """The optimisers' own limits, for the stats PoB reports for this build. `spirit_offset`:
+    how much more free Spirit the game shows than PoB (negative: less)."""
     from ..objective import Limit
 
     def has(*stats: str) -> bool:
@@ -362,7 +391,8 @@ def _auto_limits(base: Dict[str, Any], requirements: bool, defences: bool) -> Li
     if requirements:
         out += [Limit(stat, "at_least", req, name) for stat, req, name in _REQUIREMENT_LIMITS if has(stat, req)]
         if has("SpiritUnreserved"):
-            out.append(Limit("SpiritUnreserved", "at_least", 0, "Spirit not over-reserved"))
+            out.append(Limit("SpiritUnreserved", "at_least", -spirit_offset if spirit_offset else 0,
+                             "Spirit not over-reserved" + (" in game" if spirit_offset else "")))
     if defences:
         out += [Limit(f"Missing{e}Resist", "at_most", 0, f"{e} resistance capped")
                 for e in ("Fire", "Cold", "Lightning") if has(f"Missing{e}Resist")]
@@ -422,7 +452,7 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
                    protect_defences: bool = True, exclude: Optional[List[str]] = None, candidates: int = 3,
                    fields: Optional[List[str]] = None, apply: int = 0, craft_roll: Optional[float] = None,
                    max_seconds: int = OPTIMIZE_BUILD_SECONDS, expected_build: str = "",
-                   quest_points: Optional[int] = None) -> Dict[str, Any]:
+                   quest_points: Optional[int] = None, spirit_free: Optional[float] = None) -> Dict[str, Any]:
     """Improve the open build's passives, support gems and items together, one swap at a
     time, where PoB says it helps most. Works on hidden copies; the open build is not
     changed and nothing is saved. Returns the best few builds, each with one change list
@@ -464,6 +494,7 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
     metric / goals / limits: what "better" means, as evaluate_many.
     keep_requirements: also keep Strength, Dexterity and Intelligence at what the gems and
       items need, and Spirit not over-reserved. Default true.
+    spirit_free: the free Spirit the game shows, as optimize_tree.
     protect_defences: also keep elemental resistances capped and TotalEHP from dropping
       more than 10%, so a damage search does not trade away the build's defences. Default
       true; set false to search on `limits` alone.
@@ -516,6 +547,8 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
             raise ValueError("apply is 0 (change nothing) or a result rank up to candidates")
         if points is not None and points < 0:
             raise ValueError("points is 0 or more")
+        if spirit_free is not None and not keep_requirements:
+            raise ValueError("spirit_free is used by keep_requirements, which is off")
         if not 20 <= max_seconds <= 900:
             raise ValueError("max_seconds is 20 to 900")
         known = {"notable": "Notable", "keystone": "Keystone", "normal": "Normal"}
@@ -622,7 +655,8 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
             wi = open_session(xml)
             try:
                 base = dict(wi.base)
-                objective.limits += _auto_limits(base, keep_requirements, protect_defences)
+                offset, spirit = rankings_tools._game_spirit(base, spirit_free, getattr(wi, "groups", None))
+                objective.limits += _auto_limits(base, keep_requirements, protect_defences, offset)
                 objective.check(base)
                 checker = legality.Checker(getattr(wi, "flags", None), keep_requirements)
                 tree = tree_opt.resolve(wi, tree_settings)
@@ -644,9 +678,12 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
                                               deadline=started + max_seconds, checker=checker)
                 if not (use_passives or supports or catalog.uniques or anoints or spares or crafts):
                     raise ValueError("nothing to try: " + "; ".join(notes or ["no parts chosen"]))
+                now = time.monotonic()
+                settings.measure_until = now + max(0.0, started + max_seconds - now) * MEASURE_SHARE
                 catalog.prepare(wi, objective, base, settings)
                 if candidates > 1:  # the first run gets the larger share; later ones split the rest
-                    settings.deadline = started + max_seconds * (0.6 if candidates == 2 else 0.5)
+                    now = time.monotonic()
+                    settings.deadline = now + (started + max_seconds - now) * (0.6 if candidates == 2 else 0.5)
                 first = build_opt.Run(wi, settings, base, catalog, open_session).run()
                 wi = first.wi
                 runs.append(first)
@@ -717,8 +754,8 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
             results.append(row)
             if len(results) >= candidates:
                 break
-        answer: Dict[str, Any] = rankings_tools._head(metric, objective, {"objective": objective.summary(base)}
-                                       if objective.active else {})
+        answer: Dict[str, Any] = rankings_tools._head(metric, objective, {
+            "base": full_base, **({"objective": objective.summary(base)} if objective.active else {})})
         answer.update({
             "base": full_base,
             "parts": wanted_parts,
@@ -731,12 +768,13 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
         })
         if notes:
             answer["notes"] = notes
-        if any(r.stopped_early for r in runs):
-            answer["stopped_early"] = (f"the search used its {max_seconds} s before it finished; raise "
-                                       "max_seconds for a fuller search")
+        answer.update(_stopped(max_seconds, runs, catalog.not_measured))
         if not results:
-            answer["note"] = ("PoB found no change that helps within these parts and limits" if not checked else
-                              "PoB's full calculation found none of the builds better than the build as it is and allowed")
+            answer["note"] = _no_result(checked, "stopped_early" in answer, "change", "builds")
+        answer.update(spirit)
+        uncounted = diagnostics.gem_notes([s["name"] for s in supports], original_build)
+        if uncounted:
+            answer["not_counted_by_pob"] = uncounted
         _add_flags(answer, checker, runs, checked, objective.endless)
         build_tools._apply_winner(answer, apply, measured)
         return answer
@@ -965,6 +1003,26 @@ def party_export(build: str = "open", expected_build: str = "") -> Dict[str, Any
     return common._safe(run)
 
 
+def _party_curses(xml: str, sections: List[Dict[str, str]]) -> Dict[str, Any]:
+    """The curses PoB puts on the enemy with this party, and those the support gives that it
+    leaves out; empty when PoB cannot say."""
+    from . import party as party_tools
+
+    try:
+        with common.Bridge(timeout=60.0) as bridge, common.WhatIf(xml, fields=["CombinedDPS"], bridge=bridge) as wi:
+            result = party_tools._Pair(bridge, wi, ["CombinedDPS"]).carry(sections)
+    except Exception as exc:  # noqa: BLE001 - the numbers stand without it
+        return {"curses_unknown": f"PoB could not say which curses count: {exc}"}
+    out: Dict[str, Any] = {"curses": result["curses"], "enemy_curse_limit": result["curse_limit"]}
+    unused = party_tools._unused_curses(sections, result)
+    if unused:
+        out["curses_not_used"] = unused
+        out["curse_note"] = ("PoB leaves out some curses the support gives: it allows as many as the build's own curse "
+                             "limit, its own curses first, and picks among the support's in no fixed order, so the "
+                             "numbers can change between calls. rank_party measures each choice.")
+    return out
+
+
 @mcp.tool()
 def party_apply(support: str = "", apply: bool = False, clear: bool = False,
                 fields: Optional[List[str]] = None, expected_build: str = "") -> Dict[str, Any]:
@@ -979,7 +1037,8 @@ def party_apply(support: str = "", apply: bool = False, clear: bool = False,
     build in PoB (not saved), with one undo_edit step.
     fields: stats to show (default the get_stats headline list).
     expected_build: name or path of the build that must be open; refuses if another one is.
-    The answer's `build` names the build that was measured.
+    The answer's `build` names the build that was measured, `curses` the curses that count on
+    the enemy and `curses_not_used` those of the support PoB leaves out.
     """
     def run() -> Dict[str, Any]:
         from .. import party
@@ -1004,6 +1063,8 @@ def party_apply(support: str = "", apply: bool = False, clear: bool = False,
         after = common._calc(build.to_xml(), fields)["stats"]
         out: Dict[str, Any] = {"source": "Path of Building", "build": name, "support": None if clear else support,
                                "buffs": buffs, **change, "stats": common._delta(before, after, fields)}
+        if any(s.get("name") == "Curse" and s.get("text") for s in sections):
+            out.update(_party_curses(original, [{"name": s["name"], "text": s.get("text") or ""} for s in sections]))
         if support_notes:
             out["support_notes"] = support_notes
         if apply:

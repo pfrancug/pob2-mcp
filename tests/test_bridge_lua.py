@@ -266,3 +266,20 @@ def test_removing_a_passive_names_the_weapon_set_passives_it_carries():
       local _, b = wiRemoveSet(spec, { 4 })
       return #a .. ":" .. tostring(a[1] and a[1].id) .. "|" .. #b .. "|" .. tostring(nodes[2].alloc and nodes[3].alloc)""")
     assert out == "1:3|0|true"
+
+
+def test_a_gems_level_with_bonuses_and_why_a_support_does_nothing():
+    source = BRIDGE.read_text(encoding="utf-8")
+    chunk = source[source.index("local function groupGems"):source.index("-- fields: stats to report for the group next")]
+    out = _run_lua(chunk + """
+local skill = { name = "Spark" }
+local good, idle = { support = true, name = "Good" }, { support = true, name = "Idle" }
+local a = { nameSpec = "Spark", level = 20, grantedEffect = skill }
+local b = { nameSpec = "Good", level = 1, grantedEffect = good }
+local c = { nameSpec = "Idle", level = 1, grantedEffect = idle }
+local gems = groupGems({ gemList = { a, b, c }, displaySkillList = { { effectList = {
+  { grantedEffect = skill, srcInstance = a, level = 23 }, { grantedEffect = good, srcInstance = b, level = 1 } } } } })
+local out = {}
+for _, g in ipairs(gems) do out[#out + 1] = g.name .. ":" .. tostring(g.effective_level) .. ":" .. tostring(g.inactive_reason) end
+return table.concat(out, " ")""")
+    assert out == "Spark:23:nil Good:nil:nil Idle:nil:cannot_apply"

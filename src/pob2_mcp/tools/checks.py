@@ -25,8 +25,10 @@ def build_warnings() -> Dict[str, Any]:
     is taken and, for pick-one rewards, the options and the one chosen.
 
     `attention` lists the resistances below their cap, the pools with nothing unreserved,
-    two supports of the same family on one skill (PoB silently counts only one) and quest reward passives not taken, so the problems are easy to spot. The open build
-    is not changed.
+    two supports of the same family on one skill (PoB silently counts only one), supports that
+    do nothing, item lines and custom modifiers PoB cannot read (`unread_item_lines`,
+    `custom_modifiers`; PoB leaves them out of every number), and quest reward passives not
+    taken, so the problems are easy to spot. The open build is not changed.
     """
     def run() -> Dict[str, Any]:
         answer = common._request("look_warnings")
@@ -40,6 +42,20 @@ def build_warnings() -> Dict[str, Any]:
             elif pool["total"] and pool["unreserved"] == 0:
                 attention.append(f"{pool['pool']} is fully reserved")
         attention += [legality.family_line(f) for f in answer.pop("same_family", None) or []]
+        for idle in answer.pop("idle_gems", None) or []:
+            if idle["reason"] in ("cannot_apply", "unsupported"):  # the superseded ones are listed above
+                attention.append(f"{idle['gem']} in group {idle['group']} does nothing: "
+                                 + common.IDLE_REASONS[idle["reason"]])
+        for item in answer.get("unread_item_lines") or []:
+            attention.append(f"PoB cannot read {len(item['lines'])} line(s) of {item['item']} ({item['slot']}), so its "
+                             "numbers leave them out: " + "; ".join(item["lines"]))
+        for block in answer.get("custom_modifiers") or []:
+            if block.get("enabled") and block.get("not_read"):
+                attention.append("PoB cannot read these custom modifiers, so they do nothing: "
+                                 + "; ".join(block["not_read"]))
+        granted = answer.pop("granted_groups_counted", None) or []
+        if granted and any("too many gem groups" in line for line in answer.get("warnings", [])):
+            attention.append(legality.granted_group_line(granted))
         rewards = answer.get("quest_rewards") or []
         missing = [r["name"] for r in rewards if not r.get("allocated")]
         unchosen = [r["name"] for r in rewards if r.get("allocated") and r.get("options") and not r.get("chosen")]
@@ -80,7 +96,8 @@ def explain_stat(stat: str = "", skill: str = "", group: int = 0, minion: bool =
     "label". `exact` is false when no row shows the stat itself. Plain words ("cooldown",
     "stun") match the Calcs tab's row labels instead. Without a match (or with no `stat`)
     `available` lists the rows PoB has for the skill, with the stat names each one uses.
-    `minion` explains the minion's numbers. `limit` caps the rows, `max_rows` the lines of
+    A row with `for_skill` comes from the Calcs tab's own calculation (buffs and curses), which is
+    for that skill, the one picked there. `minion` explains the minion's numbers. `limit` caps the rows, `max_rows` the lines of
     each table (`total_rows` gives the full count).
 
     `buff_mode` is the Calcs tab's "Mode": "unbuffed", "buffed", "combat" (in combat) or
@@ -166,8 +183,10 @@ def audit_config(limit: int = 80) -> Dict[str, Any]:
     """What the open build's Configuration tab assumes: every option that differs from PoB's
     default (enemy type and level, charges, conditions, ...) with its
     value and default, grouped by section, so a number is not read without knowing what it
-    was measured against. `enemy` lists the enemy options with the value PoB applies, also
-    those still at their default (`is_default`); options PoB leaves empty are left out. The build is not changed."""
+    was measured against. `enemy` lists every enemy option with a value PoB applies (level,
+    resistances, armour, damage, ...): `filled_in_by_pob` marks the ones PoB fills in itself from
+    the enemy type and level, `is_default` those nobody changed. `custom_modifiers` has the
+    typed-in modifiers, with the lines PoB cannot read in `not_read`. The build is not changed."""
     def run() -> Dict[str, Any]:
         changed = common._request("look_config", relevant_only=False, changed_only=True, limit=limit)
         enemy = common._request("look_config", relevant_only=False, query="enemy", limit=200)
@@ -175,13 +194,25 @@ def audit_config(limit: int = 80) -> Dict[str, Any]:
         for option in changed.get("options", []):
             sections.setdefault(option.get("section") or "Other", []).append(
                 {k: option[k] for k in ("var", "label", "value", "default") if k in option})
-        return {"source": "Path of Building", "changed_total": changed.get("total", 0),
-                "changed_by_section": sections,
-                "enemy": [{"var": o["var"], "label": o["label"],
-                           "value": o["value"] if o.get("value") is not None else o.get("default"),
-                           "is_default": o.get("value") is None or o.get("value") == o.get("default")}
-                          for o in enemy.get("options", []) if (o.get("section") or "").startswith("Enemy")
-                          and (o.get("value") is not None or o.get("default") is not None)]}
+        rows = []
+        for o in enemy.get("options", []):
+            applied = o.get("applied")
+            if applied is None:  # an older bridge, or an option without a value
+                applied = o["value"] if o.get("value") is not None else o.get("default")
+            if not (o.get("section") or "").startswith("Enemy") or applied is None:
+                continue
+            row = {"var": o["var"], "label": o["label"], "value": applied,
+                   "is_default": o.get("value") is None or o.get("value") == o.get("default")}
+            if o.get("filled_in_by_pob"):
+                row["filled_in_by_pob"] = True
+            rows.append(row)
+        answer = {"source": "Path of Building", "changed_total": changed.get("total", 0),
+                  "changed_by_section": sections, "enemy": rows}
+        if changed.get("total", 0) > len(changed.get("options", [])):
+            answer["not_shown"] = changed["total"] - len(changed["options"])
+        if changed.get("custom_modifiers"):
+            answer["custom_modifiers"] = changed["custom_modifiers"]
+        return answer
     return common._safe(run)
 
 
@@ -277,6 +308,8 @@ def _advice_passives(top: int, metric: str, config: Optional[Dict[str, Any]]) ->
         row: Dict[str, Any] = {"name": r["name"], "node": r["node"], "type": r["type"], "stats": r.get("stats"),
                                "worth": verified.get("worth", r["worth"]), "why": _advice_why(r, "it"),
                                "checked_with_full_calculation": bool(verified.get("ok") and verified.get("matches"))}
+        if r.get("weapon_set"):
+            row["weapon_set"] = r["weapon_set"]
         if r.get("also_removed"):
             row["also_removed"] = len(r["also_removed"])
         rows.append(row)
@@ -295,7 +328,8 @@ def analyze_build(metric: str = "CombinedDPS", top: int = 3, config: Optional[Di
     * `weakest_items`: the `top` equipped items worth least, each re-checked with PoB's full
       calculation, with `why` (what the build loses without it).
     * `wasted_passives`: the `top` allocated passives worth least, with `why`; one that
-      changes none of PoB's stats is a wasted point. `worth` for both is the weighted percent
+      changes none of the reported stats may be a wasted point, unless it helps allies or does
+      something PoB does not count (read its `stats`). `worth` for both is the weighted percent
       score of `metric` and TotalEHP lost without the thing (equal weights).
     * `scenarios`: `metric` and TotalEHP against PoB's mapping, boss, pinnacle and uber enemies.
 

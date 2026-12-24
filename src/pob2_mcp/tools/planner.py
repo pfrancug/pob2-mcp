@@ -74,10 +74,9 @@ def import_planner(file: str, tree: bool = True, skills: bool = False, folder: s
             step = undo.push(original, file=info.file, name=info.name,
                              changes=[{"type": "planner_import", "file": answer["path"],
                                        "tree": tree, "skills": skills}])
-            after = common._calc(session.read_xml())["stats"]
+            stats = common._after(lambda: {"stats": common._delta(before, common._calc(session.read_xml())["stats"])})
         out = {k: v for k, v in answer.items() if k not in ("id", "ok")}
         out.update(build=info.name, saved=False,
-                   undo=f"undo_edit restores the build as it was (step {step})",
-                   stats=common._delta(before, after))
+                   undo=f"undo_edit restores the build as it was (step {step})", **stats)
         return out
     return common._safe(run)

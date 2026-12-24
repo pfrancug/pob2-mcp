@@ -54,6 +54,8 @@ EPS = tree_opt.EPS
 SUPPORT_SHORTLIST = 6
 #: best uniques per slot, and best anoints, kept as moves after the first measurement
 ITEM_SHORTLIST = 10
+#: the gems' share of the time for the first measurement, when there are items to measure too
+GEM_SHARE = 0.6
 #: moves re-measured after each free step (the best by their last gain)
 REMEASURE_FREE = 30
 #: most gem and item steps in one free phase
@@ -82,6 +84,8 @@ class Settings:
         self.gems = gems
         self.gem_groups = set(gem_groups) if gem_groups else None
         self.deadline = deadline
+        #: when the first measurement of the candidates must end, so the search has time left
+        self.measure_until: Optional[float] = None
         #: refuses steps after which PoB flags a new problem (None: not checked)
         self.checker = checker
 
@@ -115,22 +119,39 @@ class Catalog:
         #: item moves kept after the first measurement
         self.item_moves: List[Dict[str, Any]] = []
         self.trials = 0
+        #: how many candidates were measured, and how many the time did not reach
+        self.not_measured: Dict[str, int] = {}
         self.measured = {"supports": 0, "uniques": 0, "anoints": 0, "spares": 0, "crafts": 0}
 
     def prepare(self, wi: Any, objective: Objective, base: Mapping[str, Any], settings: Settings) -> None:
-        """Measure every candidate once on the session's build (which must be the original)."""
+        """Measure every candidate once on the session's build (which must be the original).
+        With `settings.measure_until` it stops then; `not_measured` counts what was left."""
         cur = objective.score(base, base)
+        pace = 0.0
 
-        def evaluate(trials: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-            self.trials += len(trials)
-            return wi.eval(trials) if trials else []
+        def evaluate(trials: List[Dict[str, Any]], until: Optional[float]) -> Tuple[List[Dict[str, Any]], int]:
+            nonlocal pace
+            results, done, pace = tree_opt.timed_eval(wi, trials, until, pace)
+            self.trials += done
+            return results, done
+
+        def count(kind: str, done: int, total: int) -> None:
+            self.measured[kind] += done
+            if done < total:
+                self.not_measured[kind] = self.not_measured.get(kind, 0) + total - done
 
         def gain_of(result: Mapping[str, Any]) -> float:
             if not result.get("ok"):
                 return float("-inf")
             return objective.score(result.get("out") or {}, base) - cur
 
+        moves = self._item_candidates()
+        until = settings.measure_until
         if settings.gems:
+            gems_until = until
+            if until is not None and moves:  # leave the items their share
+                now = time.monotonic()
+                gems_until = now + (until - now) * GEM_SHARE
             used = used_supports(wi.groups)
             for group in wi.groups:
                 index = int(group["index"])
@@ -138,37 +159,19 @@ class Catalog:
                     continue
                 pool = [s for s in self.supports if s["name"].lower() not in used]
                 trials = [{"gems": [[index, len(group.get("gems") or []) + 1, s["gem_id"]]]} for s in pool]
-                results = evaluate(trials)
-                self.measured["supports"] += len(trials)
+                results, done = evaluate(trials, gems_until)
+                count("supports", done, len(trials))
                 scored = sorted(((gain_of(r), s) for s, r in zip(pool, results)), key=lambda t: t[0], reverse=True)
                 self.shortlist[index] = [dict(s, added_gain=g) for g, s in scored[:SUPPORT_SHORTLIST] if g > EPS]
 
-        moves: List[Dict[str, Any]] = []
-        for slot, items in self.uniques.items():
-            for u in items:
-                moves.append({"kind": "unique", "key": ("unique", slot, u["name"]), "slot": slot,
-                              "item": u["name"], "trial": {"item": {"slot": slot, "text": item_text(u["text"])}}})
-        self.measured["uniques"] = len(moves)
-        for a in self.anoints:
-            moves.append({"kind": "anoint", "key": ("anoint", self.anoint_slot, int(a["id"])),
-                          "slot": self.anoint_slot, "notable": a["name"],
-                          "trial": {"anoint": {"slot": self.anoint_slot, "node": int(a["id"])}}})
-        self.measured["anoints"] = len(self.anoints)
-        count = len(moves)
-        for spare in self.spares:
-            for slot in spare.get("slots") or []:
-                moves.append({"kind": "spare", "key": ("spare", slot, str(spare["id"])), "slot": slot,
-                              "item_id": str(spare["id"]), "item": spare.get("name"),
-                              "trial": {"item": {"slot": slot, "text": item_text(spare["text"])}}})
-        self.measured["spares"] = len(moves) - count
-        count = len(moves)
-        for slot, crafts in self.crafts.items():
-            for c in crafts:
-                moves.append({"kind": "craft", "key": ("craft", slot, str(c.get("group") or c["id"])), "slot": slot,
-                              "mod": c["mod"], "affix": c.get("affix"), "mod_id": c["id"],
-                              "trial": {"item": {"slot": slot, "text": item_text(c["text"])}}})
-        self.measured["crafts"] = len(moves) - count
-        results = evaluate([m["trial"] for m in moves])
+        # the short lists first: a time limit then cuts the longest one
+        sizes: Dict[str, int] = {}
+        for m in moves:
+            sizes[m["kind"]] = sizes.get(m["kind"], 0) + 1
+        moves.sort(key=lambda m: sizes[m["kind"]])
+        results, done = evaluate([m["trial"] for m in moves], until)
+        for kind, size in sizes.items():
+            count(kind + "s", sum(m["kind"] == kind for m in moves[:done]), size)
         kept: Dict[str, List[Dict[str, Any]]] = {}
         for m, r in zip(moves, results):
             m["gain"] = gain_of(r)
@@ -179,6 +182,28 @@ class Catalog:
             group_moves.sort(key=lambda m: m["gain"], reverse=True)
             self.item_moves += group_moves[:ITEM_SHORTLIST]
 
+    def _item_candidates(self) -> List[Dict[str, Any]]:
+        """Every item move there is to measure."""
+        moves: List[Dict[str, Any]] = []
+        for slot, items in self.uniques.items():
+            for u in items:
+                moves.append({"kind": "unique", "key": ("unique", slot, u["name"]), "slot": slot,
+                              "item": u["name"], "trial": {"item": {"slot": slot, "text": item_text(u["text"])}}})
+        for a in self.anoints:
+            moves.append({"kind": "anoint", "key": ("anoint", self.anoint_slot, int(a["id"])),
+                          "slot": self.anoint_slot, "notable": a["name"],
+                          "trial": {"anoint": {"slot": self.anoint_slot, "node": int(a["id"])}}})
+        for spare in self.spares:
+            for slot in spare.get("slots") or []:
+                moves.append({"kind": "spare", "key": ("spare", slot, str(spare["id"])), "slot": slot,
+                              "item_id": str(spare["id"]), "item": spare.get("name"),
+                              "trial": {"item": {"slot": slot, "text": item_text(spare["text"])}}})
+        for slot, crafts in self.crafts.items():
+            for c in crafts:
+                moves.append({"kind": "craft", "key": ("craft", slot, str(c.get("group") or c["id"])), "slot": slot,
+                              "mod": c["mod"], "affix": c.get("affix"), "mod_id": c["id"],
+                              "trial": {"item": {"slot": slot, "text": item_text(c["text"])}}})
+        return moves
 
 
 def used_supports(groups: Sequence[Mapping[str, Any]]) -> Set[str]:
@@ -236,6 +261,7 @@ class Run:
         self.tabu: Set[Tuple[Any, ...]] = set()
         self.last_gain: Dict[Tuple[Any, ...], float] = {}
         self.stopped_early = False
+        self.pace = 0.0
         #: steps taken back because PoB flagged a problem after them
         self.refused: List[Dict[str, Any]] = []
         self.required_done = False
@@ -254,8 +280,11 @@ class Run:
         return not (self.s.objective.limits and self.s.objective.breaks(stats, self.base))
 
     def _eval(self, trials: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        self.trials += len(trials)
-        return self.wi.eval(trials) if trials else []
+        results, measured, self.pace = tree_opt.timed_eval(self.wi, trials, self.s.deadline, self.pace)
+        self.trials += measured
+        if measured < len(trials):
+            self.stopped_early = True
+        return results
 
     def out_of_time(self) -> bool:
         if self.s.out_of_time():

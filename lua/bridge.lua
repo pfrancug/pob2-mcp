@@ -32,7 +32,7 @@
 local M = {
   host = "127.0.0.1",
   port = 49571,
-  version = "1.36",
+  version = "1.37",
   clients = {},
   enabled = true,
   projectDir = "",
@@ -276,7 +276,7 @@ end
 -- then go to a copy that is no build of the user's.
 local HIDDEN_NAMES = {}
 for _, prefix in ipairs({ "pob2-mcp-", "poblink-" }) do
-  for _, kind in ipairs({ "calc", "whatif", "check", "level", "party" }) do HIDDEN_NAMES[prefix .. kind] = true end
+  for _, kind in ipairs({ "calc", "whatif", "check", "level", "party", "explain" }) do HIDDEN_NAMES[prefix .. kind] = true end
 end
 
 local function hiddenCopyOpen()
@@ -590,26 +590,20 @@ local GROUP_KEYS = {
   "OffHand.AverageHit", "OffHand.Speed", "OffHand.CritChance", "OffHand.Accuracy", "MinionDPS",
 }
 
--- fields: stats to report for the group next to GROUP_KEYS
-local function describeGroup(bm, index, group, fields)
-  local env = bm.calcsTab.mainEnv
-  local player = env and env.player
-  local skill = player and player.mainSkill
-  local out = player and player.output or {}
-  local values = {}
-  for _, k in ipairs(GROUP_KEYS) do values[k] = statOf(out, k) end
-  for _, k in ipairs(fields or {}) do values[k] = statOf(out, tostring(k)) end
+-- A socket group's gems with the level PoB calculates each with, and why one does nothing.
+local function groupGems(group)
   -- A support is active when it sits in the effect list of one of the group's
   -- active skills (CalcActiveSkill.lua). One left out while another gem of the
   -- same family or effect is in is superseded (CalcSetup.lua); otherwise it
   -- cannot apply to any active skill of the group.
-  local applied, appliedFamily, appliedEffect = {}, {}, {}
+  local applied, appliedFamily, appliedEffect, levels = {}, {}, {}, {}
   for _, activeSkill in ipairs(group.displaySkillList or {}) do
     for _, effect in ipairs(activeSkill.effectList or {}) do
       -- Only count the gem as an applied support when the effect IS the
       -- support: some supports also grant a skill of their own (Dismember
       -- grants Flesh Chunks), which must not mark the support as applied.
       local ge = effect.grantedEffect
+      if effect.srcInstance and tonumber(effect.level) then levels[effect.srcInstance] = effect.level end
       if ge and ge.support then
         if effect.srcInstance then applied[effect.srcInstance] = true end
         appliedEffect[ge] = true
@@ -645,8 +639,23 @@ local function describeGroup(bm, index, group, fields)
       support = granted and granted.support or false,
       family = gem.gemData and gem.gemData.gemFamily or nil,
       inactive_reason = reason,
+      -- with everything that raises or lowers it; only when that is not the gem's own level
+      effective_level = levels[gem] ~= tonumber(gem.level) and levels[gem] or nil,
     }
   end
+  return gems, superseded
+end
+
+-- fields: stats to report for the group next to GROUP_KEYS
+local function describeGroup(bm, index, group, fields)
+  local env = bm.calcsTab.mainEnv
+  local player = env and env.player
+  local skill = player and player.mainSkill
+  local out = player and player.output or {}
+  local values = {}
+  for _, k in ipairs(GROUP_KEYS) do values[k] = statOf(out, k) end
+  for _, k in ipairs(fields or {}) do values[k] = statOf(out, tostring(k)) end
+  local gems, superseded = groupGems(group)
   local minion = env and env.minion
   return {
     index = index,
@@ -1841,7 +1850,7 @@ end
 -- lua/versions.lua compares the data files of two PoB versions (ver_diff).
 M.shared = { session = wiSession, pick = pickFields, restore = restoreVisible, buildMode = buildMode,
              hidden = hiddenBuild, calculator = wiCalculator, gemLevel = wiGemLevel, fullCalc = wiFullCalc,
-             jobs = M.jobHandlers, yieldIfDue = function() M.yieldIfDue() end }
+             points = wiPoints, groupGems = groupGems, jobs = M.jobHandlers, yieldIfDue = function() M.yieldIfDue() end }
 do
   local errors = {}
   for _, name in ipairs({ "checks.lua", "lookup.lua", "character.lua", "plan.lua", "skills.lua", "versions.lua" }) do

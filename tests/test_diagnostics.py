@@ -85,17 +85,17 @@ def _with_jewel(text):
 def test_time_lost_jewel_without_a_radius():
     jewel = "Rarity: RARE\nLost Eye\nTime-Lost Ruby\n{}Implicits: 0\nSmall Passive Skills in Radius also grant 2% increased Damage"
     name = "Time-Lost jewel without a radius"
-    assert _rows(_with_jewel(jewel.format("")))[name]["where"].endswith("(jewel socket 97)")
+    assert _rows(_with_jewel(jewel.format("")))[name]["where"].endswith("(Jewel 97)")
     assert name not in _rows(_with_jewel(jewel.format("Radius: Small\n")))
 
 
 def test_only_the_selected_variant_of_an_item_counts():
     text = ("Version: Old\nVersion: Current\nVariant: A\nVariant: B\nSelected Variant Group: 1={}\nImplicits: 0\n"
             "{{version:1}}old line\n{{version:2}}{{variant:2}}{{group:1}}{{tags:attack}}line b\nalways")
-    assert diagnostics._shown_lines(text.format(2))[-2:] == ["line b", "always"]
-    chosen = diagnostics._shown_lines(text.format(1))
+    assert diagnostics.shown_lines(text.format(2))[-2:] == ["line b", "always"]
+    chosen = diagnostics.shown_lines(text.format(1))
     assert "line b" not in chosen and "old line" not in chosen
-    assert diagnostics._shown_lines("Selected Variant: 1\n{variant:1}one\n{variant:2}two")[-1] == "one"
+    assert diagnostics.shown_lines("Selected Variant: 1\n{variant:1}one\n{variant:2}two")[-1] == "one"
 
 
 # --- why damage is 0

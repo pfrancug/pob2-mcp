@@ -3,7 +3,7 @@ and measure whole sets side by side without switching the open build."""
 
 from __future__ import annotations
 
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from .. import undo
 from ..api import Build
@@ -34,19 +34,35 @@ def _pick_set(entries: List[Dict[str, Any]], which: Any, kind: str) -> Dict[str,
 
 
 def _edit(expected_build: str, change: Dict[str, Any],
-          run: Callable[[LiveSession], Dict[str, Any]]) -> Dict[str, Any]:
-    """Run a change on the open build, with an undo step."""
+          run: Callable[[LiveSession], Tuple[Dict[str, Any], Callable[[], Dict[str, Any]]]]) -> Dict[str, Any]:
+    """Run a change on the open build, with an undo step. `run` makes the change and returns
+    its answer and a function for the part read afterwards: the undo step is kept in between,
+    so a calculation that fails cannot leave a changed build without one."""
     common._guard()
     with LiveSession(expect=expected_build) as session:
         info = session.info()
         if info.raw.get("hidden_copy"):
             raise ValueError(f"{info.raw.get('warning')}. Nothing was changed")
         original = session.read_xml()
-        answer = run(session)
+        try:
+            answer, finish = run(session)
+        except Exception as exc:
+            if not _changed(session, original):
+                raise
+            undo.push(original, file=info.file, name=info.name, changes=[change])
+            raise RuntimeError(f"{exc}. The build was changed before this failed; undo_edit restores it") from exc
         undo.push(original, file=info.file, name=info.name, changes=[change])
+        answer.update(common._after(finish))
     answer["build"] = info.name
     answer["undo"] = "undo_edit restores the build as it was"
     return answer
+
+
+def _changed(session: LiveSession, original: str) -> bool:
+    try:
+        return session.read_xml() != original
+    except Exception:  # noqa: BLE001 - PoB cannot be read, so nothing is known to have changed
+        return False
 
 
 @mcp.tool()
@@ -75,7 +91,7 @@ def manage_set(kind: str, action: str, which: str = "", name: str = "", activate
         if action != "delete" and not name.strip():
             raise ValueError("give a name for the set")
 
-        def change(session: LiveSession) -> Dict[str, Any]:
+        def change(session: LiveSession) -> Tuple[Dict[str, Any], Callable[[], Dict[str, Any]]]:
             params: Dict[str, Any] = {"kind": kind, "action": action}
             if action != "create":
                 entry = _pick_set(common._request("set_list")[kind], which, kind)
@@ -83,10 +99,8 @@ def manage_set(kind: str, action: str, which: str = "", name: str = "", activate
             if action != "delete":
                 params.update(name=name.strip(), activate=activate)
             made = common._request("set_manage", **params, **common._expect(expected_build))
-            lists = common._request("set_list")
-            answer = {"done": f"{action} {KINDS[kind]}", **made, "sets": lists,
-                      "stats": common._calc(session.read_xml())["stats"]}
-            return answer
+            return ({"done": f"{action} {KINDS[kind]}", **made},
+                    lambda: {"sets": common._request("set_list"), "stats": common._calc(session.read_xml())["stats"]})
 
         return _edit(expected_build, {"manage_set": kind, "action": action, "which": which, "name": name}, change)
     return common._safe(run)
@@ -108,13 +122,12 @@ def change_class(class_name: str = "", ascendancy: str = "", reset_tree: bool = 
         if not class_name and not ascendancy:
             raise ValueError("give a class or an ascendancy")
 
-        def change(session: LiveSession) -> Dict[str, Any]:
+        def change(session: LiveSession) -> Tuple[Dict[str, Any], Callable[[], Dict[str, Any]]]:
             before = common._calc(session.read_xml())["stats"]
             changed = common._request("set_class", **{"class": class_name}, ascendancy=ascendancy,
                                       reset=reset_tree, connect=connect, **common._expect(expected_build))
-            after = common._calc(session.read_xml())["stats"]
-            return {"tree": {"before": changed["before"], "after": changed["after"]},
-                    "stats": common._delta(before, after)}
+            return ({"tree": {"before": changed["before"], "after": changed["after"]}},
+                    lambda: {"stats": common._delta(before, common._calc(session.read_xml())["stats"])})
 
         return _edit(expected_build, {"change_class": class_name, "ascendancy": ascendancy}, change)
     return common._safe(run)
@@ -136,7 +149,7 @@ def set_notes(text: str, append: bool = False, expected_build: str = "") -> Dict
     written to disk (save_build); undo_edit reverts it.
     expected_build: name or path of the build that must be open."""
     def run() -> Dict[str, Any]:
-        def change(session: LiveSession) -> Dict[str, Any]:
+        def change(session: LiveSession) -> Tuple[Dict[str, Any], Callable[[], Dict[str, Any]]]:
             build = Build.loads(session.read_xml())
             old = _notes(build)
             new = text.replace("\r\n", "\n")
@@ -147,7 +160,7 @@ def set_notes(text: str, append: bool = False, expected_build: str = "") -> Dict
             build.notes.element.text = new
             build._touch()
             session.push(build, save=False)
-            return {"notes": _notes(Build.loads(session.read_xml()))}
+            return {}, lambda: {"notes": _notes(Build.loads(session.read_xml()))}
 
         return _edit(expected_build, {"set_notes": "append" if append else "replace"}, change)
     return common._safe(run)

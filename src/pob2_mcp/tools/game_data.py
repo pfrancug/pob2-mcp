@@ -28,7 +28,8 @@ def gem_info(name: str, level: int = 0, quality: int = 0) -> Dict[str, Any]:
     for supports, the skill types they support.
 
     level adds `at_level`: the cost, cooldown, level and attribute requirements at that gem
-    level and what PoB's gem tooltip says the skill does (quality applies to that text)."""
+    level and what PoB's gem tooltip says the skill does (quality applies to that text). A cost
+    named ...PerMinute is per minute: divide by 60 for the cost per second."""
     return common._look("look_gem", name=name, level=level or None, quality=quality or None)
 
 
@@ -49,7 +50,9 @@ def find_spectres(query: str = "", category: str = "", recommended: bool = False
 def spectre_info(name: str, level: int = 0) -> Dict[str, Any]:
     """One spectre or beast from PoB's library: life and damage scaling, resistances (as a
     spectre and as a companion), reservation costs, where it spawns and its skills, with
-    what each skill does (`skill_details`) at monster level `level` (default 80)."""
+    what each skill does (`skill_details`) at monster level `level` (default 80). Several monsters
+    can share a name: `others_with_this_name` lists the rest, ask for one by its id.
+    `skills_without_data` are skills PoB has no data for, so nothing it says covers them."""
     return common._look("look_spectre", name=name, level=level or None)
 
 
@@ -82,7 +85,10 @@ def find_mods(query: str = "", item_type: str = "", affix: str = "", kind: str =
               limit: int = 30, offset: int = 0) -> Dict[str, Any]:
     """Search the item mods PoB knows ("maximum life", "attack speed"), with tiers and levels.
 
-    item_type: e.g. "ring", "boots", "bow"; affix: "Prefix" or "Suffix"; kind: the mod
+    item_type: an item type, sub type, base or PoB tag, e.g. "ring", "body armour", "quarterstaff",
+    "ruby", "dex_armour"; an unknown one is refused with the list of types. A mod that spawns only on
+    some bases of the type says which (`only_some_bases`); `item_types` are the tags it spawns on
+    and `not_on` the tags that rule it out. affix: "Prefix" or "Suffix"; kind: the mod
     list (Item, Jewel, Flask, Charm, Runes, Corruption, Desecrated, ...; default: those).
     Hand-wrap mods are listed for "Fists of Stone". PoB records no item type for alloy mods:
     with item_type they are left out and counted (`alloy_mods_left_out`). offset skips
@@ -125,15 +131,18 @@ def find_boss_skills(query: str = "", tier: str = "", limit: int = 10, offset: i
 
 @mcp.tool()
 def find_passives(query: str = "", type: str = "", ascendancy: str = "", unallocated: bool = False,
-                  limit: int = 25, offset: int = 0) -> Dict[str, Any]:
+                  taken: bool = False, limit: int = 25, offset: int = 0) -> Dict[str, Any]:
     """Search the passive tree by name or stat text ("life", "projectile speed").
 
     type: "Notable", "Keystone", "Normal" or "Socket"; ascendancy: an ascendancy name.
     With a build open, each result says whether it is allocated and how many points it
-    needs, nearest first. offset skips matches, for the next page.
+    needs, nearest first. taken=true lists only what the open build has taken (the way to read
+    its passives with their stats); a pick-one or attribute passive shows the option chosen, with
+    the tree's own name in `tree_name`; `weapon_set` is the set it is taken into, and `free` marks
+    one that costs no point (quest rewards). offset skips matches, for the next page.
     """
     return common._look("look_passives", query=query, type=type or None, ascendancy=ascendancy or None,
-                 unallocated=unallocated, limit=limit, offset=offset or None)
+                 unallocated=unallocated, taken=taken or None, limit=limit, offset=offset or None)
 
 
 @mcp.tool()

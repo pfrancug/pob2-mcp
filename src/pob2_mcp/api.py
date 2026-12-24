@@ -371,7 +371,7 @@ class ItemHandle:
         for slot in parent.findall("Slot"):
             if slot.get("itemId") == self.id:
                 return slot.get("name")
-        return None
+        return next((slot for slot, item_id in self._items.jewel_sockets().items() if item_id == self.id), None)
 
     def __repr__(self) -> str:  # pragma: no cover - trivial
         return f"<ItemHandle id={self.id!r} {self.rarity} {self.name or self.base_type!r}>"
@@ -417,6 +417,58 @@ class ItemsHandle(_Handle):
             for slot in element.findall("Slot")
         }
 
+    # -- jewel sockets --------------------------------------------------
+    # PoB calls the socket at passive N the slot "Jewel N", but saves its jewel with the
+    # passive tree (<Spec><Sockets><Socket nodeId itemId>), not with the item set.
+    @staticmethod
+    def jewel_node(slot_name: str) -> Optional[int]:
+        """The passive a "Jewel N" slot belongs to; None for every other slot."""
+        match = re.fullmatch(r"\s*jewel\s+(\d+)\s*", str(slot_name), re.IGNORECASE)
+        return int(match.group(1)) if match else None
+
+    def _socket_elements(self) -> List[etree._Element]:
+        spec = self._build.tree._active_spec_element()  # noqa: SLF001 - same module
+        sockets = spec.find("Sockets")
+        return [] if sockets is None else sockets.findall("Socket")
+
+    def jewel_sockets(self, taken_only: bool = False) -> Dict[str, str]:
+        """Jewels in the active passive tree: slot name ("Jewel 20785") -> item id. PoB skips a
+        socket whose item no longer exists, so those are left out. ``taken_only``: only sockets
+        whose passive is allocated; a jewel in another socket does nothing."""
+        stored = {item.get("id") for item in self._all_item_elements()}
+        taken = set(self._build.tree.nodes()) if taken_only else set()
+        out: Dict[str, str] = {}
+        for socket in self._socket_elements():
+            node, item_id = socket.get("nodeId") or "", socket.get("itemId") or "0"
+            if node.isdigit() and item_id in stored and (not taken_only or int(node) in taken):
+                out[f"Jewel {node}"] = item_id
+        return out
+
+    def worn(self) -> Dict[str, str]:
+        """Every slot with an item in it, tree jewels in taken sockets included."""
+        stored = {item.get("id") for item in self._all_item_elements()}
+        out = {slot: item_id for slot, item_id in self.slots().items() if item_id in stored}
+        out.update(self.jewel_sockets(taken_only=True))
+        return out
+
+    def _set_socket(self, node: int, item_id: str) -> bool:
+        """Put an item in a jewel socket ("0" empties it); whether the socket held an entry."""
+        for socket in self._socket_elements():
+            if socket.get("nodeId") == str(node):
+                socket.set("itemId", item_id)
+                self._touch()
+                return True
+        if item_id != "0":
+            spec = self._build.tree._active_spec_element()  # noqa: SLF001 - same module
+            sockets = spec.find("Sockets")
+            if sockets is None:
+                sockets = append_child(spec, etree.Element("Sockets"))
+            socket = append_child(sockets, etree.Element("Socket"))
+            socket.set("nodeId", str(node))
+            socket.set("itemId", item_id)
+            self._touch()
+        return False
+
     def _all_item_elements(self) -> List[etree._Element]:
         """Every ``<Item>`` in this section.
 
@@ -434,6 +486,10 @@ class ItemsHandle(_Handle):
         return [ItemHandle(self, item) for item in self._all_item_elements()]
 
     def get_item(self, slot_name: str, item_set: Optional[Union[str, etree._Element]] = None) -> Optional[ItemHandle]:
+        node = self.jewel_node(slot_name)
+        if node is not None:
+            item_id = self.jewel_sockets().get(f"Jewel {node}")
+            return self.get_item_by_id(item_id) if item_id else None
         element = self._resolve_set(item_set)
         for slot in element.findall("Slot"):
             if slot.get("name") == slot_name and slot.get("itemId") not in (None, "", "0"):
@@ -472,6 +528,10 @@ class ItemsHandle(_Handle):
 
     def assign(self, slot_name: str, item: ItemHandle, *,
                item_set: Optional[Union[str, etree._Element]] = None) -> None:
+        node = self.jewel_node(slot_name)
+        if node is not None:
+            self._set_socket(node, item.id)
+            return
         element = self._resolve_set(item_set)
         for slot in element.findall("Slot"):
             if slot.get("name") == slot_name:
@@ -486,6 +546,9 @@ class ItemsHandle(_Handle):
 
     def clear_slot(self, slot_name: str, *,
                    item_set: Optional[Union[str, etree._Element]] = None) -> bool:
+        node = self.jewel_node(slot_name)
+        if node is not None:
+            return self._set_socket(node, "0")
         element = self._resolve_set(item_set)
         for slot in element.findall("Slot"):
             if slot.get("name") == slot_name:
@@ -497,7 +560,10 @@ class ItemsHandle(_Handle):
     def remove_item(self, slot_name: str, *,
                     item_set: Optional[Union[str, etree._Element]] = None) -> bool:
         element = self._resolve_set(item_set)
-        item_id = None
+        node = self.jewel_node(slot_name)
+        item_id = self.jewel_sockets().get(f"Jewel {node}") if node is not None else None
+        if item_id:
+            self._set_socket(node, "0")
         for slot in element.findall("Slot"):
             if slot.get("name") == slot_name:
                 item_id = slot.get("itemId")

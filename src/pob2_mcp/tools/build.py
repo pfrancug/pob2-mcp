@@ -7,26 +7,42 @@ from typing import Any, Dict, List, Optional
 
 from .. import live_edit, live_gems, undo
 from ..api import Build
-from ..live import BuildInfo, LiveSession
+from ..live import BuildInfo, LiveError, LiveSession
+from ..pob_calc import PoBUnavailable
 from . import changes as changes_tools, common, skill_options as options_tools
 from .common import mcp
 
 
 @mcp.tool()
 def get_build() -> Dict[str, Any]:
-    """The open build: file, name, class, ascendancy, level, unsaved changes, skill groups and item slots."""
+    """The open build: file, name, class, ascendancy, level, unsaved changes, skill groups, item
+    slots (a jewel on the passive tree is in slot "Jewel <passive id>") and passives.
+
+    `passives` names the keystones, notables, ascendancy passives, jewel sockets, free quest
+    rewards (with the option chosen) and passives granted by items, counts the small ones, and
+    has the points used; find_passives with taken=true lists every one with its stats.
+    """
     def run() -> Dict[str, Any]:
         with LiveSession() as session:
             info = session.info()
             build = Build.loads(session.read_xml())
         items = {}
-        for slot, item_id in build.items.slots().items():
-            item = build.items.get_item(slot) if item_id not in ("0", "") else None
+        for slot in build.items.worn():
+            item = build.items.get_item(slot)
             if item is not None:
                 items[slot] = " / ".join(
                     x for x in (getattr(item, "name", None), getattr(item, "base_type", None)) if x)
         out = {"info": info.raw, "skills": live_gems.read_skill_groups(build),
                "items": items, "passive_nodes": len(build.tree.nodes())}
+        idle = sorted(set(build.items.jewel_sockets()) - set(items))
+        if idle:
+            out["jewels_in_sockets_not_taken"] = {
+                slot: build.items.get_item(slot).name or build.items.get_item(slot).base_type for slot in idle}
+        try:
+            taken = common._request("look_taken")
+            out["passives"] = {k: v for k, v in taken.items() if v not in ([], None)}
+        except (LiveError, PoBUnavailable) as exc:
+            out["passives_not_read"] = str(exc)
         flasks = live_edit.flask_states(build)
         if flasks:
             out["flasks_on"] = flasks
@@ -67,10 +83,27 @@ def get_build_xml() -> Dict[str, Any]:
 
 @mcp.tool()
 def get_item(slot: str) -> Dict[str, Any]:
-    """The full item text in a slot of the open build (e.g. "Helmet", "Weapon 1", "Ring 2")."""
+    """The full item text in a slot of the open build (e.g. "Helmet", "Weapon 1", "Ring 2", or
+    "Jewel 20785" for a jewel on the passive tree; get_build lists the slots in use).
+
+    `not_read_by_pob` lists what PoB does not understand of the item's lines, so its numbers
+    leave that out. PoB also marks a few harmless lines, such as when a charm is used.
+    """
     def run() -> Dict[str, Any]:
-        item = Build.loads(common._open_xml()).items.get_item(slot)
-        return {"slot": slot, "text": common._item_text(item.raw_text) if item else None}
+        build = Build.loads(common._open_xml())
+        item = build.items.get_item(slot)
+        if item is None:
+            filled = build.items.worn()
+            known = slot in build.items.slots() or build.items.jewel_node(slot) is not None
+            return {"slot": slot, "text": None,
+                    "note": ("this slot is empty" if known else "there is no slot with that name")
+                    + f"; slots with an item: {', '.join(filled) or 'none'}"}
+        out = {"slot": slot, "text": common._item_text(item.raw_text)}
+        node = build.items.jewel_node(slot)
+        if node is not None and node not in build.tree.nodes():
+            out["note"] = f"passive {node} is not taken, so this jewel does nothing"
+        out.update(common._unread_lines(out["text"]))
+        return out
     return common._safe(run)
 
 
@@ -163,10 +196,9 @@ def _edit_live(changes: List[Dict[str, Any]], save: bool = False, expected_build
             _rollback(session, original, info)
             raise
         snapshot = undo.push(original, file=info.file, name=info.name, changes=applied)
-        after = common._calc(session.read_xml())["stats"]
+        stats = common._after(lambda: {"stats": common._delta(before, common._calc(session.read_xml())["stats"])})
     return {"build": info.name, "applied": applied, "saved": bool(pushed.saved), "notes": pushed.notes,
-            "undo": f"undo_edit restores the build as it was (step {snapshot})",
-            "stats": common._delta(before, after)}
+            "undo": f"undo_edit restores the build as it was (step {snapshot})", **stats}
 
 
 def _rollback(session: LiveSession, original: str, info: BuildInfo) -> None:
@@ -187,7 +219,9 @@ def _apply_winner(answer: Dict[str, Any], apply: int, measured_build: str = "") 
         return
     results = answer.get("results") or []
     if not results:
-        answer["applied"] = {"error": "nothing was applied: the search found no change that helps"}
+        answer["applied"] = {"error": "nothing was applied: " + (
+            "the search ran out of time before it found a change that helps" if answer.get("stopped_early")
+            else "the search found no change that helps")}
         return
     if not 1 <= apply <= len(results):
         answer["applied"] = {"error": f"nothing was applied: apply is a rank from 1 to {len(results)}"}
@@ -216,11 +250,11 @@ def undo_edit(expected_build: str = "") -> Dict[str, Any]:
                 return {"error": f"the last edit was made to {step.get('name') or 'another build'}, "
                                  f"but {info.name or 'a different build'} is open now; open that build first"}
             current = session.read_xml()
-            before = common._calc(current)["stats"]
             session.push(Build.loads(step["xml"]), save=False)
             undo.pop()
-            after = common._calc(session.read_xml())["stats"]
-        return {"undone": step.get("changes"), "steps_left": undo.count(), "stats": common._delta(before, after)}
+            stats = common._after(lambda: {"stats": common._delta(
+                common._calc(current)["stats"], common._calc(session.read_xml())["stats"])})
+        return {"undone": step.get("changes"), "steps_left": undo.count(), **stats}
     return common._safe(run)
 
 
@@ -422,7 +456,7 @@ def import_character(name: str, tree: bool = True, items: bool = True, new_build
             result["undo"] = "undo_edit restores the build as it was before the import"
         if save_as:
             result["saved"] = common._request("lib_save_as", path=save_as, **common._expect(target))
-        result["stats"] = common._calc(common._open_xml())["stats"]
+        result.update(common._after(lambda: {"stats": common._calc(common._open_xml())["stats"]}))
         return result
     return common._safe(run)
 
@@ -452,7 +486,7 @@ def switch_set(tree: str = "", items: str = "", skills: str = "", config: str = 
         wanted = {key: value for key, value in (("tree", tree), ("items", items), ("skills", skills),
                                                 ("config", config), ("loadout", loadout)) if value != ""}
         answer = common._request("set_switch", **wanted, **common._expect(expected_build))
-        answer["stats"] = common._calc(common._open_xml())["stats"]
+        answer.update(common._after(lambda: {"stats": common._calc(common._open_xml())["stats"]}))
         return answer
     return common._safe(run)
 
@@ -466,7 +500,10 @@ def list_config(query: str = "", relevant_only: bool = True, changed_only: bool 
 
     Each has var (pass it to set_config), label, section, value, default and, for lists,
     the options. relevant_only keeps what PoB shows for this build; changed_only keeps
-    options that differ from the default. offset skips options, for the next page.
+    options that differ from the default. `applied` is the value PoB calculates with: the
+    chosen one, else PoB's own, which it works out for numbers such as the enemy's level,
+    resistances and damage (`filled_in_by_pob`). `custom_modifiers` lists the typed-in
+    modifiers, with the lines PoB cannot read in `not_read`. offset skips options, for the next page.
     """
     return common._look("look_config", query=query, relevant_only=relevant_only, changed_only=changed_only, limit=limit,
                         offset=offset or None)

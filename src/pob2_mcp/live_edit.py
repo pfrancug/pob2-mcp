@@ -106,18 +106,23 @@ def _spec(build: Build) -> etree._Element:
 
 
 def available_slots(build: Build) -> List[str]:
-    """Slot names the active item set knows about."""
-    return sorted(build.items.slots())
+    """Slot names the active item set knows about, and the jewel sockets with a jewel."""
+    return sorted(set(build.items.slots()) | set(build.items.jewel_sockets()))
 
 
 def _require_slot(build: Build, slot: str) -> None:
     slots = build.items.slots()
+    node = build.items.jewel_node(slot)
+    if node is not None:
+        if node not in build.tree.nodes():
+            raise EditError(f"passive {node} is not taken, so a jewel in {slot!r} would do nothing; allocate it first")
+        return
     if slot in slots:
         return
     near = ", ".join(sorted(slots)[:6])
     raise EditError(
         f"unknown item slot {slot!r}; known slots include: {near} ... "
-        f"({len(slots)} total, see `pob2_mcp.live edit --help`)"
+        f"({len(slots)} total). A jewel socket on the passive tree is 'Jewel <passive id>', e.g. 'Jewel 20785'"
     )
 
 
@@ -471,6 +476,7 @@ def fingerprint(build: Build) -> Dict[str, Any]:
         "nodes": build.tree.nodes(),
         "items": items,
         "slots": build.items.slots(),
+        "jewels": build.items.jewel_sockets(taken_only=True),
         "config_inputs": config_inputs(build),
         "config": build.config.placeholders,
         "gems": gems,

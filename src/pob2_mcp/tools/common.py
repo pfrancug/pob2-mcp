@@ -3,13 +3,14 @@ helpers, and the wrapper that turns an exception into a plain error answer."""
 
 from __future__ import annotations
 
+import difflib
 import math
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from mcp.server.mcpserver import MCPServer
 
-from .. import control, diagnostics, prompts
+from .. import control, diagnostics, item_labels, prompts
 from ..exceptions import PoB2Error
 from ..live import Bridge, BridgeCommandError, LiveError, NoBuildOpenError
 from ..pob_calc import PoBCalcError, PoBUnavailable, calculate
@@ -95,6 +96,48 @@ def _pick(output: Dict[str, float], fields: Optional[List[str]]) -> Dict[str, An
     return picked
 
 
+def _unknown_stats(output: Dict[str, float], fields: Optional[List[str]]) -> Dict[str, Any]:
+    """Asked stats PoB's output does not have, with the names that look alike: a stat that is
+    missing is either misspelt or one PoB has no value for in this build, which is not 0."""
+    missing = [key for key in fields or [] if not (key in output or key.endswith("*")
+                                                   and any(k.startswith(key[:-1]) for k in output))]
+    if not missing:
+        return {}
+    lower = {k.lower(): k for k in output}
+    out = {}
+    for key in missing:
+        want = key.lower().rstrip("*")
+        near = [lower[k] for k in difflib.get_close_matches(want, lower, n=4, cutoff=0.6)]
+        near += [name for k, name in lower.items() if want in k and name not in near][:4]
+        out[key] = {"similar": near} if near else {}
+    return {"not_in_pobs_output": {"stats": out, "note": "PoB gives no value for these names in this build: "
+                                                         "misspelt, or nothing in the build has that stat"}}
+
+
+#: why PoB counts nothing for a gem (bridge.lua groupGems)
+IDLE_REASONS = {
+    "unsupported": "PoB does not know this gem",
+    "superseded": "PoB counts another support of the same kind instead",
+    "cannot_apply": "it does not apply to any skill of the group",
+}
+
+
+def _gem_facts(group: Any) -> Dict[str, Any]:
+    """Supports of a group that do nothing, and gems PoB calculates at another level than
+    the gem's own (levels from items, passives and other supports)."""
+    out: Dict[str, Any] = {}
+    gems = getattr(group, "gems", None) or []
+    idle = [{"gem": g.get("name"), "why": IDLE_REASONS[g["inactive_reason"]]} for g in gems
+            if g.get("inactive_reason") in IDLE_REASONS]
+    if idle:
+        out["does_nothing"] = idle
+    levels = {g.get("name"): {"gem": g.get("level"), "with_bonuses": g["effective_level"]} for g in gems
+              if g.get("effective_level") is not None}
+    if levels:
+        out["gem_levels"] = levels
+    return out
+
+
 def _skills(result: Any, fields: Optional[List[str]] = None) -> List[Dict[str, Any]]:
     """Per skill group: PoB's own numbers for that group's main skill (damage, speed, ...),
     and those of its minion when the skill has one."""
@@ -106,6 +149,7 @@ def _skills(result: Any, fields: Optional[List[str]] = None) -> List[Dict[str, A
             entry["error"] = group.error
         else:
             entry["stats"] = _pick(group.output, fields or SKILL_HEADLINE)
+            entry.update(_gem_facts(group))
             if group.disabled_reason:
                 entry["disabled_reason"] = group.disabled_reason
             minion = getattr(group, "minion_output", None)
@@ -121,6 +165,7 @@ def _calc(xml: str, fields: Optional[List[str]] = None, skills: bool = False) ->
     result = calculate(xml, groups=skills, **({"fields": wanted} if wanted else {}))
     answer = {"stats": _pick(result.output, fields), "level": result.level, "class": result.class_name,
               "ascendancy": result.ascendancy, "main_skill_group": result.main_group}
+    answer.update(_unknown_stats(result.output, fields))
     if skills:
         answer["skills"] = _skills(result, fields)
         answer.update(diagnostics.notes(xml, result))
@@ -152,6 +197,22 @@ def _library_file(path: str) -> str:
 def _item_text(text: str) -> str:
     """Item text as PoB shows it: one stripped line per row (the XML indents them)."""
     return "\n".join(line.strip() for line in str(text).strip().splitlines())
+
+
+def _after(finish: Any) -> Dict[str, Any]:
+    """The part of an edit's answer read after the change was made. When PoB cannot give it,
+    the change still stands, so the answer says so instead of looking like a failed edit."""
+    try:
+        return finish()
+    except Exception as exc:  # noqa: BLE001 - the edit is done and has its undo step
+        return {"stats_error": f"the change was made, but PoB could not give its numbers afterwards ({exc}); "
+                               "call get_stats"}
+
+
+def _unread_lines(text: str) -> Dict[str, Any]:
+    """`not_read_by_pob` for one item text; empty when PoB reads every line."""
+    with Bridge() as bridge:
+        return item_labels.unread(bridge, [text])[0]
 
 
 def _delta(before: Dict[str, Any], after: Dict[str, Any], fields: Optional[List[str]] = None,

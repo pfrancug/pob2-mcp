@@ -6,7 +6,7 @@
 --
 -- Loaded by bridge.lua, which passes its handler table in:
 --   dofile(".../lua/lookup.lua")(handlers, shared)
--- Commands: look_gems | look_gem | look_uniques | look_bases | look_mods | look_passives |
+-- Commands: look_gems | look_gem | look_uniques | look_bases | look_mods | look_passives | look_taken | look_unread |
 --           look_path | look_route | look_anoints | look_spares | look_crafts | look_spectres | look_spectre | look_config | look_quests | look_runes | look_weapon_set | look_warnings | look_breakdown | set_list | set_switch | code_encode | code_decode | code_site | and tabs.lua
 ------------------------------------------------------------------------------
 
@@ -242,9 +242,8 @@ end
 local function activeLines(item, lines)
   local out = {}
   for _, line in ipairs(lines or {}) do
-    local okVariant = not line.variantList or line.variantList[item.variant]
-    local okBase = not line.baseVariantList or line.baseVariantList[item.selectedBase or 1]
-    if okVariant and okBase and line.line then out[#out + 1] = line.line end
+    -- PoB's own test: the line belongs to the selected version, variant and base
+    if line.line and item:CheckModLineVariant(line) then out[#out + 1] = line.line end
   end
   return out
 end
@@ -348,12 +347,81 @@ local function modText(mod)
 end
 
 local function modItemTypes(mod)
-  local out = {}
+  local out, never, pending = {}, {}, {}
   for i, key in ipairs(mod.weightKey or {}) do
     local weight = (mod.weightVal or {})[i]
-    if weight and weight > 0 then out[#out + 1] = key end
+    if weight and weight > 0 then
+      out[#out + 1] = key
+      for _, name in ipairs(pending) do never[#never + 1] = name end
+      pending = {}
+    else
+      -- the first key an item has decides, so a 0 here rules the item out for the keys after it
+      pending[#pending + 1] = key
+    end
   end
-  return out
+  return out, never
+end
+
+-- Names people use for item types that PoB calls something else.
+local TYPE_NAMES = { quarterstaff = "warstaff", helm = "helmet", chest = "body armour", body = "body armour",
+                     ["chest armour"] = "body armour", necklace = "amulet" }
+
+-- PoB's bases of the item type a caller named, with those that allow the same mods put
+-- together: { { tags, pool (the mod list PoB offers for them), base, name (the first), names } }, and how
+-- many bases there are. The name is an item type, a sub type, a base or one of PoB's tags.
+local function basesOf(wanted)
+  local text = lower(wanted):gsub("[_%-]", " "):gsub("armor", "armour"):gsub("^%s+", ""):gsub("%s+$", "")
+  local function find(name)
+    name = TYPE_NAMES[name] or name
+    local tag = name:gsub(" ", "_")
+    local levels = { {}, {}, {} }
+    for id, base in pairs(data.itemBases) do
+      local baseName = base.name or id
+      local kind, sub, tags = lower(base.type), lower(base.subType or ""), base.tags or {}
+      if not tags.demigods then
+        local level
+        if lower(baseName) == name then level = 1
+        -- PoB files quarterstaves under Staff
+        elseif kind == name and not (name == "staff" and sub == "warstaff") then level = 2
+        elseif sub ~= "" and (sub == name or sub .. " " .. kind == name or kind .. " " .. sub == name)
+            or tags[tag] and tag ~= "default" then level = 3 end
+        if level then table.insert(levels[level], { name = baseName, base = base }) end
+      end
+    end
+    for level = 1, 3 do if #levels[level] > 0 then return levels[level] end end
+  end
+  local found = find(text) or find((text:gsub("s$", "")))
+  if not found then return nil end
+  table.sort(found, function(a, b) return a.name < b.name end)
+  -- one entry per base name: PoB lists a base again for its runeforged and other versions
+  local names, distinct = {}, 0
+  for _, entry in ipairs(found) do
+    if not names[entry.name] then names[entry.name] = true; distinct = distinct + 1 end
+  end
+  local groups, byKey = {}, {}
+  for _, entry in ipairs(found) do
+    local base, tags = entry.base, {}
+    for key in pairs(base.tags or {}) do tags[#tags + 1] = key end
+    table.sort(tags)
+    local pool = itemLib.getAffixPool(base)
+    local key = base.type .. "|" .. tostring(pool) .. "|" .. table.concat(tags, ",")
+    if not byKey[key] then
+      byKey[key] = { tags = base.tags or {}, pool = pool, base = base, names = {},
+                     name = entry.name }
+      groups[#groups + 1] = byKey[key]
+    end
+    byKey[key].names[entry.name] = true
+  end
+  return groups, distinct
+end
+
+-- Can this mod spawn on a base with these tags? The first of its keys the base has decides
+-- (Item.lua GetModSpawnWeight).
+local function spawnsOn(mod, tags)
+  for i, key in ipairs(mod.weightKey or {}) do
+    if tags[key] then return ((mod.weightVal or {})[i] or 0) > 0 end
+  end
+  return false
 end
 
 -- Runes, soul cores and idols: data.itemMods.Runes is { name = { slot type = mod } }, one
@@ -366,23 +434,6 @@ local function runeText(mod)
   end
   for _, line in ipairs(mod.bonded or {}) do lines[#lines + 1] = "Bonded: " .. tostring(line) end
   return table.concat(lines, " / ")
-end
-
-local MARTIAL = { bow = true, crossbow = true, spear = true, quarterstaff = true, ["one hand mace"] = true,
-                  ["two hand mace"] = true, flail = true, claw = true, dagger = true,
-                  ["one hand sword"] = true, ["two hand sword"] = true, ["one hand axe"] = true,
-                  ["two hand axe"] = true, talisman = true }
-local ARMOUR = { helmet = true, gloves = true, boots = true, ["body armour"] = true, shield = true,
-                 buckler = true, targe = true, ["tower shield"] = true, ["crest shield"] = true }
-local CASTER = { wand = true, staff = true, sceptre = true }
-
--- Whether a rune made for `slot` goes into items of the type a caller named ("boots" also
--- takes the runes PoB lists for all armour, "bow" those for all weapons).
-local function runeFits(slot, wanted)
-  slot, wanted = lower(slot), lower(wanted)
-  if slot:find(wanted, 1, true) then return true end
-  return (slot == "armour" and ARMOUR[wanted]) or (slot == "weapon" and MARTIAL[wanted])
-      or (slot == "caster" and CASTER[wanted]) or false
 end
 
 local function runeRows()
@@ -415,6 +466,24 @@ function handlers.look_mods(req)
   -- mods only go on Fists of Stone (PoB's item reader); for alloys PoB records none.
   local wantedType = req.item_type and lower(req.item_type)
   local unplaced = 0
+  local wraps = wantedType and (wantedType == "fists of stone" or wantedType:find("^hand ?wraps?$")) and true or false
+  local bases, baseCount, pools, runeTypes = {}, 0, {}, {}
+  if wantedType and not wraps then
+    bases, baseCount = basesOf(wantedType)
+    if not bases then
+      local types = {}
+      for _, base in pairs(data.itemBases) do types[base.type] = true end
+      error("PoB has no item type, base or tag called '" .. tostring(req.item_type) .. "'; item types are: "
+            .. table.concat(sortedKeys(types), ", "), 0)
+    end
+    for _, base in pairs(data.itemBases) do pools[itemLib.getAffixPool(base)] = true end
+    -- PoB's own rule for the runes an item takes ("armour" and "boots", "weapon" and "bow", ...)
+    local probe = new("Item")
+    for _, group in ipairs(bases) do
+      probe.base = group.base
+      for _, slot in pairs({ probe:GetSocketedAugmentTypes() }) do if slot then runeTypes[slot] = true end end
+    end
+  end
   local function add(row)
     total = total + 1
     if total > offset and #out < limit then out[#out + 1] = row end
@@ -424,7 +493,7 @@ function handlers.look_mods(req)
     if kind == "Runes" then
       for _, row in ipairs(runeRows()) do
         if (not req.affix or lower(row.affix) == lower(req.affix))
-            and (not req.item_type or runeFits(row.item_types[1], req.item_type))
+            and (not wantedType or runeTypes[lower(row.item_types[1])])
             and matches(req.query, row.text, row.id, row.affix) then
           add(row)
         end
@@ -433,20 +502,25 @@ function handlers.look_mods(req)
     for _, id in ipairs(sortedKeys(mods)) do
       local mod = mods[id]
       local text = modText(mod)
-      local itemTypes = modItemTypes(mod)
+      local itemTypes, neverOn = modItemTypes(mod)
       local handWrap = id:find("^HandWraps") ~= nil
       local alloy = id:find("^Alloy") ~= nil and #itemTypes == 0
       if handWrap then itemTypes = { "Fists of Stone" } end
       local typeOk = not req.affix or lower(mod.type) == lower(req.affix)
-      local slotOk = true
+      local slotOk, fits, fitting = true, 0, {}
       if wantedType then
-        slotOk = false
-        if handWrap then
-          slotOk = wantedType == "fists of stone" or wantedType:find("^hand ?wraps?$") ~= nil
+        if handWrap or wraps then
+          slotOk = handWrap and wraps
         else
-          for _, key in ipairs(itemTypes) do
-            if lower(key):find(wantedType, 1, true) then slotOk = true break end
+          for _, group in ipairs(bases) do
+            -- a list PoB offers for some item types only (jewels, flasks, ...) stays with them
+            if (not pools[mods] or group.pool == mods) and spawnsOn(mod, group.tags) then
+              for name in pairs(group.names) do
+                if not fitting[name] then fitting[name] = true; fits = fits + 1 end
+              end
+            end
           end
+          slotOk = fits > 0
         end
       end
       if alloy and wantedType and typeOk and matches(req.query, text, mod.affix, mod.group) then
@@ -456,6 +530,8 @@ function handlers.look_mods(req)
         add({
           id = id, list = kind, text = text, affix_name = mod.affix, affix = mod.type,
           level = tonumber(mod.level), group = mod.group, item_types = itemTypes,
+          not_on = not handWrap and #neverOn > 0 and neverOn or nil,
+          only_some_bases = fits > 0 and fits < baseCount and { count = fits, of = baseCount, such_as = { unpack(sortedKeys(fitting), 1, 3) } } or nil,
           item_type_unknown = alloy or nil,
         })
       end
@@ -481,6 +557,16 @@ local function nodeInfo(node, spec)
   local live = spec and spec.nodes and spec.nodes[node.id]
   if live then
     info.allocated = live.alloc and true or false
+    if live.alloc then
+      -- the open build's own copy: the option chosen for a pick-one passive or an
+      -- attribute passive, and what a jewel turned the passive into
+      info.name = live.dn or info.name
+      info.stats = live.sd or info.stats
+      if info.name ~= (node.dn or node.name) then info.tree_name = node.dn or node.name end
+      if (live.allocMode or 0) ~= 0 then info.weapon_set = live.allocMode end
+      -- costs no passive point (PassiveSpec:CountAllocNodes leaves these out)
+      if live.isFreeAllocate ~= nil and not live.isOnlyWeaponSet then info.free = true end
+    end
     if not live.alloc and live.pathDist and live.pathDist < 1000 then
       -- quest reward passives stand alone and cost no points (PassiveSpec:CountAllocNodes)
       info.points_needed = live.isFreeAllocate and 0 or live.pathDist
@@ -489,9 +575,56 @@ local function nodeInfo(node, spec)
   return info
 end
 
+-- What an allocated passive gives in the open build, when that is not the tree's own text.
+local function chosenText(node, spec)
+  local live = spec and spec.nodes and spec.nodes[node.id]
+  if not live or not live.alloc or live.sd == node.sd then return "" end
+  return tostring(live.dn or "") .. "\n" .. table.concat(live.sd or {}, "\n")
+end
+
+-- The open build's passives by name, for get_build: points, and what is taken by kind. Small
+-- passives are counted; look_passives with `taken` lists every one with its stats.
+function handlers.look_taken(_req)
+  local spec = openSpec()
+  if not spec then error("no build is open in PoB", 0) end
+  local bm = buildMode()
+  local out = { keystones = {}, notables = {}, ascendancy = {}, sockets = {}, free = {}, small = 0, total = 0 }
+  for _, id in ipairs(sortedKeys(spec.allocNodes)) do
+    local live = spec.allocNodes[id]
+    if not SKIP_TYPES[live.type] then
+      local info = nodeInfo(spec.tree.nodes[id] or live, spec)
+      local entry = { id = id, name = info.name, tree_name = info.tree_name, weapon_set = info.weapon_set }
+      out.total = out.total + 1
+      local list = info.free and out.free or info.ascendancy and out.ascendancy or live.type == "Keystone" and out.keystones
+          or live.type == "Notable" and out.notables or live.type == "Socket" and out.sockets
+      if list then
+        if info.free then entry.stats = info.stats end
+        list[#list + 1] = entry
+      else
+        out.small = out.small + 1
+      end
+    end
+  end
+  -- passives an item grants (an anoint): PoB counts them without a point being spent
+  local env = bm.calcsTab and bm.calcsTab.mainEnv
+  out.granted_by_items = {}
+  for _, id in ipairs(sortedKeys(env and env.grantedPassives or {})) do
+    local node = spec.nodes[id] or spec.tree.nodes[id]
+    if node then out.granted_by_items[#out.granted_by_items + 1] = { id = id, name = node.dn or node.name } end
+  end
+  local used, ascUsed, _, _, w1, w2, w3 = spec:CountAllocNodes()
+  if shared.points then
+    out.points = shared.points(bm)
+  else
+    out.points = { normal_used = used, ascendancy_used = ascUsed, weapon_set_used = { w1 or 0, w2 or 0, w3 or 0 } }
+  end
+  return out
+end
+
 function handlers.look_passives(req)
   local tree = currentTree()
   local spec = openSpec()
+  if req.taken and not spec then error("no build is open in PoB, so no passive is taken", 0) end
   local out, total = {}, 0
   local wantType = req.type and lower(req.type)
   for _, id in ipairs(sortedKeys(tree.nodes)) do
@@ -500,9 +633,9 @@ function handlers.look_passives(req)
         and (not wantType or lower(node.type) == wantType)
         and (req.ascendancy == nil or lower(node.ascendancyName or "") == lower(req.ascendancy)
              or (req.ascendancy == false and not node.ascendancyName))
-        and matches(req.query, node.dn or node.name, table.concat(node.sd or {}, "\n")) then
+        and matches(req.query, node.dn or node.name, table.concat(node.sd or {}, "\n"), chosenText(node, spec)) then
       local info = nodeInfo(node, spec)
-      if not req.unallocated or info.allocated == false then
+      if (not req.unallocated or info.allocated == false) and (not req.taken or info.allocated) then
         total = total + 1
         out[#out + 1] = info
       end
@@ -1092,11 +1225,12 @@ function handlers.look_spectre(req)
   if type(data.spectres) ~= "table" then error("Path of Building's spectre list is not loaded", 0) end
   local want = lower(req.name)
   if want == "" then error("give a spectre name", 0) end
-  local exact, partial = nil, {}
+  local exact, partial, sameName = nil, {}, {}
   for _, id in ipairs(sortedKeys(data.spectres)) do
     local minion = data.minions[id]
     if minion then
-      if lower(minion.name) == want or lower(id) == want then exact = exact or id
+      if lower(minion.name) == want or lower(id) == want then
+        if exact then sameName[#sameName + 1] = id else exact = id end
       elseif lower(minion.name):find(want, 1, true) then partial[#partial + 1] = minion.name .. " (" .. id .. ")" end
     end
   end
@@ -1107,6 +1241,16 @@ function handlers.look_spectre(req)
   local spectre = spectreSummary(exact, data.minions[exact], true)
   local level = math.floor(tonumber(req.level) or 80)
   if level < 1 or level > 100 then error("level is a monster level, 1 to 100", 0) end
+  -- several monsters can share a name; this is the first, ask for another by its id
+  if #sameName > 0 then
+    spectre.others_with_this_name = {}
+    for i, id in ipairs(sameName) do spectre.others_with_this_name[i] = spectreSummary(id, data.minions[id], false) end
+  end
+  local noData = {}
+  for _, id in ipairs(data.minions[exact].skillList or {}) do
+    if not (data.skills and data.skills[id]) then noData[#noData + 1] = id end
+  end
+  if #noData > 0 then spectre.skills_without_data = noData end
   spectre.skill_level_shown = level
   spectre.skill_details = spectreSkillDetails(data.minions[exact], level)
   return { spectre = spectre }
@@ -1122,6 +1266,24 @@ local function configOptions()
   return list
 end
 
+-- Which lines of these item texts PoB cannot read (req.texts), one list per text. The items
+-- are parsed on their own; no build is touched.
+function handlers.look_unread(req)
+  local out = {}
+  for i, text in ipairs(req.texts or {}) do
+    local item = new("Item")
+    local ok, err = pcall(item.ParseRaw, item, text)
+    if ok and item.base then
+      out[i] = { lines = shared.unreadLines(item) }
+    else
+      out[i] = { lines = {}, error = ok and "PoB does not know this item's base type" or tostring(err) }
+    end
+  end
+  return { items = out }
+end
+
+local NUMBER_OPTIONS = { count = true, integer = true, countAllowZero = true, float = true }
+
 function handlers.look_config(req)
   local bm = buildMode()
   if not bm or not bm.configTab then error("no build is open in PoB; config belongs to a build") end
@@ -1133,6 +1295,9 @@ function handlers.look_config(req)
   end
   local out, total, section = {}, 0, nil
   local limit, offset = limitOf(req, 60), offsetOf(req)
+  -- what PoB fills in where the player chose nothing (grey in its boxes); it counts
+  local set = tab.configSets and tab.configSets[tab.activeConfigSetId]
+  local placeholder = set and set.placeholder or {}
   for _, opt in ipairs(configOptions()) do
     if opt.section then section = opt.section end
     if opt.var and opt.type ~= "text" and (not wanted or wanted[opt.var]) then
@@ -1148,6 +1313,16 @@ function handlers.look_config(req)
       local value = tab.input[opt.var]
       local default = opt.defaultState
       if opt.defaultIndex and opt.list and opt.list[opt.defaultIndex] then default = opt.list[opt.defaultIndex].val end
+      -- the value PoB calculates with (ConfigTab:BuildModList): the player's, else its own
+      local applied, filled = value, nil
+      if NUMBER_OPTIONS[opt.type] then
+        if (value == nil or value == 0 and opt.type == "count") and placeholder[opt.var] ~= nil then
+          applied, filled = placeholder[opt.var], true
+        end
+      elseif value == nil then
+        applied = default
+      end
+      if applied == nil and opt.type == "check" then applied = false end
       local changed = value ~= nil and value ~= default and not (opt.type == "check" and default == nil and value == false)
       local label = plain(opt.label)
       if (wanted or ((not req.relevant_only or relevant) and (not req.changed_only or changed)))
@@ -1155,7 +1330,8 @@ function handlers.look_config(req)
         total = total + 1
         if total > offset and #out < limit then
           local item = { var = opt.var, label = label, section = section, type = opt.type,
-                         value = value, default = default, relevant = relevant }
+                         value = value, default = default, applied = applied, filled_in_by_pob = filled,
+                         relevant = relevant }
           if type(opt.tooltip) == "string" then
             local tip = plain(opt.tooltip):gsub("%s+", " ")
             item.info = #tip > 200 and (tip:sub(1, 197) .. "...") or tip
@@ -1169,7 +1345,9 @@ function handlers.look_config(req)
       end
     end
   end
-  return { total = total, options = out }
+  -- custom modifiers are typed in blocks, not options, so they are listed apart
+  local custom = not wanted and shared.customModifiers and shared.customModifiers(bm) or nil
+  return { total = total, options = out, custom_modifiers = custom and #custom > 0 and custom or nil }
 end
 
 
@@ -1281,7 +1459,11 @@ function handlers.look_warnings(_req)
     end
   end
   return { warnings = lines, resists = resists, reservation = reservation, quest_rewards = questRewards(bm),
-           same_family = shared.sameFamily and shared.sameFamily(bm) or nil }
+           same_family = shared.sameFamily and shared.sameFamily(bm) or nil,
+           unread_item_lines = shared.unreadItems and shared.unreadItems(bm) or nil,
+           custom_modifiers = shared.customModifiers and shared.customModifiers(bm) or nil,
+           idle_gems = shared.idleSupports and shared.idleSupports(bm) or nil,
+           granted_groups_counted = shared.countedGranted and shared.countedGranted(bm) or nil }
 end
 
 
@@ -1555,11 +1737,14 @@ local function explain(calcsTab, req, mainName)
     -- PoB lists the active buffs, combat buffs and curses only in the Calcs tab's own calculation
     local envName = cell.calcSection.id == "SkillSelect" and "calcsEnv" or mainName
     local rowActor = calcsTab[envName][forceActor] or actor
+    -- that calculation is for the skill picked in the Calcs tab, which may be another one
+    local rowSkill = envName ~= mainName and effectName(calcsTab[envName].player.mainSkill) or nil
+    if rowSkill == result.skill then rowSkill = nil end
     local ok, shown = pcall(cell.calcSection.FormatStr, cell.calcSection, cell.colData.format, rowActor, cell.colData)
     local ok2, parts = pcall(readBreakdown, calcsTab, envName, cell.colData, forceActor, maxRows)
     result.rows[#result.rows + 1] = {
       section = cell.section, subsection = cell.subsection ~= cell.section and cell.subsection or nil,
-      row = cell.row, match = MATCH_KINDS[cell.score] or "label",
+      row = cell.row, match = MATCH_KINDS[cell.score] or "label", for_skill = rowSkill,
       shows = ok and cellText(shown) or nil, stats = outputRefs(cell.colData.format),
       sources = cellSources(cell.colData), breakdown = ok2 and parts or nil,
       breakdown_error = not ok2 and tostring(parts) or nil,
@@ -1574,6 +1759,7 @@ local function explain(calcsTab, req, mainName)
                           sources = cellSources(cell.colData) }
     end
     result.available = rows
+    if #cells > #rows then result.available_total = #cells end
   end
   return result
 end

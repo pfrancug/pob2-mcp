@@ -9,7 +9,7 @@ worse. Nothing is calculated here; the lines and the numbers in them are PoB's.
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
 #: lines that say something worth knowing but do not make a build impossible
 _INFO = (re.compile(r"passives available$"), re.compile(r"exceeds? in game limit$", re.I))
@@ -50,11 +50,22 @@ def family_line(entry: Mapping[str, Any]) -> str:
             "only one of them works")
 
 
+def granted_group_line(granted: Iterable[Mapping[str, Any]]) -> str:
+    """Said next to PoB's "too many gem groups" line: which of them may not count in game."""
+    return ("the gem group limit may be a false alarm: PoB also counts "
+            + "; ".join(f"group {g.get('group')} ({g.get('granted')}, granted by an item or passive, holding "
+                        f"{', '.join(g.get('gems') or [])})" for g in granted)
+            + ". Check in game whether the skill panel shows a free slot")
+
+
 def lines(flags: Optional[Mapping[str, Any]]) -> List[str]:
     """Everything flagged about a build, as readable lines."""
     if not flags:
         return []
-    return [str(w) for w in flags.get("warnings") or []] + [family_line(f) for f in flags.get("same_family") or []]
+    out = [str(w) for w in flags.get("warnings") or []]
+    if flags.get("granted_groups_counted"):
+        out.append(granted_group_line(flags["granted_groups_counted"]))
+    return out + [family_line(f) for f in flags.get("same_family") or []]
 
 
 def share_family(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
@@ -109,4 +120,4 @@ class Checker:
         return [line for line in self._new(flags) if self._allowed(line)] if self.available else []
 
 
-__all__ = ["Checker", "family_line", "lines", "share_family"]
+__all__ = ["Checker", "family_line", "granted_group_line", "lines", "share_family"]
