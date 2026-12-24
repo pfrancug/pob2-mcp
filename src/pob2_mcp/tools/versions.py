@@ -7,9 +7,9 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from .. import control, pob_versions
-from ..live import Bridge, BridgeCommandError
+from ..live import BridgeCommandError
 from ..pob_calc import PoBCalcError
-from . import common
+from . import common, party as party_tools
 from .common import mcp
 
 #: a call stops measuring builds after this many seconds; calling again goes on
@@ -53,35 +53,46 @@ def remember_builds(folder: str = "", paths: Optional[List[str]] = None) -> Dict
 
     folder: only this folder of PoB's build folder (default: all builds); paths: only these builds.
     A build already stored with this PoB version and not changed since is skipped. The build
-    files are only read. PoB pauses for about a second per build; after 45 seconds the call
-    ends and `remaining` says how many are left: call it again to go on.
+    files are only read. A hidden PoB calculates, about a second per build; after 45 seconds the
+    call ends and `remaining` says how many are left: call it again to go on.
     """
     def run() -> Dict[str, Any]:
         version = pob_versions.keep()
         if version is None:
             raise ValueError("the installed Path of Building version is unknown")
         stored = pob_versions.load_builds(version)
-        done, unchanged, failed, left = [], 0, {}, 0
-        deadline = time.monotonic() + BUDGET
-        builds = _library(folder, paths)
-        with Bridge(timeout=60.0) as bridge:
-            for name, path in builds.items():
-                xml = path.read_text(encoding="utf-8")
-                if stored.get(name, {}).get("sha256") == pob_versions.digest(xml):
-                    unchanged += 1
-                elif time.monotonic() > deadline:
-                    left += 1
-                else:
+        unchanged, todo = 0, {}
+        for name, path in _library(folder, paths).items():
+            xml = path.read_text(encoding="utf-8")
+            if stored.get(name, {}).get("sha256") == pob_versions.digest(xml):
+                unchanged += 1
+            else:
+                todo[name] = xml
+
+        def measure() -> Dict[str, Any]:
+            records, failed, left = {}, {}, 0
+            deadline = time.monotonic() + BUDGET
+            with common.Bridge(timeout=60.0) as bridge:
+                for name, xml in todo.items():
+                    if time.monotonic() > deadline:
+                        left += 1
+                        continue
                     try:
-                        pob_versions.store_build(version, name, _measure(xml, bridge))
-                        done.append(name)
+                        records[name] = _measure(xml, bridge)
                     except PoBCalcError as exc:
                         failed[name] = str(exc)
-        out: Dict[str, Any] = {"pob_version": version, "stored": done, "already_stored": unchanged}
-        if failed:
-            out["failed"] = failed
-        if left:
-            out["remaining"] = left
+            return {"records": records, "failed": failed, "left": left}
+
+        found = party_tools.in_hidden(measure, next(iter(todo))) if todo else measure()
+        for name, record in found["records"].items():
+            pob_versions.store_build(version, name, record)
+        out: Dict[str, Any] = {"pob_version": version, "stored": list(found["records"]), "already_stored": unchanged}
+        if found["failed"]:
+            out["failed"] = found["failed"]
+        if found["left"]:
+            out["remaining"] = found["left"]
+        if found.get("slower_because"):
+            out["slower_because"] = found["slower_because"]
         return out
     return common._safe(run)
 
@@ -109,8 +120,9 @@ def _size(entry: Dict[str, Any]) -> float:
 
 
 def _affected(old: pob_versions.Source, new: pob_versions.Source, kinds: Dict[str, Any], tree: Optional[str],
-              folder: str, limit: int, offset: int) -> Dict[str, Any]:
-    """Each saved build: PoB's numbers in both versions, and what it uses that changed."""
+              folder: str, limit: int, offset: int, fresh: Dict[str, Any]) -> Dict[str, Any]:
+    """Each saved build: PoB's numbers in both versions, and what it uses that changed. What
+    PoB calculates now is put in `fresh`, for the caller to store."""
     before, after = pob_versions.load_builds(old.version), pob_versions.load_builds(new.version)
     wanted = folder.replace("\\", "/").strip("/")
     saved = _library(wanted)
@@ -119,7 +131,7 @@ def _affected(old: pob_versions.Source, new: pob_versions.Source, kinds: Dict[st
     uses_only: List[Dict[str, Any]] = []
     same, unaffected, unread, failed, left = [], [], {}, {}, 0
     deadline = time.monotonic() + BUDGET
-    with Bridge(timeout=60.0) as bridge:
+    with common.Bridge(timeout=60.0) as bridge:
         for name in names:
             record = before.get(name)
             try:
@@ -139,7 +151,7 @@ def _affected(old: pob_versions.Source, new: pob_versions.Source, kinds: Dict[st
                     if new.installed and time.monotonic() < deadline:
                         try:
                             now = _measure(xml, bridge)
-                            pob_versions.store_build(new.version, name, now)
+                            fresh[name] = now
                         except PoBCalcError as exc:
                             failed[name] = str(exc)
                     elif new.installed:
@@ -190,7 +202,8 @@ def compare_pob_versions(old: str = "", new: str = "", builds: str = "", check_b
     remember_builds PoB's numbers in both versions; for the others only what they use that changed.
     builds: only this folder of PoB's build folder; check_builds=false skips the builds.
     kind, search: only this kind, or records with this text; limit and offset page the lists.
-    Nothing is changed. Takes a few seconds, plus about one per stored build the first time.
+    Nothing is changed. A hidden PoB does the work: a few seconds, plus about one per stored
+    build the first time.
     """
     def run() -> Dict[str, Any]:
         if kind and kind not in KINDS:
@@ -207,35 +220,46 @@ def compare_pob_versions(old: str = "", new: str = "", builds: str = "", check_b
                 raise ValueError(
                     f"no older Path of Building version is kept yet: {installed} is the first one. After the next "
                     "update this shows what changed. To compare now, pass old as a folder with an older version")
-        with pob_versions.source(first) as a, pob_versions.source(target) as b:
-            tree = pob_versions.common_tree(a, b)
-            found = _changes(a, b, tree)
-            kinds = found["kinds"]
-            out: Dict[str, Any] = {"old": a.version, "new": b.version, "kept_versions": pob_versions.kept()}
-            if changelog and not (kind or search):
-                notes = pob_versions.changelog_between(b.changelog, a.version, b.version) \
-                    if a.version[:1].isdigit() and b.version[:1].isdigit() else []
-                if notes:
-                    out["changelog"] = notes
-            out["data"] = pob_versions.summarise(kinds, kind=kind, search=search, limit=limit, offset=offset)
-            shared = list(pob_versions.shared_changes(kinds).values())
-            if shared and not (search or (kind and kind != "gems")):
-                out["shared_changes"] = shared[:20]
-            if not (kind or search):
-                files = pob_versions.changed_files(a, b)
-                if files["calculation"]:
-                    out["calculation_code_changed"] = files["calculation"]
-                if files["other_data"]:
-                    out["other_data_files_changed"] = files["other_data"]
-            if b.trees and tree != b.trees[-1]:
-                out["passive_tree"] = (f"{b.version} has a new passive tree ({b.trees[-1]}); the passives are compared "
-                                       f"for tree {tree}, which both versions have" if tree else
-                                       "the two versions have no passive tree in common, so passives are not compared")
-            if found["unreadable"]:
-                out["could_not_compare"] = found["unreadable"]
-            if check_builds:
-                out["builds"] = _affected(a, b, kinds, tree, builds, limit, offset)
-        return out
+
+        def compare() -> Dict[str, Any]:
+            fresh: Dict[str, Any] = {}
+            with pob_versions.source(first) as a, pob_versions.source(target) as b:
+                tree = pob_versions.common_tree(a, b)
+                found = _changes(a, b, tree)
+                kinds = found["kinds"]
+                out: Dict[str, Any] = {"old": a.version, "new": b.version, "kept_versions": pob_versions.kept()}
+                if changelog and not (kind or search):
+                    notes = pob_versions.changelog_between(b.changelog, a.version, b.version) \
+                        if a.version[:1].isdigit() and b.version[:1].isdigit() else []
+                    if notes:
+                        out["changelog"] = notes
+                out["data"] = pob_versions.summarise(kinds, kind=kind, search=search, limit=limit, offset=offset)
+                shared = list(pob_versions.shared_changes(kinds).values())
+                if shared and not (search or (kind and kind != "gems")):
+                    out["shared_changes"] = shared[:20]
+                if not (kind or search):
+                    files = pob_versions.changed_files(a, b)
+                    if files["calculation"]:
+                        out["calculation_code_changed"] = files["calculation"]
+                    if files["other_data"]:
+                        out["other_data_files_changed"] = files["other_data"]
+                if b.trees and tree != b.trees[-1]:
+                    out["passive_tree"] = (f"{b.version} has a new passive tree ({b.trees[-1]}); the passives are compared "
+                                           f"for tree {tree}, which both versions have" if tree else
+                                           "the two versions have no passive tree in common, so passives are not compared")
+                if found["unreadable"]:
+                    out["could_not_compare"] = found["unreadable"]
+                if check_builds:
+                    out["builds"] = _affected(a, b, kinds, tree, builds, limit, offset, fresh)
+            return {"answer": out, "version": b.version, "records": fresh}
+
+        saved = next(iter(_library("")), "")
+        found = party_tools.in_hidden(compare, saved)
+        for name, record in found["records"].items():
+            pob_versions.store_build(found["version"], name, record)
+        if found.get("slower_because"):
+            found["answer"]["slower_because"] = found["slower_because"]
+        return found["answer"]
     return common._safe(run)
 
 

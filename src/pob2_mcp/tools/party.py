@@ -8,12 +8,12 @@ copy of the carry, and PoB calculates the carry.
 from __future__ import annotations
 
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from .. import banners, diagnostics, legality, party
+from .. import background, banners, diagnostics, legality, party
 from ..api import Build
 from ..exceptions import PoB2Error
-from ..live import BridgeCommandError
+from ..live import BridgeCommandError, NoBuildOpenError
 from ..objective import Objective
 from ..pob_calc import PoBCalcError, numbers
 from . import changes as changes_tools, common, evaluate as evaluate_tools, optimise as optimise_tools
@@ -173,6 +173,33 @@ def _order(row: Dict[str, Any]) -> Tuple[bool, bool, bool, float]:
             row.get("score", row.get("gain", 0)) if row.get("ok") else 0)
 
 
+def in_hidden(body: Callable[[], Dict[str, Any]], saved: str = "") -> Dict[str, Any]:
+    """`body()` in the hidden PoB, for a body that brings every build it calculates as XML and
+    changes nothing. It does not matter which build the hidden PoB holds: `saved` (a path in
+    PoB's build folder) when given, else a copy of the open one. In PoB on screen, saying why,
+    when the hidden one cannot be used or there is no build to start it with."""
+    try:
+        return background.run(body, "" if background.switched_off() else saved)
+    except (NoBuildOpenError, background.HiddenPoBError) as exc:
+        answer = body()
+        answer.setdefault("slower_because", str(exc))
+        return answer
+
+
+def _is_code(ref: str) -> bool:
+    """A build code or link, as ``optimise._any_build_xml`` tells it."""
+    return ref.lower().startswith(("http://", "https://")) or (len(ref) > 200 and " " not in ref)
+
+
+def _name(ref: str) -> str:
+    """What an answer calls a build that is not the open one: a saved build's path, a link,
+    or "a build code"."""
+    if _is_code(ref):
+        return ref if ref.lower().startswith("http") else "a build code"
+    path = ref.replace("\\", "/").lstrip("/")
+    return path if path.lower().endswith(".xml") else path + ".xml"
+
+
 @mcp.tool()
 def rank_party(support: str, options: Optional[Dict[str, Any]] = None, carry: str = "open",
                leave_out: bool = False, curse_limit: Any = None, metric: str = "CombinedDPS",
@@ -181,11 +208,11 @@ def rank_party(support: str, options: Optional[Dict[str, Any]] = None, carry: st
                expected_build: str = "") -> Dict[str, Any]:
     """Rank changes to a support build by what they do for the carry it plays with, and
     show what each single effect the support gives is worth to the carry. No build is
-    changed.
+    changed: it all runs in a hidden PoB, and `build` in the answer names the carry.
 
-    support, carry: "open", a path in PoB's build folder, or a build code or link (carry
-    defaults to the open build). The support replaces whatever the carry's Party tab holds,
-    as party_apply does.
+    support, carry: "open" (a copy of the open build, unsaved changes included), a path in
+    PoB's build folder, or a build code or link (carry defaults to the open build). The
+    support replaces whatever the carry's Party tab holds, as party_apply does.
     options: {"option name": [changes]} with changes to the support, shapes as edit_build
     (at most 100). An option can also be an object with any of:
       changes      the same list
@@ -216,20 +243,8 @@ def rank_party(support: str, options: Optional[Dict[str, Any]] = None, carry: st
     base). The order of the rows follows PoB's own numbers, and the carry's
     own banners are not corrected. Tell the user both numbers.
     """
-    def run() -> Dict[str, Any]:
-        wanted = _checked(options)
-        if not wanted and not leave_out:
-            raise ValueError("give options (changes to the support to try), leave_out=true, or both")
-        support_ref, carry_ref = str(support or "").strip(), str(carry or "").strip()
-        if support_ref == carry_ref:
-            raise ValueError("support and carry are the same build; give the other one as a path, code or link")
-        if expected_build and "open" not in (support_ref, carry_ref):
-            raise ValueError('expected_build is for the open build, but neither support nor carry is "open"')
-        default_limit = _curse_limit(curse_limit)
-        objective = Objective.parse(None if goals else metric, goals, limits)
-        keys = objective.keys(list(fields) if fields else common.HEADLINE)
-        support_xml = optimise_tools._any_build_xml(support_ref, expected_build if support_ref == "open" else "")
-        carry_xml = optimise_tools._any_build_xml(carry_ref, expected_build if carry_ref == "open" else "")
+    def measure(wanted: Dict[str, Dict[str, Any]], default_limit: Any, objective: Objective, keys: List[str],
+                support_xml: str, carry_xml: str, others: Dict[str, Any]) -> Dict[str, Any]:
         started = time.monotonic()
         not_measured: List[str] = []
 
@@ -271,7 +286,9 @@ def rank_party(support: str, options: Optional[Dict[str, Any]] = None, carry: st
                         if option["support"] or option["changes"]:
                             xml = support_xml
                             if option["support"]:
-                                xml = optimise_tools._any_build_xml(option["support"])
+                                xml = others[option["support"]]
+                                if isinstance(xml, Exception):
+                                    raise xml
                                 row["support"] = option["support"]
                             if option["changes"]:
                                 build = Build.loads(xml)
@@ -331,7 +348,7 @@ def rank_party(support: str, options: Optional[Dict[str, Any]] = None, carry: st
                 worth.sort(key=lambda e: e.get("worth", float("-inf")), reverse=True)
 
         answer: Dict[str, Any] = {
-            "source": "Path of Building", "support": support_ref, "carry": carry_ref,
+            "source": "Path of Building",
             "objective": objective.summary(base["stats"]), "base": base["stats"],
             "curse_limit": base["curse_limit"], "curses": base["curses"],
             "without_support": _measured(alone, base, objective).get("change", {}),
@@ -365,4 +382,36 @@ def rank_party(support: str, options: Optional[Dict[str, Any]] = None, carry: st
         if notes:
             answer["support_notes"] = notes
         return answer
+
+    def run() -> Dict[str, Any]:
+        wanted = _checked(options)
+        if not wanted and not leave_out:
+            raise ValueError("give options (changes to the support to try), leave_out=true, or both")
+        support_ref, carry_ref = str(support or "").strip(), str(carry or "").strip()
+        if support_ref == carry_ref:
+            raise ValueError("support and carry are the same build; give the other one as a path, code or link")
+        if expected_build and "open" not in (support_ref, carry_ref):
+            raise ValueError('expected_build is for the open build, but neither support nor carry is "open"')
+        default_limit = _curse_limit(curse_limit)
+        objective = Objective.parse(None if goals else metric, goals, limits)
+        keys = objective.keys(list(fields) if fields else common.HEADLINE)
+        # read before going to the hidden PoB: "open" and saved paths are about PoB on screen
+        support_xml = optimise_tools._any_build_xml(support_ref, expected_build if support_ref == "open" else "")
+        carry_xml = optimise_tools._any_build_xml(carry_ref, expected_build if carry_ref == "open" else "")
+        others: Dict[str, Any] = {}  # an option's other support build: its XML, or why there is none
+        for ref in dict.fromkeys(option["support"] for option in wanted.values() if option["support"]):
+            try:
+                others[ref] = optimise_tools._any_build_xml(ref)
+            except (PoB2Error, BridgeCommandError, ValueError, KeyError, FileNotFoundError) as exc:
+                others[ref] = exc
+        # what the hidden PoB holds: the open build when one of the two is it, else a saved one
+        saved = "" if "open" in (support_ref, carry_ref) else \
+            next((ref for ref in (carry_ref, support_ref) if not _is_code(ref)), "")
+        answer = in_hidden(lambda: measure(wanted, default_limit, objective, keys, support_xml, carry_xml,
+                                           others), saved)
+        if carry_ref != "open":  # else it is the open build's name, as the hidden PoB's answer has it
+            answer["build"] = _name(carry_ref)
+        answer.update(support=support_ref, carry=carry_ref)
+        return answer
+
     return common._safe(run)
