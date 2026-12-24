@@ -7,9 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-24
+
 ### Changed
 
-- `optimize_tree` and `optimize_build` are about four to five times faster: they try changes in up to six hidden copies of Path of Building at once, without a window. The copies run your installed PoB's own files, only read them, and are used only when they give the same numbers as the PoB you have open; results are still checked in the open PoB. `hidden_copies` in the answer says how many were used. `POB2_MCP_WORKERS=0` turns them off.
+- `optimize_tree` and `optimize_build` are about four to eight times faster (measured on an 8-core PC): they try changes in up to six hidden copies of Path of Building at once, without a window. The copies run your installed PoB's own files, only read them, and are used only when they give the same numbers as the PoB you have open; results are still checked in the open PoB. `hidden_copies` in the answer says how many were used. `POB2_MCP_WORKERS=0` turns them off.
 
 ## [0.10.0] - 2026-12-24
 
@@ -247,7 +249,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Version guard and automatic re-injection after a Path of Building update.
 - Release workflow building a standalone Windows executable.
 
-[Unreleased]: https://github.com/pfrancug/pob2-mcp/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/pfrancug/pob2-mcp/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/pfrancug/pob2-mcp/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/pfrancug/pob2-mcp/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/pfrancug/pob2-mcp/compare/v0.8.2...v0.9.0
 [0.8.2]: https://github.com/pfrancug/pob2-mcp/compare/v0.8.1...v0.8.2

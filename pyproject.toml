@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pob2-mcp"
-version = "0.10.0"
+version = "0.11.0"
 description = "Path of Building (PoE2) as an MCP server: PoB does every calculation, an LLM drives it."
 readme = "README.md"
 requires-python = ">=3.10"
