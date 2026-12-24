@@ -241,6 +241,8 @@ def rank_passives(metric: str = "CombinedDPS", max_path_cost: int = 3, types: Op
     replace metric; rows get `score` and, per_point, `score_per_point`; rows that break a
     limit come last with `breaks`).
 
+    goals={"mapping": 1} ranks for clearing maps (speed, area, projectiles, as PoB shows them).
+
     expected_build: name or path of the build that must be open; refuses if another one is.
     """
     def run() -> Dict[str, Any]:
@@ -335,6 +337,8 @@ def rank_supports(group: int, metric: str = "CombinedDPS", fields: Optional[List
     PoB's, or spirit_free, the free Spirit the game shows, when it differs.
     `not_counted_by_pob` names supports whose effect PoB leaves out: their gain is not real.
 
+    goals={"mapping": 1} ranks for clearing maps (speed, area, projectiles, as PoB shows them).
+
     expected_build: name or path of the build that must be open; refuses if another one is.
     """
     def run() -> Dict[str, Any]:
@@ -421,6 +425,8 @@ def rank_anoints(metric: str = "CombinedDPS", slot: str = "Amulet", query: str =
     ids). fields / config: as evaluate_many. Anoints that change nothing are left out.
     verify: the best N are re-checked with PoB's full calculation (see evaluate_many).
     goals / limits: as evaluate_many (goals replace metric; rows that break a limit come last).
+
+    goals={"mapping": 1} ranks for clearing maps (speed, area, projectiles, as PoB shows them).
 
     expected_build: name or path of the build that must be open; refuses if another one is.
     """
@@ -515,6 +521,8 @@ def rank_runes(slot: str, metric: str = "CombinedDPS", socket: int = 0, query: s
     nothing are left out.
     verify: the best N are re-checked with PoB's full calculation (see evaluate_many).
     goals / limits: as evaluate_many (goals replace metric; rows that break a limit come last).
+
+    goals={"mapping": 1} ranks for clearing maps (speed, area, projectiles, as PoB shows them).
 
     expected_build: name or path of the build that must be open; refuses if another one is.
     """
@@ -658,6 +666,8 @@ def rank_items(metric: str = "CombinedDPS", slots: Optional[List[str]] = None,
     limits: as evaluate_many; an item whose removal would break one is `needed_for_limits`
     (with `removing_breaks`) and comes first.
 
+    goals={"mapping": 1} ranks for clearing maps (speed, area, projectiles, as PoB shows them).
+
     expected_build: name or path of the build that must be open; refuses if another one is.
     """
     def run() -> Dict[str, Any]:
@@ -712,6 +722,8 @@ def rank_item_mods(slot: str, metric: str = "CombinedDPS", fields: Optional[List
 
     metric, fields, config, verify, goals and limits: as rank_items.
 
+    goals={"mapping": 1} ranks for clearing maps (speed, area, projectiles, as PoB shows them).
+
     expected_build: name or path of the build that must be open; refuses if another one is.
     """
     def run() -> Dict[str, Any]:
@@ -764,6 +776,8 @@ def rank_allocated(metric: str = "CombinedDPS", types: Optional[List[str]] = Non
     goals: as rank_items. limits: a passive whose removal would break one (e.g. it holds
     your resistances at the cap) is `needed_for_limits` and goes last, so the passives
     first in the list are the ones you can take out without breaking anything.
+
+    goals={"mapping": 1} ranks for clearing maps (speed, area, projectiles, as PoB shows them).
 
     expected_build: name or path of the build that must be open; refuses if another one is.
     """
@@ -830,6 +844,8 @@ def rank_spirit(metric: str = "CombinedDPS", query: str = "", fields: Optional[L
     query narrows the new skills by name or tag ("herald", "fire"). fields / config: as evaluate_many.
     limit and verify count for each of the two lists (verify: re-checked with PoB's full
     calculation). goals / limits: as evaluate_many (goals replace metric).
+
+    goals={"mapping": 1} ranks for clearing maps (speed, area, projectiles, as PoB shows them).
 
     expected_build: name or path of the build that must be open; refuses if another one is.
     """

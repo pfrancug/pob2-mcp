@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from .. import diagnostics, legality, undo
+from .. import diagnostics, ingame, legality, undo
 from ..api import Build
 from ..exceptions import PoB2Error
 from ..itemtext import pob_item_title
@@ -92,6 +92,16 @@ def _no_result(checked: List[Any], stopped: bool, what: str, whole: str) -> str:
 def _fast_total(entry: Dict[str, Any]) -> float:
     """What the fast calculator said the kept steps gain together."""
     return round(sum(step.get("fast_gain") or 0 for step in entry["steps"]), 4)
+
+
+def _point_numbers(pts: Dict[str, Any], quest_points: Optional[int], level: Any) -> Dict[str, Any]:
+    """The level and the quest points a search's point count assumes, as numbers."""
+    every = pts.get("quest_points")
+    counted = quest_points if quest_points is not None else every
+    out = {"level": int(level)} if level else {}
+    if counted is not None:
+        out["quest_points"] = int(counted)
+    return out
 
 
 def _missing_weapon_points(points: Dict[str, Any], quest_points: Optional[int]) -> int:
@@ -341,7 +351,7 @@ def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
         answer.update({
             "base": full_base,
             "points": {"available": settings.budget, "unspent_now": unspent, "respec": respec,
-                       "assumed": assumed, **weapon_points},
+                       "assumed": assumed, **_point_numbers(pts, quest_points, tree.get("level")), **weapon_points},
             "searched_seconds": searched, "trials": sum(r.trials for r in runs),
             "results": results,
         })
@@ -350,6 +360,9 @@ def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
             answer["note"] = _no_result(checked, "stopped_early" in answer, "passive change", "trees")
         answer.update(spirit)
         _add_flags(answer, checker, runs, checked, objective.endless)
+        disagreeing = ingame.disagreements()
+        if disagreeing:
+            answer["ingame_disagrees"] = disagreeing
         build_tools._apply_winner(answer, apply, measured)
         return answer
     return common._safe(run)
@@ -764,7 +777,7 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
             "parts": wanted_parts,
             "measured": {**catalog.measured, "trials": catalog.trials + sum(r.trials for r in runs)},
             "points": {"available": tree_settings.budget, "unspent_now": unspent, "respec": respec,
-                       "assumed": assumed, **weapon_points},
+                       "assumed": assumed, **_point_numbers(pts, quest_points, level), **weapon_points},
             **({"craft_roll": next(iter(craft_info.values())).get("roll")} if craft_info else {}),
             "searched_seconds": searched,
             "results": results,
@@ -779,6 +792,9 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
         if uncounted:
             answer["not_counted_by_pob"] = uncounted
         _add_flags(answer, checker, runs, checked, objective.endless)
+        disagreeing = ingame.disagreements()
+        if disagreeing:
+            answer["ingame_disagrees"] = disagreeing
         build_tools._apply_winner(answer, apply, measured)
         return answer
     return common._safe(run)

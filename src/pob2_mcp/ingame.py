@@ -144,6 +144,20 @@ def _shift(rows: List[Dict[str, Any]], name: str, key: str) -> str:
     return "" if percent is None else f" ({percent:+g}%)"
 
 
+def disagreements(limit: int = 5) -> List[Dict[str, str]]:
+    """The recorded tests where the game picked another option than PoB, newest first: what a
+    search ranked by PoB's numbers should be read against. Never raises."""
+    out: List[Dict[str, str]] = []
+    try:
+        for record in load_all():
+            found = compare(record)
+            if found.get("verdict") == "disagree":
+                out.append({"test": found["test"], "stat": found["stat"], "summary": found["summary"]})
+    except Exception:  # noqa: BLE001 - a damaged record must not cost a search its results
+        pass
+    return out[:limit]
+
+
 def compare(record: Dict[str, Any], tolerance: float = 1.0) -> Dict[str, Any]:
     """The test as rows (the game's number beside PoB's, each with its percent change from
     the test's first option) and whether both pick the same option:

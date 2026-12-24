@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `optimize_tree` and `optimize_build` give the level and quest points they counted as numbers, and list recorded in-game results that disagree with PoB.
+- The server instructions also name `list_sets`, `list_config`, `change_class`, the notes, in-game results and `list_characters`; the rankings mention the `mapping` goal.
 - `get_build(stored_items=true)` lists the items kept but not worn, with the item sets that wear them; `get_item("item <id>")` reads one.
 - `get_stats` shows what each skill reserves of Spirit and why (`spirit_reserved_by`), PoB's parts of Full DPS (`full_dps_parts`), its notes under a skill (`pob_notes`) and the mine limit. Needs bridge 1.39.
 - The measuring tools (`rank_*`, `evaluate_many`, `compare_*`, `diff_builds`, `solve_for`, `fix_gaps`, `leveling_plan`, `evaluate_scenarios`, `analyze_build`) take `expected_build` and refuse when another build is open.

@@ -67,7 +67,8 @@ Say in plain words whether the build is safe to save, and what to fix first if n
 
 TOOL_GUIDE = """\
 Which tool:
-Read: get_build, get_stats, get_item, explain_stat (why a number), list_builds, open_build.
+Read: get_build, get_stats, get_item, explain_stat (why a number), list_builds, open_build,
+list_sets (trees, item, skill and config sets), list_config, get_notes.
 Judge: analyze_build (all in one), build_warnings, audit_config, evaluate_scenarios
 (mapping to uber boss), compare_builds, diff_builds, compare_sets.
 Try on a hidden copy: compare_options (a few alternatives), evaluate_many (many trials).
@@ -77,9 +78,12 @@ Look up: find_gems, find_passives, find_uniques, find_mods, find_bases, find_spe
 find_boss_skills, find_crafting, gem_info, skill_options, passive_path, find_routes.
 Reach a target: fix_gaps (resistances, requirements, reservations), solve_for.
 Optimise: optimize_tree, optimize_build (gems, items, passives), leveling_plan.
-Change: edit_build, set_config, switch_set, manage_set; then get_stats; undo_edit reverts.
+Change: edit_build, set_config, set_notes, switch_set, manage_set, change_class; then
+get_stats; undo_edit reverts.
+Numbers the player read in game: record_ingame, ingame_results (they outrank PoB's where the
+two disagree).
 Support play: party_export, party_apply, rank_party.
-Bring in or share: import_build, import_character, import_planner, export_planner,
+Bring in or share: import_build, list_characters, import_character, import_planner, export_planner,
 export_build_code, share_build.
 After a PoB update: compare_pob_versions (remember_builds stores the numbers beforehand).
 """
