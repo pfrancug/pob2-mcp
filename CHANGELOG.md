@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-24
+
 ### Added
 
 - The server instructions say which tool answers which question (reading, judging, trying a change, searching, reaching a target, applying and saving), with the names checked against the registered tools.
@@ -222,7 +224,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Version guard and automatic re-injection after a Path of Building update.
 - Release workflow building a standalone Windows executable.
 
-[Unreleased]: https://github.com/pfrancug/pob2-mcp/compare/v0.8.2...HEAD
+[Unreleased]: https://github.com/pfrancug/pob2-mcp/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/pfrancug/pob2-mcp/compare/v0.8.2...v0.9.0
 [0.8.2]: https://github.com/pfrancug/pob2-mcp/compare/v0.8.1...v0.8.2
 [0.8.1]: https://github.com/pfrancug/pob2-mcp/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/pfrancug/pob2-mcp/compare/v0.7.0...v0.8.0
