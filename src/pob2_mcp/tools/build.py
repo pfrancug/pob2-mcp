@@ -1,15 +1,15 @@
-"""Build tools: read, edit and save the open build, sets, Configuration, build codes and
-character import."""
+"""Build tools: read, edit and save the open build, sets, Configuration and build codes."""
 
 from __future__ import annotations
 
 import re
+from contextlib import nullcontext
 from typing import Any, Dict, List, Optional
 
-from .. import live_edit, live_gems, undo
+from .. import background, importer, live_edit, live_gems, undo
 from ..api import Build
 from ..live import BuildInfo, LiveError, LiveSession
-from ..pob_calc import PoBUnavailable
+from ..pob_calc import PoBCalc, PoBCalcError, PoBUnavailable
 from . import changes as changes_tools, common, skill_options as options_tools
 from .common import mcp
 
@@ -18,9 +18,24 @@ def _item_name(item: Any) -> str:
     return " / ".join(x for x in (getattr(item, "name", None), getattr(item, "base_type", None)) if x)
 
 
+def _saved(build: str) -> Optional[str]:
+    """`build` for ``common._safe`` of a quick read: only a saved build needs the hidden PoB. The
+    open one is read where the call is: in PoB on screen, or the build of the tool around it."""
+    build = build.strip()
+    return None if build in ("", "open") else build
+
+
+def _hidden_is_ready() -> bool:
+    """Can a document that is not the open build be given to the hidden PoB? It starts with a copy
+    of the open build, so not while PoB has none; ``calculate`` then has PoB on screen do it on a
+    copy that does not show."""
+    return (background.current() is not None or background.switched_off()
+            or bool(common.live_request("info").get("open")))
+
+
 @mcp.tool()
-def get_build(stored_items: bool = False) -> Dict[str, Any]:
-    """The open build: file, name, class, ascendancy, level, unsaved changes, skill groups, item
+def get_build(stored_items: bool = False, build: str = "") -> Dict[str, Any]:
+    """A build (the open one by default): file, name, class, ascendancy, level, unsaved changes, skill groups, item
     slots (a jewel on the passive tree is in slot "Jewel <passive id>") and passives.
 
     `passives` names the keystones, notables, ascendancy passives, jewel sockets, free quest
@@ -30,9 +45,10 @@ def get_build(stored_items: bool = False) -> Dict[str, Any]:
     stored_items=true adds `stored_items`: the items the build keeps but does not wear now,
     each with its `id`, name and, when another item set wears it, `in_item_sets` (set: slot).
     get_item("item <id>") gives one's text.
+    build: a path in PoB's build folder to work on instead of the open build (it is not opened on screen).
     """
     def run() -> Dict[str, Any]:
-        with LiveSession() as session:
+        with LiveSession(common.Bridge()) as session:
             info = session.info()
             build = Build.loads(session.read_xml())
         items = {}
@@ -63,38 +79,42 @@ def get_build(stored_items: bool = False) -> Dict[str, Any]:
         if sets:
             out["weapon_set_passives"] = sets
         return out
-    return common._safe(run)
+    return common._safe(run, build=_saved(build))
 
 
 @mcp.tool()
-def skill_options(group: int = 0, expected_build: str = "") -> Dict[str, Any]:
-    """What can be chosen for the skills of the open build, as in PoB's sidebar: which skill
+def skill_options(group: int = 0, expected_build: str = "", build: str = "") -> Dict[str, Any]:
+    """What can be chosen for the skills of a build, as in PoB's sidebar: which skill
     of a group is shown, a skill's `parts` (e.g. projectile or explosion), its stages (with the
     most PoB counts), the minion (spectre, companion or a list) and which of its skills is used.
 
     Each entry also has what is chosen now (`part`, `stages`, `minion`, `minion_skill`, `minion_part`), and
     `gem`, the index edit_build's set_gem takes to change it. group: only that skill group (0 =
     all). A switched-off gem has no entry. Nothing is changed.
+    expected_build: name or path of the build that must be open; refuses if another one is.
+    build: a path in PoB's build folder to work on instead of the open build (it is not opened on screen).
     """
     def run() -> Dict[str, Any]:
         with common.Bridge(timeout=60.0) as bridge:
-            xml = bridge.read(expect=expected_build) if expected_build else bridge.read()
-            groups = options_tools.read(bridge, xml, group)
+            groups = options_tools.read(bridge, bridge.read(), group)
         for entry in groups:
             entry.pop("gems", None)
         return {"source": "Path of Building", "groups": groups}
-    return common._safe(run)
+    return common._safe(run, expected_build=expected_build, build=_saved(build))
 
 
 @mcp.tool()
-def get_build_xml() -> Dict[str, Any]:
-    """The open build as the XML PoB would save."""
-    return common._safe(lambda: {"xml": common._open_xml()})
+def get_build_xml(build: str = "") -> Dict[str, Any]:
+    """A build as the XML PoB would save.
+
+    build: a path in PoB's build folder to work on instead of the open build (it is not opened on screen).
+    """
+    return common._safe(lambda: {"xml": common._open_xml()}, build=_saved(build))
 
 
 @mcp.tool()
-def get_item(slot: str) -> Dict[str, Any]:
-    """The full item text in a slot of the open build (e.g. "Helmet", "Weapon 1", "Ring 2", or
+def get_item(slot: str, build: str = "") -> Dict[str, Any]:
+    """The full item text in a slot of a build (e.g. "Helmet", "Weapon 1", "Ring 2", or
     "Jewel 20785" for a jewel on the passive tree; get_build lists the slots in use), or of a
     stored item that is not worn ("item 12", ids from get_build with stored_items=true).
 
@@ -103,6 +123,7 @@ def get_item(slot: str) -> Dict[str, Any]:
     `pob` is what PoB works out about the item: weapon DPS or defences, flask and charm values
     with what a charm does while active, the requirements after its own modifiers, the values
     its "(min-max)" ranges are rolled at, and the empowerments Pragmatism takes from the charms.
+    build: a path in PoB's build folder to work on instead of the open build (it is not opened on screen).
     """
     def run() -> Dict[str, Any]:
         build = Build.loads(common._open_xml())
@@ -128,13 +149,13 @@ def get_item(slot: str) -> Dict[str, Any]:
         except LiveError as exc:
             out["pob_not_read"] = str(exc)
         return out
-    return common._safe(run)
+    return common._safe(run, build=_saved(build))
 
 
 @mcp.tool()
 def get_stats(fields: Optional[List[str]] = None, xml: str = "", skills: bool = True,
-              expected_build: str = "") -> Dict[str, Any]:
-    """PoB's numbers for the open build (or for build XML you pass).
+              expected_build: str = "", build: str = "") -> Dict[str, Any]:
+    """PoB's numbers for a build (or for build XML you pass as `xml`).
 
     fields: keys of PoB's output (e.g. ["TotalDPS", "Life"]); default is what PoB's
     sidebar shows. Each weapon's own numbers and the main skill's minion are named
@@ -151,13 +172,23 @@ def get_stats(fields: Optional[List[str]] = None, xml: str = "", skills: bool = 
     the stats that differ, as PoB shows them (`pob`) and with the banners as strong as in game
     (`in_game`). Tell the user both.
     expected_build: name or path of the build that must be open; refuses if another one is.
+    build: a path in PoB's build folder to work on instead of the open build (it is not opened on screen).
     """
     def run() -> Dict[str, Any]:
-        text = xml or common._open_xml(expected_build)
+        text = xml or common._open_xml()
         answer = {"source": "Path of Building", **common._calc(text, fields, skills)}
         answer.update(common._banners_in_game(text, answer["stats"], fields))
+        if xml:
+            answer["build"] = "the XML given"
         return answer
-    return common._safe(run)
+
+    def given() -> Dict[str, Any]:
+        if build or expected_build:
+            raise ValueError("give xml, or a build to read, not both")
+        if _hidden_is_ready():
+            return common._safe(run, build="")
+        return {**run(), "slower_because": "the hidden copy of Path of Building needs a build open in PoB"}
+    return common._safe(given) if xml else common._safe(run, expected_build=expected_build, build=build)
 
 
 @mcp.tool()
@@ -342,23 +373,58 @@ def export_build_code(path: str = "") -> Dict[str, Any]:
     return common._safe(run)
 
 
+def _check_document(xml: str) -> PoBCalc:
+    """PoB's calculation of a build document that is not saved yet, or a ValueError with PoB's
+    reason why it cannot load it. A document that stops the hidden PoB never goes to the one on screen."""
+    if "<PathOfBuilding2" not in xml:
+        raise ValueError("this is not a build for Path of Exile 2, so it was not saved")
+    try:
+        with background.hidden("") if _hidden_is_ready() else nullcontext():
+            return common.calculate(xml, groups=False)
+    except (PoBCalcError, PoBUnavailable) as exc:
+        raise ValueError(f"the build was not saved, because Path of Building could not check it: {exc}") from exc
+
+
 @mcp.tool()
-def import_build(code_or_link: str, name: str = "Imported build", save_as: str = "",
+def import_build(code_or_link: str, name: str = "", save_as: str = "", open: bool = False,
                  discard_unsaved: bool = False) -> Dict[str, Any]:
-    """Open a build from a build code or a link from a build site PoB knows (pobb.in,
-    poe.ninja, Maxroll, pob.codes, poe2db, pastebin, ...). It opens as a new build in PoB;
-    save_as also saves it into PoB's build folder (e.g. "guides/Ice Shot")."""
-    def run() -> Dict[str, Any]:
-        code = _code_from(code_or_link)
-        xml = common._request("code_decode", code=code)["xml"]
-        opened = common._request("lib_new", timeout=60, name=name, xml=xml, discard=discard_unsaved)
+    """Save a build from a build code or a link from a build site PoB knows (pobb.in,
+    poe.ninja, Maxroll, pob.codes, poe2db, pastebin, ...) into PoB's build folder. The build
+    open in PoB stays as it is.
+
+    It goes into the folder "imports" as `name`, or without one under its ascendancy and level; a
+    number is added when that name is taken. save_as gives the whole path instead (e.g.
+    "guides/Ice Shot") and is refused when that file exists. PoB checks the build before it is saved.
+    Returns `path`, which other tools take as `build` (compare_builds as `a` or `b`), and the
+    class, ascendancy and level. open_build(path) shows it in PoB.
+
+    open=true opens it in PoB as a new build called `name` instead, and saves it only with
+    save_as; refused while the open build has unsaved changes, unless discard_unsaved=true drops them.
+    """
+    def save() -> Dict[str, Any]:
+        checked: List[PoBCalc] = []
+        try:
+            saved = importer.import_code(code_or_link, "imports", name=name, save_as=save_as,
+                                         check=lambda xml: checked.append(_check_document(xml)))
+        except RuntimeError as exc:
+            if isinstance(exc.__cause__, LiveError):  # its message is for the window
+                raise exc.__cause__
+            raise
+        return {"path": saved["path"], "class": checked[0].class_name, "ascendancy": checked[0].ascendancy,
+                "level": checked[0].level,
+                "note": "saved, not opened: pass path as build to other tools; open_build shows it in PoB"}
+
+    def show() -> Dict[str, Any]:
+        title = name or "Imported build"
+        xml = common._request("code_decode", code=_code_from(code_or_link))["xml"]
+        opened = common.live_request("lib_new", timeout=60, name=title, xml=xml, discard=discard_unsaved)
         result: Dict[str, Any] = {"opened": opened}
         if save_as:
-            result["saved"] = common._request("lib_save_as", path=save_as, **common._expect(name))
-        with common.Bridge() as bridge:
-            result["build"] = {k: v for k, v in bridge.info().items() if k in ("name", "class", "ascendancy", "level")}
+            result["saved"] = common.live_request("lib_save_as", path=save_as, **common._expect(title))
+        info = common.live_request("info")
+        result["build"] = {k: v for k, v in info.items() if k in ("name", "class", "ascendancy", "level")}
         return result
-    return common._safe(run)
+    return common._safe(show if open else save)
 
 
 @mcp.tool()
@@ -378,147 +444,16 @@ def share_build(site: str = "pobb.in", confirm: bool = False) -> Dict[str, Any]:
     return common._safe(run)
 
 
-def _wait_import_tab(done, timeout: float = 45.0) -> Dict[str, Any]:
-    """Poll PoB's Import tab until done(status) is true; PoB works in the background."""
-    import time
-
-    deadline = time.monotonic() + timeout
-    status = common._request("char_status")
-    while not done(status):
-        if time.monotonic() > deadline:
-            raise RuntimeError(f"Path of Building did not finish in time: {status.get('status')}")
-        time.sleep(0.4)
-        status = common._request("char_status")
-    return status
-
-
-def _wait_out_rate_limit(status: Dict[str, Any]) -> bool:
-    """The game's API limits how often PoB may ask; PoB says how long to wait."""
-    import re
-    import time
-
-    match = re.search(r"try again in (\d+) seconds", str(status.get("status") or ""))
-    if not match:
-        return False
-    time.sleep(min(int(match.group(1)), 60) + 1)
-    return True
-
-
-_LOGIN_NEEDED = ("not logged in to the Path of Exile API: call character_login, let the user log in on "
-                 "pathofexile.com in the browser, then try again")
-
-
-def _character_list() -> Dict[str, Any]:
-    status = common._request("char_status")
-    if not status["logged_in"]:
-        raise RuntimeError(_LOGIN_NEEDED)
-    for _attempt in range(3):
-        if status["mode"] == "SELECTCHAR":
-            break
-        # PoB renews a saved login that ran out while it asks for the list, and drops it when it cannot
-        common._request("char_list")
-        status = _wait_import_tab(lambda st: not st["busy"])
-        if not status["logged_in"]:
-            raise RuntimeError("the saved login to the Path of Exile API has run out and PoB could not renew it. "
-                               + _LOGIN_NEEDED)
-        _wait_out_rate_limit(status)
-    if status["mode"] != "SELECTCHAR":
-        raise RuntimeError(f"Path of Building could not get the character list: {status.get('status')}")
-    return status
-
-
 @mcp.tool()
-def character_login() -> Dict[str, Any]:
-    """Log Path of Building in to the Path of Exile API (needed once for character import;
-    PoB keeps the login). Opens pathofexile.com in the user's browser: the user must log
-    in there and allow Path of Building, within about a minute. Then call list_characters.
-    A login PoB still has is tried first; when it has run out, the page opens too."""
-    def run() -> Dict[str, Any]:
-        answer = common._request("char_login")
-        if not answer.get("logged_in"):
-            return answer
-        try:
-            _character_list()
-        except RuntimeError:
-            if common._request("char_status")["logged_in"]:
-                raise  # the login is fine, something else failed
-            return common._request("char_login")
-        return answer
-    return common._safe(run)
-
-
-@mcp.tool()
-def list_characters() -> Dict[str, Any]:
-    """The characters on the logged-in Path of Exile account (name, class, level, league),
-    fetched by Path of Building's Import tab."""
-    def run() -> Dict[str, Any]:
-        status = _character_list()
-        return {"characters": status.get("characters", []), "status": status.get("status")}
-    return common._safe(run)
-
-
-@mcp.tool()
-def import_character(name: str, tree: bool = True, items: bool = True, new_build: bool = True,
-                     save_as: str = "", delete_jewels: bool = True, delete_skills: bool = True,
-                     delete_equipment: bool = True, ignore_weapon_swap: bool = False,
-                     discard_unsaved: bool = False, expected_build: str = "") -> Dict[str, Any]:
-    """Import a character from the game, as PoB's Import tab does ("Passive Tree and Jewels",
-    "Items and Skills", the same tick boxes). The quest reward passives come in with the tree.
-
-    new_build=true (default) opens a fresh build named after the character first, so no
-    saved build is touched; false imports into the open build (undo_edit can revert it),
-    which must be `expected_build` (a name or path) when that is given.
-    save_as saves the result into PoB's build folder (e.g. "imports/MyChar"). Needs
-    character_login once.
-    """
-    def run() -> Dict[str, Any]:
-        common._guard()
-        original = None
-        if new_build:
-            target = common._request("lib_new", timeout=60, name=name, discard=discard_unsaved).get("name") or name
-        else:
-            with LiveSession(expect=expected_build) as session:
-                original, info = session.read_xml(), session.info()
-            target = info.file or info.name or ""
-        status = _character_list()
-        names = {c["name"].lower(): c for c in status.get("characters", [])}
-        if name.lower() not in names:
-            raise ValueError(f"no character called {name!r}; the account has: "
-                             + ", ".join(c["name"] for c in status.get("characters", [])))
-        steps = []
-        for part, wanted in (("tree", tree), ("items", items)):
-            if not wanted:
-                continue
-            for _attempt in range(3):
-                started = common._request("char_import", name=name, part=part, delete_jewels=delete_jewels,
-                                   delete_skills=delete_skills, delete_equipment=delete_equipment,
-                                   ignore_weapon_swap=ignore_weapon_swap, **common._expect(target))
-                finished = _wait_import_tab(lambda st: not st["busy"])
-                if (finished.get("last_import") or {}).get("done") or not _wait_out_rate_limit(finished):
-                    break
-                _character_list()  # a rate-limited import leaves the tab without its list
-            record = finished.get("last_import") or {}
-            if not record.get("done"):
-                raise RuntimeError(f"Path of Building could not import the {part}: {finished.get('status')}")
-            steps.append({"part": part, "character": started.get("character"), "pob_says": finished.get("status")})
-        result: Dict[str, Any] = {"imported": steps, "character": names[name.lower()]}
-        if original is not None:
-            undo.push(original, file=info.file, name=info.name, changes=[{"import_character": name}])
-            result["undo"] = "undo_edit restores the build as it was before the import"
-        if save_as:
-            result["saved"] = common._request("lib_save_as", path=save_as, **common._expect(target))
-        result.update(common._after(lambda: {"stats": common._calc(common._open_xml())["stats"]}))
-        return result
-    return common._safe(run)
-
-
-@mcp.tool()
-def list_sets() -> Dict[str, Any]:
-    """The open build's passive trees, item sets, skill sets and config sets, and which
+def list_sets(build: str = "") -> Dict[str, Any]:
+    """A build's passive trees, item sets, skill sets and config sets, and which
     one is active in each. A tree also shows its class, ascendancy, tree version and the
     points it uses. `loadouts` are PoB's named loadouts (a tree, item set, skill set and
-    config set that share a name); switch with switch_set."""
-    return common._look("set_list")
+    config set that share a name); switch with switch_set.
+
+    build: a path in PoB's build folder to work on instead of the open build (it is not opened on screen).
+    """
+    return common._look("set_list", build=_saved(build))
 
 
 @mcp.tool()
@@ -544,8 +479,8 @@ def switch_set(tree: str = "", items: str = "", skills: str = "", config: str = 
 
 @mcp.tool()
 def list_config(query: str = "", relevant_only: bool = True, changed_only: bool = False,
-                limit: int = 60, offset: int = 0) -> Dict[str, Any]:
-    """The open build's Configuration options as PoB lists them: enemy (boss, level,
+                limit: int = 60, offset: int = 0, build: str = "") -> Dict[str, Any]:
+    """A build's Configuration options as PoB lists them: enemy (boss, level,
     resistances), charges, conditions ("always moving", "on full life"), ... (quest rewards
     are passives on the tree since PoB 0.27: build_warnings lists them)
 
@@ -555,9 +490,10 @@ def list_config(query: str = "", relevant_only: bool = True, changed_only: bool 
     chosen one, else PoB's own, which it works out for numbers such as the enemy's level,
     resistances and damage (`filled_in_by_pob`). `custom_modifiers` lists the typed-in
     modifiers, with the lines PoB cannot read in `not_read`. offset skips options, for the next page.
+    build: a path in PoB's build folder to work on instead of the open build (it is not opened on screen).
     """
     return common._look("look_config", query=query, relevant_only=relevant_only, changed_only=changed_only, limit=limit,
-                        offset=offset or None)
+                        offset=offset or None, build=_saved(build))
 
 
 def _config_value(option: Dict[str, Any], value: Any) -> Any:
