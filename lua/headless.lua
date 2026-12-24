@@ -8,6 +8,9 @@
 -- all refused here. It does not read the user's Settings.xml (it holds sign-in data); the
 -- few settings that change numbers are passed in by the caller.
 --
+-- A worker starts without a build. `worker_load`, a request only workers know, makes a
+-- build the worker's own open one, so the requests that read the open build answer here too.
+--
 -- Called with { root = PoB's folder, bridge = path of bridge.lua, jewels = { {name, time} } }.
 -- Returns serve(line): one bridge request in, its reply line(s) out.
 ------------------------------------------------------------------------------------
@@ -144,11 +147,92 @@ if launch.promptMsg then
 end
 if not (main and main.modes and main.modes.BUILD) then error("PoB did not start", 0) end
 main.newMode = nil  -- PoB wants to open an empty build next; a worker shows none
-dofile(cfg.bridge)
+-- the bridge hands its table of commands to each file it loads: keep it, to add ours
+local handlers
+function dofile(path)
+  local add = realDofile(path)
+  if type(add) ~= "function" then return add end
+  return function(commands, ...)
+    handlers = commands
+    return add(commands, ...)
+  end
+end
+realDofile(cfg.bridge)
+dofile = realDofile
 local bridge = _G.Pob2McpBridge
 if not bridge then error("the bridge did not load", 0) end
 if bridge.lookupError then error("the bridge did not load completely: " .. bridge.lookupError, 0) end
+if not handlers then error("the bridge did not load its commands", 0) end
 bridge.sliceMs = math.huge  -- there is no window to keep drawing
+
+-- the worker's own open build ---------------------------------------------------------
+-- PoB's lists of unique and rare items. PoB fills them in its first frames; an item it reads
+-- takes its level requirement from them. They cost about 1.6 s and 150 MB, so only a worker
+-- that opens a build has them, and after the caller has set PoB's options, which they use.
+local function loadItemLists()
+  while main.onFrameFuncs["LoadItems"] do main.onFrameFuncs["LoadItems"]() end
+end
+
+-- PoB recalculates the open build in its next frame when buildFlag is set (buildMode:OnFrame);
+-- the bridge sets it after every hidden calculation, which uses PoB's shared caches.
+local function refresh()
+  local bm = main.mode == "BUILD" and main.modes.BUILD
+  if not (bm and bm.buildFlag) then return end
+  wipeGlobalCache()
+  bm.outputRevision = bm.outputRevision + 1
+  bm.calcsTab:BuildOutput()
+  bm:RefreshStatList()
+  bm.buildFlag = false
+end
+
+local function closeBuild()
+  main.mode, main.newMode, launch.promptMsg = nil, nil, nil
+  main.modes.BUILD = LoadModule("Modules/Build")  -- a new object: nothing of the last build is in it
+  wipeTable(main.popups)
+  wipeGlobalCache()
+  wipeTable(GlobalGemAssignments)
+  collectgarbage()  -- without it a worker grew to 1 GB over 20 builds
+end
+
+local function workerLoad(req)
+  local xml, name, file = req.xml, req.name, req.file
+  closeBuild()
+  if xml == nil or xml == "" then return handlers.info() end
+  if type(xml) ~= "string" or not xml:find("PathOfBuilding2", 1, true) then
+    error("not a Path of Building 2 build document", 0)
+  end
+  loadItemLists()
+  name = type(name) == "string" and name ~= "" and name or "Unnamed build"
+  local bm = bridge.shared.hidden(name, xml)
+  if type(file) == "string" and file ~= "" then bm.dbFileName = file end
+  bm.modFlag = false  -- PoB marks a build it was given as text as changed
+  main.modes.BUILD, main.mode = bm, "BUILD"
+  bridge.shared.restore(bm)
+  local ok, err = pcall(refresh)
+  if not ok then
+    closeBuild()
+    error("PoB could not calculate this build: " .. tostring(err), 0)
+  end
+  return handlers.info()
+end
+
+-- what-if and calc requests bring their own build; all others may read the open one
+for name, run in pairs(handlers) do
+  if not name:find("^wi_") and name ~= "calc" and name ~= "ping" then
+    handlers[name] = function(req)
+      refresh()
+      return run(req)
+    end
+  end
+end
+handlers.worker_load = workerLoad
+
+-- These save, or make PoB switch builds in its next frame, which a worker does not have.
+for _, name in ipairs({ "write", "save", "reload", "lib_open", "lib_new", "lib_save_as", "lib_move", "lib_delete",
+                        "lib_new_folder", "lib_delete_folder" }) do
+  local function refuse() error("a pob2-mcp worker writes no files and opens builds only with worker_load", 0) end
+  handlers[name], bridge.jobHandlers[name] = refuse, nil
+end
 
 return function(line)
   incoming, outgoing = line .. "\n", {}

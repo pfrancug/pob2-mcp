@@ -5,6 +5,10 @@ Runs PoB's own files, unchanged, in the LuaJIT that ships with PoB, without a wi
 stdout, one JSON object per line. ``engine.py`` starts and uses these. A worker reads PoB's
 program files only and writes nothing; it ends when its stdin closes.
 
+A worker starts without a build. The request ``worker_load`` (``xml``, ``name``, ``file``), which
+the PoB on screen does not have, makes one the worker's own open build; without ``xml`` it
+closes it.
+
     python -m pob2_mcp.engine_worker <PoB folder> <folder with bridge.lua>
 """
 
