@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `optimize_tree` and `optimize_build` are about four to five times faster: they try changes in up to six hidden copies of Path of Building at once, without a window. The copies run your installed PoB's own files, only read them, and are used only when they give the same numbers as the PoB you have open; results are still checked in the open PoB. `hidden_copies` in the answer says how many were used. `POB2_MCP_WORKERS=0` turns them off.
+
 ## [0.10.0] - 2026-12-24
 
 ### Added

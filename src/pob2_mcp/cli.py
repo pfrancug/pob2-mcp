@@ -32,6 +32,15 @@ def serve(transport: str, port: int | None) -> None:
     run(transport, port=port or LINK_PORT)
 
 
+@main.command("engine-worker", hidden=True)
+@click.argument("folders", nargs=2)
+def engine_worker(folders: tuple[str, str]) -> None:
+    """One hidden copy of PoB's engine; the optimisers start these themselves."""
+    from .engine_worker import main as work
+
+    sys.exit(work(list(folders)))
+
+
 @main.command()
 def app() -> None:
     """Open the pob2-mcp window (status, MCP link, controls)."""

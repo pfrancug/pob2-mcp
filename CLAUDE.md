@@ -152,6 +152,13 @@ Targets Path of Building for Path of Exile 2 ("Path of Building 2", 0.27+) and P
     numbers). `lua/versions.lua` (`ver_diff`, a frame-sliced job) runs both versions' data files in an
     empty environment with stand-ins for `mod`, `flag`, `skill`, `SkillType`, ... and compares record by
     record. A data file that uses a new global lands in `could_not_compare`: add a stand-in to `newSide`.
+  * `engine.py` (`Sessions`, `Pool`, `ParallelWhatIf`; used by `optimize_tree` and `optimize_build` only): worker
+    processes (`engine_worker.py`, the exe's hidden `engine-worker` command) load PoB's `lua51.dll` with ctypes and run
+    PoB's own files without a window through `lua/headless.lua`, which stands in for SimpleGraphic, refuses every file
+    write and hands `bridge.lua` its requests over stdin/stdout. Trials are shared out, changes made in every worker. The
+    first session must equal the running PoB's (`_same`), else, or when workers fail, the search runs in the running PoB
+    (`slower_because`). Workers never read `Settings.xml` (sign-in data): options that change numbers come from the
+    running PoB (`_OPTIONS`); add one there when PoB gets a new one. `tests/conftest.py` sets `POB2_MCP_WORKERS=0`.
   * `diagnostics.py`: text notes, never numbers. `EFFECTS` is the table of what PoB does not
     count, each row with its source, checked with PoB `CHECKED_WITH`: re-check it after a PoB
     update. `notes(xml, result)` gives a tool's `not_modelled` and `damage_notes` (`get_stats`

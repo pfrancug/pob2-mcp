@@ -1,5 +1,6 @@
 """Pytest bootstrap: make ``src/`` importable without installing the package."""
 
+import os
 import sys
 from pathlib import Path
 
@@ -8,6 +9,9 @@ import pytest
 SRC = Path(__file__).resolve().parents[1] / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
+
+# the optimisers' tests use stand-ins for PoB: no hidden copies of the real one beside them
+os.environ["POB2_MCP_WORKERS"] = "0"
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 

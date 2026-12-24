@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from .. import diagnostics, ingame, legality, undo
+from .. import diagnostics, engine, ingame, legality, undo
 from ..api import Build
 from ..exceptions import PoB2Error
 from ..itemtext import pob_item_title
@@ -232,7 +233,7 @@ def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
         if keep_requirements:
             keys = list(dict.fromkeys(keys + _REQUIREMENT_STATS))
         started = time.monotonic()
-        with common.Bridge(timeout=180.0) as bridge:
+        with contextlib.ExitStack() as opened, common.Bridge(timeout=180.0) as bridge:
             xml = bridge.read(expect=expected_build) if expected_build else bridge.read()
             measured = getattr(bridge, "open_file", None) or getattr(bridge, "open_name", None) or expected_build
             original_build = Build.loads(xml)
@@ -245,10 +246,14 @@ def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
                                          default_attribute=default_attribute,
                                          deadline=started + max_seconds)
 
-            def open_session(source: str) -> common.WhatIf:
+            def open_live(source: str) -> common.WhatIf:
                 session = common.WhatIf(source, fields=keys, bridge=bridge)
                 session.full_dps = objective.full_dps
                 return session
+
+            sessions = opened.enter_context(engine.Sessions(bridge, open_live, fields=keys,
+                                                            full_dps=objective.full_dps))
+            open_session = sessions.open
 
             runs: List[tree_opt.Run] = []
             wi = open_session(xml)
@@ -299,6 +304,8 @@ def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
                 runs.append(current)
                 distinct += 1
             searched = round(time.monotonic() - started, 1)
+            searched_with = sessions.summary()
+            sessions.close()
 
             full_base = common._pick(calculate(xml, groups=False, bridge=bridge).output, keys)
             remarks: Dict[str, List[str]] = {}
@@ -352,7 +359,7 @@ def optimize_tree(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
             "base": full_base,
             "points": {"available": settings.budget, "unspent_now": unspent, "respec": respec,
                        "assumed": assumed, **_point_numbers(pts, quest_points, tree.get("level")), **weapon_points},
-            "searched_seconds": searched, "trials": sum(r.trials for r in runs),
+            "searched_seconds": searched, **searched_with, "trials": sum(r.trials for r in runs),
             "results": results,
         })
         answer.update(_stopped(max_seconds, runs))
@@ -588,9 +595,19 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
             keys = list(dict.fromkeys(keys + _AUTO_LIMIT_STATS))
         started = time.monotonic()
         notes: List[str] = []
-        with common.Bridge(timeout=180.0) as bridge:
+        with contextlib.ExitStack() as opened, common.Bridge(timeout=180.0) as bridge:
             xml = bridge.read(expect=expected_build) if expected_build else bridge.read()
             measured = getattr(bridge, "open_file", None) or getattr(bridge, "open_name", None) or expected_build
+
+            def open_live(source: str) -> common.WhatIf:
+                session = common.WhatIf(source, fields=keys, bridge=bridge)
+                session.full_dps = objective.full_dps
+                return session
+
+            sessions = opened.enter_context(engine.Sessions(bridge, open_live, fields=keys,
+                                                            full_dps=objective.full_dps))
+            open_session = sessions.open
+
             original_build = Build.loads(xml)
             level = original_build.meta.level
             chosen = list(original_build.tree.attribute_choices().values())
@@ -662,11 +679,6 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
                                               avoid=list(avoid or []), keep=list(keep or []),
                                               default_attribute=default_attribute)
 
-            def open_session(source: str) -> common.WhatIf:
-                session = common.WhatIf(source, fields=keys, bridge=bridge)
-                session.full_dps = objective.full_dps
-                return session
-
             runs: List[build_opt.Run] = []
             wi = open_session(xml)
             try:
@@ -719,6 +731,8 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
                     wi.close()
                 runs.append(current)
             searched = round(time.monotonic() - started, 1)
+            searched_with = sessions.summary()
+            sessions.close()
 
             full_base = common._pick(calculate(xml, groups=False, bridge=bridge).output, keys)
             remarks: Dict[str, List[str]] = {}
@@ -779,7 +793,7 @@ def optimize_build(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]
             "points": {"available": tree_settings.budget, "unspent_now": unspent, "respec": respec,
                        "assumed": assumed, **_point_numbers(pts, quest_points, level), **weapon_points},
             **({"craft_roll": next(iter(craft_info.values())).get("roll")} if craft_info else {}),
-            "searched_seconds": searched,
+            "searched_seconds": searched, **searched_with,
             "results": results,
         })
         if notes:

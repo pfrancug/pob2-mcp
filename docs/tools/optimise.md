@@ -45,9 +45,17 @@ and `gain_percent` (or `score` with goals) from PoB's full calculation, `fast_ga
 after), `stats` (all reported stats after), `steps` in the order the search took them
 (`take`, `points`, and `give_up` for a respec swap) and `taken_back` (passives it
 removes). The answer also has `base`, `points` (`available`, `unspent_now`, `respec`) and
-`trials`. The search stops after `max_seconds` and says so (`stopped_early`); spending
-30 points takes about 30 to 40 s per candidate, a few points a few seconds. Apply a result
+`trials`. The search stops after `max_seconds` and says so (`stopped_early`); a larger
+respec takes about 20 to 40 s, a few points about 10 s. Apply a result
 with `edit_build`, then `get_stats` to confirm; `undo_edit` puts it back.
+
+`optimize_tree` and `optimize_build` try changes in up to six hidden copies of Path of
+Building at the same time, so the open one stays usable. The copies use your installed PoB's
+own files, only read them, and close when the search ends. `hidden_copies` in the answer is
+how many were used. They are used only when they give the same numbers as the PoB you have
+open; otherwise the search runs in the open PoB, one change at a time, and `slower_because`
+says why. With little free memory fewer copies start, or none. The environment variable
+`POB2_MCP_WORKERS` sets the number (0: none).
 
 ## Optimise the whole build (the open build is not touched)
 
