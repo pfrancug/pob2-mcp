@@ -3,6 +3,7 @@ character import."""
 
 from __future__ import annotations
 
+import re
 from typing import Any, Dict, List, Optional
 
 from .. import live_edit, live_gems, undo
@@ -13,14 +14,22 @@ from . import changes as changes_tools, common, skill_options as options_tools
 from .common import mcp
 
 
+def _item_name(item: Any) -> str:
+    return " / ".join(x for x in (getattr(item, "name", None), getattr(item, "base_type", None)) if x)
+
+
 @mcp.tool()
-def get_build() -> Dict[str, Any]:
+def get_build(stored_items: bool = False) -> Dict[str, Any]:
     """The open build: file, name, class, ascendancy, level, unsaved changes, skill groups, item
     slots (a jewel on the passive tree is in slot "Jewel <passive id>") and passives.
 
     `passives` names the keystones, notables, ascendancy passives, jewel sockets, free quest
     rewards (with the option chosen) and passives granted by items, counts the small ones, and
     has the points used; find_passives with taken=true lists every one with its stats.
+
+    stored_items=true adds `stored_items`: the items the build keeps but does not wear now,
+    each with its `id`, name and, when another item set wears it, `in_item_sets` (set: slot).
+    get_item("item <id>") gives one's text.
     """
     def run() -> Dict[str, Any]:
         with LiveSession() as session:
@@ -30,8 +39,7 @@ def get_build() -> Dict[str, Any]:
         for slot in build.items.worn():
             item = build.items.get_item(slot)
             if item is not None:
-                items[slot] = " / ".join(
-                    x for x in (getattr(item, "name", None), getattr(item, "base_type", None)) if x)
+                items[slot] = _item_name(item)
         out = {"info": info.raw, "skills": live_gems.read_skill_groups(build),
                "items": items, "passive_nodes": len(build.tree.nodes())}
         idle = sorted(set(build.items.jewel_sockets()) - set(items))
@@ -43,6 +51,8 @@ def get_build() -> Dict[str, Any]:
             out["passives"] = {k: v for k, v in taken.items() if v not in ([], None)}
         except (LiveError, PoBUnavailable) as exc:
             out["passives_not_read"] = str(exc)
+        if stored_items:
+            out["stored_items"] = [{**entry, "item": _item_name(entry["item"])} for entry in build.items.stored()]
         flasks = live_edit.flask_states(build)
         if flasks:
             out["flasks_on"] = flasks
@@ -84,14 +94,18 @@ def get_build_xml() -> Dict[str, Any]:
 @mcp.tool()
 def get_item(slot: str) -> Dict[str, Any]:
     """The full item text in a slot of the open build (e.g. "Helmet", "Weapon 1", "Ring 2", or
-    "Jewel 20785" for a jewel on the passive tree; get_build lists the slots in use).
+    "Jewel 20785" for a jewel on the passive tree; get_build lists the slots in use), or of a
+    stored item that is not worn ("item 12", ids from get_build with stored_items=true).
 
     `not_read_by_pob` lists what PoB does not understand of the item's lines, so its numbers
     leave that out. PoB also marks a few harmless lines, such as when a charm is used.
     """
     def run() -> Dict[str, Any]:
         build = Build.loads(common._open_xml())
-        item = build.items.get_item(slot)
+        by_id = re.fullmatch(r"\s*item\s+(\d+)\s*", slot, re.IGNORECASE)
+        item = build.items.get_item_by_id(by_id.group(1)) if by_id else build.items.get_item(slot)
+        if item is None and by_id:
+            return {"slot": slot, "text": None, "note": "the build stores no item with that id"}
         if item is None:
             filled = build.items.worn()
             known = slot in build.items.slots() or build.items.jewel_node(slot) is not None

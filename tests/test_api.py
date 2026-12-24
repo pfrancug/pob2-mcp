@@ -518,3 +518,15 @@ def test_parse_handles_missing_sections():
     assert build.items.slots() == {} or True
     assert build.config.placeholders == {}
     assert build.party.attributes() == {}
+
+
+def test_stored_items_are_those_not_worn_with_the_sets_that_wear_them():
+    build = Build.loads(
+        '<PathOfBuilding2><Items activeItemSet="1">'
+        '<Item id="1">Rarity: NORMAL\nIron Ring</Item><Item id="2">Rarity: NORMAL\nIron Hat</Item>'
+        '<Item id="3">Rarity: NORMAL\nIron Boots</Item>'
+        '<ItemSet id="1"><Slot name="Ring 1" itemId="1"/></ItemSet>'
+        '<ItemSet id="2" title="Leveling"><Slot name="Helmet" itemId="2"/></ItemSet>'
+        '</Items><Tree activeSpec="1"><Spec nodes=""/></Tree></PathOfBuilding2>')
+    stored = {entry["id"]: entry.get("in_item_sets") for entry in build.items.stored()}
+    assert stored == {"2": {"Leveling": "Helmet"}, "3": None}

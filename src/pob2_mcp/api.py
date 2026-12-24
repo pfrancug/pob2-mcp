@@ -451,6 +451,29 @@ class ItemsHandle(_Handle):
         out.update(self.jewel_sockets(taken_only=True))
         return out
 
+    def stored(self) -> List[Dict[str, Any]]:
+        """Items the build keeps but does not wear now: ``id``, the item, and ``in_item_sets``
+        (item set name -> slot) for those another item set wears."""
+        worn = set(self.worn().values())
+        active = self._active_set_element()
+        out = []
+        for element in self._all_item_elements():
+            item_id = element.get("id", "")
+            if item_id in worn:
+                continue
+            sets = {}
+            for item_set in self.item_sets:
+                if item_set is active:
+                    continue
+                slots = [s.get("name", "") for s in item_set.findall("Slot") if s.get("itemId") == item_id]
+                if slots:
+                    sets[item_set.get("title") or f"item set {item_set.get('id')}"] = ", ".join(slots)
+            entry: Dict[str, Any] = {"id": item_id, "item": ItemHandle(self, element)}
+            if sets:
+                entry["in_item_sets"] = sets
+            out.append(entry)
+        return out
+
     def _set_socket(self, node: int, item_id: str) -> bool:
         """Put an item in a jewel socket ("0" empties it); whether the socket held an entry."""
         for socket in self._socket_elements():
