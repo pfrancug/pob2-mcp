@@ -192,8 +192,9 @@ def get_stats(fields: Optional[List[str]] = None, xml: str = "", skills: bool = 
 
 
 @mcp.tool()
-def edit_build(changes: List[Dict[str, Any]], save: bool = False, expected_build: str = "") -> Dict[str, Any]:
-    """Apply changes to the open build in PoB, then return PoB's new numbers.
+def edit_build(changes: List[Dict[str, Any]], save: bool = False, expected_build: str = "",
+               build: str = "") -> Dict[str, Any]:
+    """Apply changes to the open build in PoB, or to a saved one, then return PoB's new numbers.
 
     Each change is one of:
       {"type": "item", "slot": "Helmet", "text": "<full item text>"}
@@ -240,8 +241,26 @@ def edit_build(changes: List[Dict[str, Any]], save: bool = False, expected_build
     The open build must have a file: save a new one first with save_build_as.
     expected_build: name or path of the build that must be open; refuses if another one is.
     The answer's `build` names the build that was changed.
+    build: a path in PoB's build folder to work on instead of the open build (it is not opened on screen).
+    Its file is written at once, with a backup and an undo step; refused while it is open in PoB.
     """
-    return common._safe(lambda: _edit_live(changes, save, expected_build))
+    saved = _saved(build)
+    if saved is None:
+        return common._safe(lambda: _edit_live(changes, save, expected_build))
+    return common._safe(lambda: _edit_saved(changes, saved, expected_build))
+
+
+def _edit_saved(changes: List[Dict[str, Any]], build: str, expected_build: str = "") -> Dict[str, Any]:
+    """Apply a change list to a saved build's file; the answer is like ``_edit_live``'s."""
+    applied: List[Any] = []
+
+    def change(session: LiveSession, document: str) -> Any:
+        before = common._calc(session.read_xml())["stats"]
+        edited = Build.loads(document)
+        applied.extend(changes_tools._apply_changes(edited, changes, session.bridge))
+        return edited, {"applied": applied, "notes": []}, lambda: {
+            "stats": common._delta(before, common._calc(session.read_xml())["stats"])}
+    return changes_tools.edit_saved(build, applied, change, expected_build)
 
 
 def _edit_live(changes: List[Dict[str, Any]], save: bool = False, expected_build: str = "") -> Dict[str, Any]:
@@ -295,12 +314,19 @@ def _apply_winner(answer: Dict[str, Any], apply: int, measured_build: str = "") 
 
 
 @mcp.tool()
-def undo_edit(expected_build: str = "") -> Dict[str, Any]:
+def undo_edit(expected_build: str = "", build: str = "") -> Dict[str, Any]:
     """Undo the last edit_build / set_config on the open build (several steps are kept).
 
     Restores the build as it was before that edit, in PoB; not written to disk.
     Refuses if a different build is open now, or not `expected_build` (a name or path).
+    build: a path in PoB's build folder, to undo the last edit made to that saved build instead: its
+    file gets back what it had before (a backup is kept). Refused while it is open in PoB, or when the
+    file was changed since. Edits of files and of the open build are undone apart from each other.
     """
+    saved = _saved(build)
+    if saved is not None:
+        return common._safe(lambda: changes_tools.undo_saved(saved, expected_build))
+
     def run() -> Dict[str, Any]:
         step = undo.peek()
         if step is None:
@@ -458,7 +484,7 @@ def list_sets(build: str = "") -> Dict[str, Any]:
 
 @mcp.tool()
 def switch_set(tree: str = "", items: str = "", skills: str = "", config: str = "",
-               loadout: str = "", expected_build: str = "") -> Dict[str, Any]:
+               loadout: str = "", expected_build: str = "", build: str = "") -> Dict[str, Any]:
     """Make another passive tree, item set, skill set or config set of the open build the
     active one, as PoB's own dropdowns do, or switch a whole loadout. Give a name (exact,
     or a part that matches one set) or the id from list_sets. Several can be given at once.
@@ -466,11 +492,21 @@ def switch_set(tree: str = "", items: str = "", skills: str = "", config: str = 
     Returns the lists again and PoB's headline numbers for the build as it is now. The
     switch changes the open build only; save_build writes it. Switch back the same way.
     expected_build: name or path of the build that must be open; refuses if another one is.
+    build: a path in PoB's build folder to work on instead of the open build (it is not opened on screen).
+    Its file is written at once, with a backup and an undo step; refused while it is open in PoB.
     """
+    wanted = {key: value for key, value in (("tree", tree), ("items", items), ("skills", skills),
+                                            ("config", config), ("loadout", loadout)) if value != ""}
+    saved = _saved(build)
+
+    def switch(session: LiveSession, _document: str) -> Any:
+        answer = common._request("set_switch", **wanted)
+        return None, answer, lambda: {"stats": common._calc(session.read_xml())["stats"]}
+
     def run() -> Dict[str, Any]:
+        if saved is not None:
+            return changes_tools.edit_saved(saved, [{"switch_set": wanted}], switch, expected_build)
         common._guard()
-        wanted = {key: value for key, value in (("tree", tree), ("items", items), ("skills", skills),
-                                                ("config", config), ("loadout", loadout)) if value != ""}
         answer = common._request("set_switch", **wanted, **common._expect(expected_build))
         answer.update(common._after(lambda: {"stats": common._calc(common._open_xml())["stats"]}))
         return answer
@@ -519,14 +555,17 @@ def _config_value(option: Dict[str, Any], value: Any) -> Any:
 
 
 @mcp.tool()
-def set_config(settings: Dict[str, Any], save: bool = False, expected_build: str = "") -> Dict[str, Any]:
-    """Change Configuration options of the open build, e.g.
+def set_config(settings: Dict[str, Any], save: bool = False, expected_build: str = "",
+               build: str = "") -> Dict[str, Any]:
+    """Change Configuration options of the open build, or of a saved one, e.g.
     {"enemyIsBoss": "Uber", "conditionMoving": true, "conditionFullLife": true}.
 
     Keys are vars from list_config; list options take their value or label, and null sets
     an option back to PoB's own value. Returns
     PoB's numbers before and after. Not written to disk unless save=true.
     expected_build: name or path of the build that must be open; refuses if another one is.
+    build: a path in PoB's build folder to work on instead of the open build (it is not opened on screen).
+    Its file is written at once, with a backup and an undo step; refused while it is open in PoB.
     """
     def changes() -> List[Dict[str, Any]]:
         known = common._request("look_config", vars=list(settings), limit=200)
@@ -536,7 +575,7 @@ def set_config(settings: Dict[str, Any], save: bool = False, expected_build: str
             raise ValueError(f"PoB has no config option {', '.join(unknown)}; use list_config to find the var")
         return [{"type": "config", "name": var, "value": _config_value(options[var], value)}
                 for var, value in settings.items()]
-    prepared = common._safe(lambda: {"changes": changes()})
+    prepared = common._safe(lambda: {"changes": changes()}, build=_saved(build))
     if "error" in prepared:
         return prepared
-    return edit_build(prepared["changes"], save=save, expected_build=expected_build)
+    return edit_build(prepared["changes"], save=save, expected_build=expected_build, build=build)

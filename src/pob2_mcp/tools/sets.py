@@ -8,7 +8,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from .. import undo
 from ..api import Build
 from ..live import LiveSession
-from . import common
+from . import build as build_tools, changes as changes_tools, common
 from .common import mcp
 
 #: what each kind of set is called in messages
@@ -34,10 +34,16 @@ def _pick_set(entries: List[Dict[str, Any]], which: Any, kind: str) -> Dict[str,
 
 
 def _edit(expected_build: str, change: Dict[str, Any],
-          run: Callable[[LiveSession], Tuple[Dict[str, Any], Callable[[], Dict[str, Any]]]]) -> Dict[str, Any]:
+          run: Callable[[LiveSession], Tuple[Dict[str, Any], Callable[[], Dict[str, Any]]]],
+          build: str = "") -> Dict[str, Any]:
     """Run a change on the open build, with an undo step. `run` makes the change and returns
     its answer and a function for the part read afterwards: the undo step is kept in between,
-    so a calculation that fails cannot leave a changed build without one."""
+    so a calculation that fails cannot leave a changed build without one. With `build`, a saved
+    one, the hidden PoB makes the change and that file is written."""
+    saved = build_tools._saved(build)
+    if saved is not None:
+        return changes_tools.edit_saved(saved, [change], lambda session, _document: (None, *run(session)),
+                                        expected_build)
     common._guard()
     with LiveSession(expect=expected_build) as session:
         info = session.info()
@@ -67,7 +73,7 @@ def _changed(session: LiveSession, original: str) -> bool:
 
 @mcp.tool()
 def manage_set(kind: str, action: str, which: str = "", name: str = "", activate: bool = False,
-               expected_build: str = "") -> Dict[str, Any]:
+               expected_build: str = "", build: str = "") -> Dict[str, Any]:
     """Create, copy, rename or delete a passive tree, item set, skill set or config set of
     the open build, as PoB's own set lists do.
 
@@ -80,6 +86,8 @@ def manage_set(kind: str, action: str, which: str = "", name: str = "", activate
     the active set switches to the one before it. A build keeps at least one of each.
     Returns list_sets' lists and PoB's headline numbers. Not written to disk (save_build);
     undo_edit reverts it. expected_build: name or path of the build that must be open.
+    build: a path in PoB's build folder to work on instead of the open build (it is not opened on screen).
+    Its file is written at once, with a backup and an undo step; refused while it is open in PoB.
     """
     def run() -> Dict[str, Any]:
         if kind not in KINDS:
@@ -102,13 +110,14 @@ def manage_set(kind: str, action: str, which: str = "", name: str = "", activate
             return ({"done": f"{action} {KINDS[kind]}", **made},
                     lambda: {"sets": common._request("set_list"), "stats": common._calc(session.read_xml())["stats"]})
 
-        return _edit(expected_build, {"manage_set": kind, "action": action, "which": which, "name": name}, change)
+        return _edit(expected_build, {"manage_set": kind, "action": action, "which": which, "name": name}, change,
+                     build)
     return common._safe(run)
 
 
 @mcp.tool()
 def change_class(class_name: str = "", ascendancy: str = "", reset_tree: bool = False,
-                 connect: bool = False, expected_build: str = "") -> Dict[str, Any]:
+                 connect: bool = False, expected_build: str = "", build: str = "") -> Dict[str, Any]:
     """Change the class and/or ascendancy of the open build's active tree, as PoB's
     dropdowns do. An ascendancy alone also picks its class; ascendancy "None" removes it.
 
@@ -117,6 +126,8 @@ def change_class(class_name: str = "", ascendancy: str = "", reset_tree: bool = 
     connection) or connect=true (PoB's "Connect Path": allocate the way to the new class's
     start first). Returns class and points before and after, and PoB's numbers before and
     after. undo_edit reverts it. expected_build: name or path of the build that must be open.
+    build: a path in PoB's build folder to work on instead of the open build (it is not opened on screen).
+    Its file is written at once, with a backup and an undo step; refused while it is open in PoB.
     """
     def run() -> Dict[str, Any]:
         if not class_name and not ascendancy:
@@ -129,7 +140,7 @@ def change_class(class_name: str = "", ascendancy: str = "", reset_tree: bool = 
             return ({"tree": {"before": changed["before"], "after": changed["after"]}},
                     lambda: {"stats": common._delta(before, common._calc(session.read_xml())["stats"])})
 
-        return _edit(expected_build, {"change_class": class_name, "ascendancy": ascendancy}, change)
+        return _edit(expected_build, {"change_class": class_name, "ascendancy": ascendancy}, change, build)
     return common._safe(run)
 
 
@@ -138,32 +149,50 @@ def _notes(build: Build) -> str:
 
 
 @mcp.tool()
-def get_notes() -> Dict[str, Any]:
-    """The open build's notes (PoB's Notes tab). Colour codes such as ^7 or ^xAABBCC are PoB's."""
-    return common._safe(lambda: {"notes": _notes(Build.loads(common._open_xml()))})
+def get_notes(build: str = "") -> Dict[str, Any]:
+    """A build's notes (PoB's Notes tab). Colour codes such as ^7 or ^xAABBCC are PoB's.
+
+    build: a path in PoB's build folder to work on instead of the open build (it is not opened on screen).
+    """
+    return common._safe(lambda: {"notes": _notes(Build.loads(common._open_xml()))}, build=build_tools._saved(build))
+
+
+def _write_notes(build: Build, text: str, append: bool) -> None:
+    old = _notes(build)
+    new = text.replace("\r\n", "\n")
+    if append and old:
+        new = f"{old}\n{new}"
+    # written as it is: the handle's own setter indents each line, and PoB would
+    # keep that indentation as part of the notes
+    build.notes.element.text = new
+    build._touch()
 
 
 @mcp.tool()
-def set_notes(text: str, append: bool = False, expected_build: str = "") -> Dict[str, Any]:
+def set_notes(text: str, append: bool = False, expected_build: str = "", build: str = "") -> Dict[str, Any]:
     """Replace the open build's notes, or with append=true add to the end of them. Not
     written to disk (save_build); undo_edit reverts it.
-    expected_build: name or path of the build that must be open."""
-    def run() -> Dict[str, Any]:
-        def change(session: LiveSession) -> Tuple[Dict[str, Any], Callable[[], Dict[str, Any]]]:
-            build = Build.loads(session.read_xml())
-            old = _notes(build)
-            new = text.replace("\r\n", "\n")
-            if append and old:
-                new = f"{old}\n{new}"
-            # written as it is: the handle's own setter indents each line, and PoB would
-            # keep that indentation as part of the notes
-            build.notes.element.text = new
-            build._touch()
-            session.push(build, save=False)
-            return {}, lambda: {"notes": _notes(Build.loads(session.read_xml()))}
+    expected_build: name or path of the build that must be open.
+    build: a path in PoB's build folder to work on instead of the open build (it is not opened on screen).
+    Its file is written at once, with a backup and an undo step; refused while it is open in PoB.
+    """
+    what = {"set_notes": "append" if append else "replace"}
+    saved = build_tools._saved(build)
 
-        return _edit(expected_build, {"set_notes": "append" if append else "replace"}, change)
-    return common._safe(run)
+    def change(session: LiveSession) -> Tuple[Dict[str, Any], Callable[[], Dict[str, Any]]]:
+        edited = Build.loads(session.read_xml())
+        _write_notes(edited, text, append)
+        session.push(edited, save=False)
+        return {}, lambda: {"notes": _notes(Build.loads(session.read_xml()))}
+
+    def change_saved(session: LiveSession, document: str) -> Any:
+        edited = Build.loads(document)
+        _write_notes(edited, text, append)
+        return edited, {}, lambda: {"notes": _notes(Build.loads(session.read_xml()))}
+
+    if saved is not None:
+        return common._safe(lambda: changes_tools.edit_saved(saved, [what], change_saved, expected_build))
+    return common._safe(lambda: _edit(expected_build, what, change))
 
 
 def _resolve(option: Dict[str, Any], lists: Dict[str, Any]) -> Dict[str, int]:
@@ -186,9 +215,9 @@ def _resolve(option: Dict[str, Any], lists: Dict[str, Any]) -> Dict[str, int]:
 
 @mcp.tool()
 def compare_sets(options: List[Dict[str, Any]], fields: Optional[List[str]] = None,
-    expected_build: str = "") -> Dict[str, Any]:
-    """PoB's numbers for other combinations of the open build's sets, side by side, without
-    switching the open build (e.g. a planted and an unplanted config set, or two gear sets).
+                 expected_build: str = "", build: str = "") -> Dict[str, Any]:
+    """PoB's numbers for other combinations of a build's sets, side by side, without
+    switching the build (e.g. a planted and an unplanted config set, or two gear sets).
 
     options: [{"name": "boss", "config": "Boss"}, {"items": "Endgame", "tree": 2}, ...], each
     with any of tree, items, skills, config (name or id from list_sets), loadout (a PoB
@@ -198,6 +227,7 @@ def compare_sets(options: List[Dict[str, Any]], fields: Optional[List[str]] = No
     after and difference per stat.
 
     expected_build: name or path of the build that must be open; refuses if another one is.
+    build: a path in PoB's build folder to work on instead of the open build (it is not opened on screen).
     """
     def run() -> Dict[str, Any]:
         if not options:
@@ -225,4 +255,4 @@ def compare_sets(options: List[Dict[str, Any]], fields: Optional[List[str]] = No
                          "stats": common._delta(current, result["stats"], fields)})
         active = {kind: next((e["name"] for e in lists[kind] if e.get("active")), None) for kind in KINDS}
         return {"source": "Path of Building", "current_sets": active, "current": current, "options": rows}
-    return common._safe(run, expected_build=expected_build)
+    return common._safe(run, expected_build=expected_build, build=build)
