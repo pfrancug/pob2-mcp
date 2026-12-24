@@ -18,6 +18,10 @@ back as `null`.
 | **[Optimise and plan](tools/optimise.md)**<br>Optimise the tree or the whole build, plan leveling, and play support. | `optimize_tree`, `optimize_build`, `leveling_plan`, `party_export`, `party_apply`, `rank_party` |
 | **[Game data](tools/game-data.md)**<br>Search gems, uniques, item bases, mods, passives, spectres and beasts in PoB's own data. | `find_gems`, `gem_info`, `find_spectres`, `spectre_info`, `find_uniques`, `find_bases`, `find_mods`, `find_passives`, `passive_path`, `find_routes`, `find_crafting`, `find_boss_skills` |
 
+The tools that measure the open build take it too, and refuse the same way: the rankings,
+`evaluate_many`, the `compare_*` tools and `diff_builds`, `solve_for`, `fix_gaps`,
+`leveling_plan`, `evaluate_scenarios` and `analyze_build`.
+
 ## Prompts (ready-made workflows)
 
 Your client lists these; pick one and the assistant follows the steps with the tools above.

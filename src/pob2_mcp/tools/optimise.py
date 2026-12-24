@@ -811,7 +811,8 @@ def leveling_plan(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
                   checkpoints: Optional[List[int]] = None, gems: bool = True, items: bool = True,
                   fields: Optional[List[str]] = None, max_seconds: int = LEVELING_SECONDS,
                   item_sets: Optional[Dict[str, Any]] = None,
-                  trials: Optional[List[int]] = None) -> Dict[str, Any]:
+                  trials: Optional[List[int]] = None,
+    expected_build: str = "") -> Dict[str, Any]:
     """A leveling plan for the open build: the order to take its passives in, the character
     level PoB says each step needs, and PoB's numbers at earlier levels. Works on hidden
     copies; the open build is not changed.
@@ -855,6 +856,8 @@ def leveling_plan(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
     checkpoint, PoB's stats, gems lowered or switched off, items taken off, ordered_with),
     `gems` (the level each gem can first be used at, and the level its build level needs)
     and `items` (each item's level requirement).
+
+    expected_build: name or path of the build that must be open; refuses if another one is.
     """
     def run() -> Dict[str, Any]:
         import time
@@ -967,7 +970,7 @@ def leveling_plan(metric: str = "CombinedDPS", goals: Optional[Dict[str, float]]
                 **({"ascendancy_order": ascendancy} if trials_at else {}), "checkpoints": rows,
                 "gems": tree.get("gems") or [], "items": tree.get("items") or [], "trials": plan["trials"],
                 "notes": notes}
-    return common._safe(run)
+    return common._safe(run, expected_build=expected_build)
 
 
 def _any_build_xml(ref: str, expected_build: str = "") -> str:

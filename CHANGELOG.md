@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The measuring tools (`rank_*`, `evaluate_many`, `compare_*`, `diff_builds`, `solve_for`, `fix_gaps`, `leveling_plan`, `evaluate_scenarios`, `analyze_build`) take `expected_build` and refuse when another build is open.
+
 ### Fixed
 
 - `get_stats` and `analyze_build` warn when a skill is at the one gem level where PoB 0.27's data gets the attack damage of one of its parts wrong (11 skills, among them Whirling Slash at level 7).

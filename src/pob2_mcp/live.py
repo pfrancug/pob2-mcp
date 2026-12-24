@@ -41,10 +41,12 @@ import re
 import shutil
 import socket
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, Iterator, List, Optional, Sequence
 
 from .exceptions import EditError, PoB2Error
 from .framepump import FramePump
@@ -127,6 +129,24 @@ class PoBNotRunningError(LiveError):
     """Nothing is listening and no Path of Building process was found."""
 
     exit_code = EXIT_BRIDGE
+
+
+#: the build a tool call was told must be open (`expected_build`), for every read within it
+_EXPECTED: ContextVar[str] = ContextVar("pob2_mcp_expected_build", default="")
+
+
+@contextmanager
+def expecting(build: str) -> Iterator[None]:
+    """Have every :meth:`Bridge.read` in this block refuse unless *build* (a name or path) is
+    open. Empty changes nothing, so a tool called by another keeps the outer one's."""
+    if not build:
+        yield
+        return
+    token = _EXPECTED.set(build)
+    try:
+        yield
+    finally:
+        _EXPECTED.reset(token)
 
 
 class BridgeNotLoadedError(LiveError):
@@ -584,6 +604,7 @@ class Bridge:
     def read(self, *, timeout: Optional[float] = None, expect: Optional[str] = None) -> str:
         """The open build's XML. With *expect* (a build name or path) PoB refuses unless
         that build is the open one."""
+        expect = expect or _EXPECTED.get() or None
         reply = self.request("read", timeout=timeout, **({"expect": expect} if expect else {}))
         xml = reply.get("xml")
         if not isinstance(xml, str) or not xml.strip():

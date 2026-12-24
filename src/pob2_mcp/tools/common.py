@@ -12,7 +12,7 @@ from mcp.server.mcpserver import MCPServer
 
 from .. import banners, control, diagnostics, item_labels, prompts
 from ..exceptions import PoB2Error
-from ..live import Bridge, BridgeCommandError, LiveError, NoBuildOpenError
+from ..live import Bridge, BridgeCommandError, LiveError, NoBuildOpenError, expecting
 from ..pob_calc import PoBCalcError, PoBUnavailable, calculate
 from ..pob_whatif import WhatIf  # noqa: F401 - the tool modules use common.WhatIf
 
@@ -249,9 +249,12 @@ def _delta(before: Dict[str, Any], after: Dict[str, Any], fields: Optional[List[
     return out
 
 
-def _safe(fn, *args: Any, **kwargs: Any) -> Dict[str, Any]:
+def _safe(fn, *args: Any, expected_build: str = "", **kwargs: Any) -> Dict[str, Any]:
+    """Run a tool's body. With `expected_build`, every read of the open build in it is refused
+    unless that build (name or path) is the open one."""
     try:
-        return _clean(fn(*args, **kwargs))
+        with expecting(expected_build):
+            return _clean(fn(*args, **kwargs))
     except BridgeCommandError as exc:
         return {"error": f"Path of Building refused: {exc}"}
     except NoBuildOpenError as exc:

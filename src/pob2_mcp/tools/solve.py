@@ -205,7 +205,8 @@ def _goal(metric: str, target: Union[float, int, str], at_most: bool) -> Meets:
 @mcp.tool()
 def solve_for(metric: str, target: Union[float, str], modifier: str, at_most: bool = False,
               max_amount: int = 10000, fields: Optional[List[str]] = None,
-              config: Optional[Dict[str, Any]] = None, verify: bool = True) -> Dict[str, Any]:
+              config: Optional[Dict[str, Any]] = None, verify: bool = True,
+    expected_build: str = "") -> Dict[str, Any]:
     """How much of a modifier the open build needs to reach a goal: the smallest whole
     amount of `modifier` at which PoB's `metric` reaches `target`. The modifier is added
     like a line in PoB's Configuration tab "Custom Modifiers", on a hidden copy of the
@@ -227,6 +228,8 @@ def solve_for(metric: str, target: Union[float, str], modifier: str, at_most: bo
     modifier is needed; `reachable: false` with PoB's numbers at `max_amount` when even
     that is not enough. Amounts are whole numbers; a goal PoB's numbers do not reach
     steadily (they fall again at a larger amount) is noted.
+
+    expected_build: name or path of the build that must be open; refuses if another one is.
     """
     def run() -> Dict[str, Any]:
         template = _modifier_template(modifier)
@@ -264,7 +267,7 @@ def solve_for(metric: str, target: Union[float, str], modifier: str, at_most: bo
             answer["note"] = (f'even "{solved["line"]}" does not get {metric} to {target}: PoB shows '
                               f'{solved["at_max"].get(metric)} there. Raise max_amount or try another modifier')
         return common._clean(answer)
-    return common._safe(run)
+    return common._safe(run, expected_build=expected_build)
 
 
 _RESIST_GAPS = ("Fire", "Cold", "Lightning", "Chaos")
@@ -445,7 +448,8 @@ def _gap_kinds() -> Dict[str, Dict[str, Any]]:
 @mcp.tool()
 def fix_gaps(gaps: Optional[List[str]] = None, max_path_cost: int = 3, passives: int = 3,
              config: Optional[Dict[str, Any]] = None, verify: bool = True,
-             spirit_free: Optional[float] = None) -> Dict[str, Any]:
+             spirit_free: Optional[float] = None,
+    expected_build: str = "") -> Dict[str, Any]:
     """What closes the open build's gaps: resistances below their cap, Strength, Dexterity
     or Intelligence below what its gems and items need, and Spirit, Mana or Life pools
     reserved past zero. For each gap PoB shows, it answers two ways, all measured by PoB
@@ -472,6 +476,8 @@ def fix_gaps(gaps: Optional[List[str]] = None, max_path_cost: int = 3, passives:
     intelligence, spirit, mana, life, gem_groups (default all). config: as evaluate_many.
     verify: each modifier answer and the best passive of each gap are re-checked with
     PoB's full calculation (see solve_for and evaluate_many).
+
+    expected_build: name or path of the build that must be open; refuses if another one is.
     """
     def run() -> Dict[str, Any]:
         kinds = _gap_kinds()
@@ -565,7 +571,7 @@ def fix_gaps(gaps: Optional[List[str]] = None, max_path_cost: int = 3, passives:
                           "mods that grant it); apply a passive path with edit_build")
         answer["seconds"] = round((datetime.now() - started).total_seconds(), 1)
         return common._clean(answer)
-    return common._safe(run)
+    return common._safe(run, expected_build=expected_build)
 
 
 def _gap_passives(bridge: common.Bridge, wi: common.WhatIf, kinds: Dict[str, Dict[str, Any]], found: List[str],

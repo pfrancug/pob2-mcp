@@ -185,7 +185,8 @@ def _resolve(option: Dict[str, Any], lists: Dict[str, Any]) -> Dict[str, int]:
 
 
 @mcp.tool()
-def compare_sets(options: List[Dict[str, Any]], fields: Optional[List[str]] = None) -> Dict[str, Any]:
+def compare_sets(options: List[Dict[str, Any]], fields: Optional[List[str]] = None,
+    expected_build: str = "") -> Dict[str, Any]:
     """PoB's numbers for other combinations of the open build's sets, side by side, without
     switching the open build (e.g. a planted and an unplanted config set, or two gear sets).
 
@@ -195,6 +196,8 @@ def compare_sets(options: List[Dict[str, Any]], fields: Optional[List[str]] = No
     What an option leaves out stays as the build has it now. PoB switches and calculates a
     hidden copy per option, so the numbers are what switch_set would give. Returns the current numbers and, per option, the sets used and before,
     after and difference per stat.
+
+    expected_build: name or path of the build that must be open; refuses if another one is.
     """
     def run() -> Dict[str, Any]:
         if not options:
@@ -222,4 +225,4 @@ def compare_sets(options: List[Dict[str, Any]], fields: Optional[List[str]] = No
                          "stats": common._delta(current, result["stats"], fields)})
         active = {kind: next((e["name"] for e in lists[kind] if e.get("active")), None) for kind in KINDS}
         return {"source": "Path of Building", "current_sets": active, "current": current, "options": rows}
-    return common._safe(run)
+    return common._safe(run, expected_build=expected_build)

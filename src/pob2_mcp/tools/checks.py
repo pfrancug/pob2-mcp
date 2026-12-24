@@ -183,7 +183,8 @@ _RESISTS = ("FireResist", "ColdResist", "LightningResist", "ChaosResist")
 
 @mcp.tool()
 def evaluate_scenarios(scenarios: Optional[Dict[str, Dict[str, Any]]] = None,
-                       fields: Optional[List[str]] = None) -> Dict[str, Any]:
+                       fields: Optional[List[str]] = None,
+    expected_build: str = "") -> Dict[str, Any]:
     """PoB's numbers for the open build against different enemies, side by side. Each
     scenario is the Configuration options to measure with (checked like set_config);
     the build and its own configuration are not changed.
@@ -195,6 +196,8 @@ def evaluate_scenarios(scenarios: Optional[Dict[str, Dict[str, Any]]] = None,
     each one how it differs from the first. A scenario has `banners_in_game` when PoB gets the
     build's banners wrong: the stats that differ, as PoB shows them (`pob`) and with the banners as
     strong as in game (`in_game`); `banners` says why. Tell the user both.
+
+    expected_build: name or path of the build that must be open; refuses if another one is.
     """
     def run() -> Dict[str, Any]:
         chosen = scenarios or SCENARIOS
@@ -224,7 +227,7 @@ def evaluate_scenarios(scenarios: Optional[Dict[str, Dict[str, Any]]] = None,
                 row["vs_first"] = {k: {"after": v, "change": v - first[k]} for k, v in row["stats"].items()
                                    if k in first and v != first[k]}
         return {"source": "Path of Building", "scenarios": rows, **({"banners": notes} if notes else {})}
-    return common._safe(run)
+    return common._safe(run, expected_build=expected_build)
 
 
 @mcp.tool()
@@ -415,7 +418,8 @@ def _advice_passives(top: int, metric: str, config: Optional[Dict[str, Any]]) ->
 
 
 @mcp.tool()
-def analyze_build(metric: str = "CombinedDPS", top: int = 3, config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+def analyze_build(metric: str = "CombinedDPS", top: int = 3, config: Optional[Dict[str, Any]] = None,
+    expected_build: str = "") -> Dict[str, Any]:
     """One-call report on the open build, made only of PoB's own numbers (it runs
     build_warnings, fix_gaps, rank_items, rank_allocated and evaluate_scenarios and
     condenses them; nothing is changed or saved):
@@ -442,6 +446,8 @@ def analyze_build(metric: str = "CombinedDPS", top: int = 3, config: Optional[Di
     config: Configuration options for every part of this report, e.g. {"bannerPlanted": true}.
     A part PoB could not answer shows under `could_not_answer` with the reason. About 20 to 80 s.
     Apply a fix with edit_build; measure alternatives with compare_options or optimize_build.
+
+    expected_build: name or path of the build that must be open; refuses if another one is.
     """
     def run() -> Dict[str, Any]:
         if top < 1:
@@ -502,4 +508,4 @@ def analyze_build(metric: str = "CombinedDPS", top: int = 3, config: Optional[Di
             answer["could_not_answer"] = failed
         answer["seconds"] = round((datetime.now() - started).total_seconds(), 1)
         return answer
-    return common._safe(run)
+    return common._safe(run, expected_build=expected_build)

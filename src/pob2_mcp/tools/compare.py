@@ -13,11 +13,14 @@ from .common import mcp
 
 
 @mcp.tool()
-def compare_changes(changes: List[Dict[str, Any]], fields: Optional[List[str]] = None) -> Dict[str, Any]:
+def compare_changes(changes: List[Dict[str, Any]], fields: Optional[List[str]] = None,
+    expected_build: str = "") -> Dict[str, Any]:
     """What-if: PoB's numbers for the open build before and after `changes` (same shapes as edit_build).
 
     The open build is not changed; PoB calculates a hidden copy. `not_modelled` lists what the
     change brings in or takes out (`removed`) that PoB does not count, so the difference leaves it out.
+
+    expected_build: name or path of the build that must be open; refuses if another one is.
     """
     def run() -> Dict[str, Any]:
         with common.Bridge() as bridge:
@@ -31,17 +34,20 @@ def compare_changes(changes: List[Dict[str, Any]], fields: Optional[List[str]] =
         if uncounted:
             out["not_modelled"] = uncounted
         return out
-    return common._safe(run)
+    return common._safe(run, expected_build=expected_build)
 
 
 @mcp.tool()
 def compare_options(options: Dict[str, List[Dict[str, Any]]], fields: Optional[List[str]] = None,
-                    sort_by: str = "") -> Dict[str, Any]:
+                    sort_by: str = "",
+    expected_build: str = "") -> Dict[str, Any]:
     """Try several alternatives at once: {"option name": [changes...], ...} (shapes as edit_build).
 
     PoB calculates each on a hidden copy of the open build; nothing is changed. Returns
     the current numbers and each option's numbers and difference, best first when
     sort_by names a stat (e.g. "CombinedDPS", "Life").
+
+    expected_build: name or path of the build that must be open; refuses if another one is.
     """
     def run() -> Dict[str, Any]:
         with common.Bridge() as bridge:
@@ -64,14 +70,15 @@ def compare_options(options: Dict[str, List[Dict[str, Any]]], fields: Optional[L
                 return value if isinstance(value, (int, float)) else float("-inf")
             results.sort(key=key, reverse=True)
         return {"source": "Path of Building", "current": current, "options": results}
-    return common._safe(run)
+    return common._safe(run, expected_build=expected_build)
 
 
 @mcp.tool()
 def evaluate_many(trials: List[Dict[str, Any]], fields: Optional[List[str]] = None,
                   config: Optional[Dict[str, Any]] = None, sort_by: str = "",
                   limit: int = 0, verify: int = 0, goals: Optional[Dict[str, float]] = None,
-                  limits: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+                  limits: Optional[List[Dict[str, Any]]] = None,
+    expected_build: str = "") -> Dict[str, Any]:
     """Try many independent changes to the open build at once with PoB's fast calculator
     (the one behind its node power and gem sorting): about 5 ms per passive, 9 ms per gem
     swap. The open build is not changed; nothing is saved.
@@ -127,6 +134,8 @@ def evaluate_many(trials: List[Dict[str, Any]], fields: Optional[List[str]] = No
     Trials on identical passives share one result (`same_as`). A re-checked trial has
     `verified` (the full numbers' `change`, `matches`, and `differences` when they differ), and
     `verification` sums it up.
+
+    expected_build: name or path of the build that must be open; refuses if another one is.
     """
     def run() -> Dict[str, Any]:
         if sort_by and goals:
@@ -166,7 +175,7 @@ def evaluate_many(trials: List[Dict[str, Any]], fields: Optional[List[str]] = No
         if uncounted:
             answer["not_counted_by_pob"] = uncounted
         return {**answer, "results": rows}
-    return common._safe(run)
+    return common._safe(run, expected_build=expected_build)
 
 
 def _passive_names() -> Dict[int, Dict[str, Any]]:
@@ -190,12 +199,18 @@ def _differences(xml_a: str, xml_b: str) -> Dict[str, Any]:
     return describe_diff(Build.loads(xml_a), Build.loads(xml_b), _passive_names())
 
 
+def _needs_open(expected_build: str, a: str, b: str) -> None:
+    if expected_build and "open" not in (a, b):
+        raise ValueError('expected_build is for the open build, but neither side is "open"')
+
+
 def _build_xml(ref: str) -> str:
     return common._open_xml() if ref == "open" else common._library_file(ref)
 
 
 @mcp.tool()
-def diff_builds(a: str, b: str = "open") -> Dict[str, Any]:
+def diff_builds(a: str, b: str = "open",
+    expected_build: str = "") -> Dict[str, Any]:
     """What differs between two builds in what each has active, in plain terms: gear and tree
     jewels, passives, gems, configuration, custom modifiers, party buffs.
 
@@ -208,16 +223,20 @@ def diff_builds(a: str, b: str = "open") -> Dict[str, Any]:
     true only when the saved builds do not differ either; a difference outside what is active
     (another set, an item not worn) shows as `other_differences`. For the numbers, use
     compare_builds.
+
+    expected_build: name or path of the build that must be open; refuses if another one is.
     """
     def run() -> Dict[str, Any]:
+        _needs_open(expected_build, a, b)
         return {"source": "Path of Building", "a": a, "b": b,
                 **_differences(_build_xml(a), _build_xml(b))}
-    return common._safe(run)
+    return common._safe(run, expected_build=expected_build)
 
 
 @mcp.tool()
 def compare_power(other: str, stat: str = "CombinedDPS", categories: Optional[List[str]] = None,
-                  limit: int = 30, offset: int = 0) -> Dict[str, Any]:
+                  limit: int = 30, offset: int = 0,
+    expected_build: str = "") -> Dict[str, Any]:
     """PoB's Compare tab "Power Report": what each thing another build has, and the open
     build lacks, would be worth on the open build, one change at a time.
 
@@ -231,24 +250,31 @@ def compare_power(other: str, stat: str = "CombinedDPS", categories: Optional[Li
     are negative. Like PoB, it leaves out changes worth nothing, ascendancy passives and
     items with the same name as yours. Each change is measured alone, so they do not add up.
     Neither build is changed.
+
+    expected_build: name or path of the build that must be open; refuses if another one is.
     """
     def run() -> Dict[str, Any]:
         xml = common._library_file(other)
         answer = common._request("power_report", timeout=180.0, xml=xml, stat=stat,
-                                 categories=list(categories or []), limit=limit, offset=offset)
+                                 categories=list(categories or []), limit=limit, offset=offset,
+                                 **common._expect(expected_build))
         return {"source": "Path of Building", "other": other, **answer}
-    return common._safe(run)
+    return common._safe(run, expected_build=expected_build)
 
 
 @mcp.tool()
 def compare_builds(a: str, b: str = "open", fields: Optional[List[str]] = None,
-                   differences: bool = True) -> Dict[str, Any]:
+                   differences: bool = True,
+    expected_build: str = "") -> Dict[str, Any]:
     """PoB's numbers for two builds side by side, and what differs between them.
 
     Each is a path in PoB's build folder, or "open". differences=false leaves out the
     gear, passive, gem and configuration differences (see diff_builds).
+
+    expected_build: name or path of the build that must be open; refuses if another one is.
     """
     def run() -> Dict[str, Any]:
+        _needs_open(expected_build, a, b)
         xml_a, xml_b = _build_xml(a), _build_xml(b)
         first, second = common._calc(xml_a, fields), common._calc(xml_b, fields)
         out = {"source": "Path of Building", "a": a, "b": b, "stats": common._delta(first["stats"], second["stats"], fields)}
@@ -258,4 +284,4 @@ def compare_builds(a: str, b: str = "open", fields: Optional[List[str]] = None,
         if notes:
             out["notes"] = notes
         return out
-    return common._safe(run)
+    return common._safe(run, expected_build=expected_build)
