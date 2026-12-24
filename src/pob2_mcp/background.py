@@ -61,6 +61,11 @@ if ffi.C.K32GetProcessMemoryInfo(ffi.C.GetCurrentProcess(), out, out.size) == 0 
 return math.floor(tonumber(out.v[6]) / 1048576)"""
 
 
+#: PoB lets its memory grow to four times what it uses before it cleans up; a hidden PoB that
+#: stays open does it at twice (analyze_build: 760 MB instead of 1360 MB, and no slower)
+_LESS_MEMORY = 'collectgarbage("setpause", 200) return true'
+
+
 class HiddenPoBError(PoB2Error):
     """The hidden PoB cannot do this, and PoB on screen must not do it instead."""
 
@@ -265,6 +270,7 @@ def _start(version: str, options: str) -> _Process:
         if worker.eval(engine._VERSION) != version:
             raise LiveError("the installed Path of Building is not the version that is running")
         worker.eval(options)
+        worker.eval(_LESS_MEMORY)
     except BaseException:
         worker.close()
         raise
