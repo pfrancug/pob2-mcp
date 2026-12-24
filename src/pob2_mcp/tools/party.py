@@ -173,17 +173,28 @@ def _order(row: Dict[str, Any]) -> Tuple[bool, bool, bool, float]:
             row.get("score", row.get("gain", 0)) if row.get("ok") else 0)
 
 
-def in_hidden(body: Callable[[], Dict[str, Any]], saved: str = "") -> Dict[str, Any]:
+def in_hidden(body: Callable[[], Dict[str, Any]], *saved: str) -> Dict[str, Any]:
     """`body()` in the hidden PoB, for a body that brings every build it calculates as XML and
-    changes nothing. It does not matter which build the hidden PoB holds: `saved` (a path in
-    PoB's build folder) when given, else a copy of the open one. In PoB on screen, saying why,
+    changes nothing. It does not matter which build the hidden PoB holds: the first of `saved`
+    (paths in PoB's build folder, "" is a copy of the open build) that it can load. In PoB on screen, saying why,
     when the hidden one cannot be used or there is no build to start it with."""
-    try:
-        return background.run(body, "" if background.switched_off() else saved)
-    except (NoBuildOpenError, background.HiddenPoBError) as exc:
-        answer = body()
-        answer.setdefault("slower_because", str(exc))
-        return answer
+    begun: List[bool] = []
+
+    def run() -> Dict[str, Any]:
+        begun.append(True)
+        return body()
+
+    why = ""
+    for path in ("",) if background.switched_off() else (saved or ("",)):
+        try:
+            return background.run(run, path)
+        except (NoBuildOpenError, background.HiddenPoBError) as exc:
+            why = why or str(exc)
+        if begun:  # it stopped on the way, which another build to start with does not help
+            break
+    answer = body()
+    answer.setdefault("slower_because", why)
+    return answer
 
 
 def _is_code(ref: str) -> bool:

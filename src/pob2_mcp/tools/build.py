@@ -257,14 +257,12 @@ def _edit_saved(changes: List[Dict[str, Any]], build: str, expected_build: str =
     applied: List[Any] = []
 
     def change(session: LiveSession, document: str) -> Any:
-        if check is not None:
-            check(document)
         before = common._calc(session.read_xml())["stats"]
         edited = Build.loads(document)
         applied.extend(changes_tools._apply_changes(edited, changes, session.bridge))
         return edited, {"applied": applied, "notes": []}, lambda: {
             "stats": common._delta(before, common._calc(session.read_xml())["stats"])}
-    return changes_tools.edit_saved(build, applied, change, expected_build)
+    return changes_tools.edit_saved(build, applied, change, expected_build, check)
 
 
 def _edit_live(changes: List[Dict[str, Any]], save: bool = False, expected_build: str = "") -> Dict[str, Any]:

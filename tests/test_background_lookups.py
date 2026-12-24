@@ -157,3 +157,16 @@ def test_builds_are_remembered_from_the_hidden_pob(pob, monkeypatch):
     answer = versions.remember_builds(paths=["Carry", "Support"])
     assert answer["stored"] == stored == ["Carry.xml", "Support.xml"]
     assert where == ["HiddenBridge"] * 2 and "build" not in answer
+
+
+def test_in_hidden_starts_with_another_build_when_one_does_not_load(hidden_pob, minimal_xml):
+    from pob2_mcp.tools import party as party_tools
+
+    hidden_pob.answers["info"] = {"open": False}
+    (hidden_pob.folder / "Bad.xml").write_text("<broken/>", encoding="utf-8")
+    (hidden_pob.folder / "Good.xml").write_text(minimal_xml, encoding="utf-8")
+    ran = []
+    answer = party_tools.in_hidden(lambda: ran.append(1) or {"x": 1}, "Bad", "Good")
+    assert ran == [1] and answer["x"] == 1 and "slower_because" not in answer
+    answer = party_tools.in_hidden(lambda: {"x": 2}, "Bad")
+    assert answer["x"] == 2 and "cannot load" in answer["slower_because"]

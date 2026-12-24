@@ -1263,11 +1263,10 @@ def party_apply(support: str = "", apply: bool = False, clear: bool = False,
 
         if not _is_open(build):
             def change_file(_session: Any, document: str) -> Any:
-                work.check_file(document)
                 saved = Build.loads(document)
                 record(party.set_imported(saved, sections))
                 return saved, {}, dict
-            answer = changes_tools.edit_saved(build, log, change_file)
+            answer = changes_tools.edit_saved(build, log, change_file, check=work.check_file)
             return {"applied": True, **{k: answer[k] for k in ("saved", "path", "note", "backup", "undo") if k in answer}}
         common._guard()
         with LiveSession(expect=work.measured) as session:

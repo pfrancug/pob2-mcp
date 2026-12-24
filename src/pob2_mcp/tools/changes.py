@@ -326,7 +326,8 @@ _ATTRIBUTES = {"strength": "Strength", "dexterity": "Dexterity", "intelligence":
 _writing = threading.Lock()
 
 
-def edit_saved(build: str, changes: Any, change: SavedChange, expected_build: str = "") -> Dict[str, Any]:
+def edit_saved(build: str, changes: Any, change: SavedChange, expected_build: str = "",
+               check: Optional[Callable[[str], None]] = None) -> Dict[str, Any]:
     """Change a saved build without opening it on screen. The hidden PoB makes the change and
     loads and calculates the very text that is to be the file; only then the file is written,
     once, with a backup and an undo step. There is no way around the hidden PoB: without it
@@ -335,14 +336,22 @@ def edit_saved(build: str, changes: Any, change: SavedChange, expected_build: st
 
     What is written is the file's own text with the change in it. PoB would write every line
     anew (attributes in another order, and without what it cannot read), so only what PoB itself
-    has to write is taken from it: see ``_as_pob_writes``."""
+    has to write is taken from it: see ``_as_pob_writes``. Where PoB reads other skill groups or
+    passives than the file has, PoB's are used: every tool numbers them as PoB does.
+
+    `check` gets the file's text first and raises when the change is not meant for it."""
     todo: Dict[str, Any] = {}
 
     def measure() -> Dict[str, Any]:
         place, file, old = _saved_file()
         document, crlf = _text(old)
+        if check is not None:
+            check(document)
         session = LiveSession(background.bridge())
         before = session.read_xml()
+        differs = _read_differently(document, before)
+        if differs:  # Build: it says which group is the main one
+            document = _as_pob_writes(document, document, before, only=(), always=("Build", *differs))
         edited, answer, finish = change(session, document)
         if edited is not None:
             text = edited.to_xml()  # now: reading a build (fingerprint) may add the sets a sparse file leaves out
@@ -352,7 +361,8 @@ def edit_saved(build: str, changes: Any, change: SavedChange, expected_build: st
                 if notes:
                     answer["notes"] = notes
                 after = session.read_xml()
-            new = _as_pob_writes(_with_tree_link(text, before, after), before, after, only=("Build",))
+            new = _as_pob_writes(_with_tree_link(text, before, after), before, after, only=("Build",),
+                                 always=_read_differently(text, after))
         else:
             new = _as_pob_writes(document, before, session.read_xml())
         with _holding(place, new):
@@ -468,27 +478,51 @@ def _with_tree_link(document: str, before: str, after: str) -> str:
     return edited.to_xml()
 
 
-def _as_pob_writes(document: str, before: str, after: str, only: Optional[Tuple[str, ...]] = None) -> str:
+def _read_differently(document: str, pob: str) -> Tuple[str, ...]:
+    """The sections (Skills, Tree) in which PoB has other skill groups or passives than the
+    document it loaded: it drops groups whose item or passive is gone and passives that lost
+    their connection, and adds the groups an item grants."""
+    def groups(section: ElementTree.Element) -> Any:
+        return [[(None if skill.get("source") in (None, "nil") else skill.get("source"), len(skill.findall("Gem")))
+                 for skill in holder.findall("Skill")] for holder in section.findall("SkillSet") or [section]]
+
+    def passives(section: ElementTree.Element) -> Any:
+        return [{n for n in (spec.get("nodes") or "").split(",") if n} for spec in section.findall("Spec")]
+
+    mine, theirs = (ElementTree.fromstring(xml.encode("utf-8")) for xml in (document, pob))
+    out = []
+    for tag, what in (("Skills", groups), ("Tree", passives)):
+        section, read = mine.find(tag), theirs.find(tag)
+        if read is not None and what(read) != (what(section) if section is not None else [[]]):
+            out.append(tag)
+    return tuple(out)
+
+
+def _as_pob_writes(document: str, before: str, after: str, only: Optional[Tuple[str, ...]] = None,
+                   always: Tuple[str, ...] = ()) -> str:
     """`document` with the sections (Build, Items, Tree, ...; or just those in `only`) that PoB
     writes with another content `after` the change than `before` it, in PoB's text. The Build
-    section holds the numbers PoB stores with a build. All other sections keep every byte."""
+    section holds the numbers PoB stores with a build. The sections in `always` are taken from
+    PoB in any case. All other sections keep every byte."""
     mine, new = _sections(document), _sections(after)
-    if mine is None or new is None:
-        return after
     was, now = ({e.tag: _content(e) for e in ElementTree.fromstring(xml.encode("utf-8"))} for xml in (before, after))
     data, pob = document.encode("utf-8"), after.encode("utf-8")
-    changed = [tag for tag in new if was.get(tag) != now[tag] and (only is None or tag in only)]
+    changed = [tag for tag in new if was.get(tag) != now[tag] and (only is None or tag in only)
+               or tag in always]
+    twice = [tag for tag in changed if len(mine.get(tag, ())) > 1 or len(new[tag]) > 1]
+    if twice:
+        raise ValueError(f"the file has more than one {twice[0]} section, so this change was not written to it")
     out, at = [], 0
-    for tag, (start, end) in mine.items():
+    for start, end, tag in sorted((*place, tag) for tag, places in mine.items() for place in places):
         if tag in changed:
-            out += [data[at:start], pob[slice(*new[tag])]]
+            out += [data[at:start], pob[slice(*new[tag][0])]]
             at = end
-    last = max((end for _, end in mine.values()), default=None)
+    last = max((end for places in mine.values() for _, end in places), default=None)
     missing = [tag for tag in changed if tag not in mine]
     if missing and last is None:
         return after
     if missing:
-        out += [data[at:last], *(b"\n\t" + pob[slice(*new[tag])] for tag in missing)]
+        out += [data[at:last], *(b"\n\t" + pob[slice(*new[tag][0])] for tag in missing)]
         at = last
     return b"".join([*out, data[at:]]).decode("utf-8")
 
@@ -499,8 +533,8 @@ def _content(element: ElementTree.Element) -> Tuple[Any, ...]:
             [_content(child) for child in element])
 
 
-def _sections(xml: str) -> Optional[Dict[str, Tuple[int, int]]]:
-    """Where each section stands in a build document (in its UTF-8 bytes); None when one is there twice."""
+def _sections(xml: str) -> Dict[str, List[Tuple[int, int]]]:
+    """Where the sections of each name stand in a build document (in its UTF-8 bytes)."""
     parser = expat.ParserCreate()
     found: List[Tuple[str, int, int]] = []
     depth, open_at, ended = 0, 0, None
@@ -531,5 +565,7 @@ def _sections(xml: str) -> Optional[Dict[str, Tuple[int, int]]]:
     parser.StartElementHandler, parser.EndElementHandler = start, end
     parser.CharacterDataHandler = parser.CommentHandler = parser.ProcessingInstructionHandler = other
     parser.Parse(xml.encode("utf-8"), True)
-    places = {tag: (begin, stop) for tag, begin, stop in found}
-    return places if len(places) == len(found) else None
+    places: Dict[str, List[Tuple[int, int]]] = {}
+    for tag, begin, stop in found:
+        places.setdefault(tag, []).append((begin, stop))
+    return places

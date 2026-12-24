@@ -83,7 +83,7 @@ def remember_builds(folder: str = "", paths: Optional[List[str]] = None) -> Dict
                         failed[name] = str(exc)
             return {"records": records, "failed": failed, "left": left}
 
-        found = party_tools.in_hidden(measure, next(iter(todo))) if todo else measure()
+        found = party_tools.in_hidden(measure, "", *list(todo)[:3]) if todo else measure()
         for name, record in found["records"].items():
             pob_versions.store_build(version, name, record)
         out: Dict[str, Any] = {"pob_version": version, "stored": list(found["records"]), "already_stored": unchanged}
@@ -253,8 +253,7 @@ def compare_pob_versions(old: str = "", new: str = "", builds: str = "", check_b
                     out["builds"] = _affected(a, b, kinds, tree, builds, limit, offset, fresh)
             return {"answer": out, "version": b.version, "records": fresh}
 
-        saved = next(iter(_library("")), "")
-        found = party_tools.in_hidden(compare, saved)
+        found = party_tools.in_hidden(compare, "", *list(_library(""))[:3])
         for name, record in found["records"].items():
             pob_versions.store_build(found["version"], name, record)
         if found.get("slower_because"):
