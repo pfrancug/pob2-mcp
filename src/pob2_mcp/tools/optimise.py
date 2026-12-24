@@ -67,7 +67,10 @@ def _stopped(max_seconds: int, runs: List[Any], not_measured: Optional[Dict[str,
     """`stopped_early`, when the time was up before the search was done: what it did not reach."""
     if not not_measured and not any(r.stopped_early for r in runs):
         return {}
-    text = f"the search used its {max_seconds} s before it finished"
+    if any(r.stopped_early for r in runs):
+        text = f"the search used its {max_seconds} s before it finished"
+    else:
+        text = f"the time for measuring (part of the {max_seconds} s) was up before everything was measured"
     if not_measured:
         text += "; not measured at all: " + ", ".join(f"{n} {kind}" for kind, n in not_measured.items())
     return {"stopped_early": text + ". What it did not try may still help: raise max_seconds, or give it less "

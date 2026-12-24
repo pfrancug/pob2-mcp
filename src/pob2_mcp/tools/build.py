@@ -154,7 +154,7 @@ def edit_build(changes: List[Dict[str, Any]], save: bool = False, expected_build
       {"type": "attributes", "nodes": {"12345": "Dexterity"}}: the attribute an
           Attribute passive gives (Strength, Dexterity or Intelligence)
       {"type": "config", "name": "enemyLevel", "value": 84}
-      {"type": "add_gem", "group": 1, "name": "Martial Tempo", "level": 20, "quality": 0}
+      {"type": "add_gem", "group": 1, "name": "Rapid Attacks I", "level": 1, "quality": 0}
       {"type": "replace_gem", "group": 1, "index": 2, "name": "...", "level": 20}
       {"type": "remove_gem", "group": 1, "index": 3}
       {"type": "set_gem", "group": 1, "index": 3, "enabled": false}: switch a gem on or off,

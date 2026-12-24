@@ -391,7 +391,7 @@ def _gem_group_gap(drops: _GroupDrops, limit: Dict[str, Any]) -> Optional[Dict[s
         "count": count, "allowed": allowed}
     granted = [g for g in limit.get("granted") or [] if g.get("group") in (limit.get("counted") or [])]
     if granted:
-        entry["check_first"] = legality.granted_group_line(granted)
+        entry["check_first"] = legality.granted_group_line(granted, over)
     cut = drop[-1]["_cost"] if drop else None
     tied = [r for r in rows if r["_cost"] == cut]
     certain = [r for r in drop if r["_cost"] != cut]

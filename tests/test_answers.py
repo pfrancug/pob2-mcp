@@ -281,3 +281,10 @@ def test_a_failed_calculation_after_an_edit_keeps_the_undo_step(monkeypatch):
     with pytest.raises(RuntimeError, match="undo_edit restores it"):
         sets._edit("", {}, half)
     assert pushed == ["old", "old"]  # the build as it was before
+
+
+def test_far_over_the_gem_group_limit_is_no_false_alarm():
+    granted = [{"group": 3, "granted": "Enduring Legacy", "gems": ["War Banner"]}]
+    line = "You have too many gem groups allocated. Max allowed is 9. You have 16 non-item/non-granted gem groups"
+    said = legality.lines({"warnings": [line], "granted_groups_counted": granted})[1]
+    assert "false alarm" not in said and "over the limit without that too" in said

@@ -9,7 +9,7 @@ worse. Nothing is calculated here; the lines and the numbers in them are PoB's.
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 #: lines that say something worth knowing but do not make a build impossible
 _INFO = (re.compile(r"passives available$"), re.compile(r"exceeds? in game limit$", re.I))
@@ -50,12 +50,25 @@ def family_line(entry: Mapping[str, Any]) -> str:
             "only one of them works")
 
 
-def granted_group_line(granted: Iterable[Mapping[str, Any]]) -> str:
-    """Said next to PoB's "too many gem groups" line: which of them may not count in game."""
-    return ("the gem group limit may be a false alarm: PoB also counts "
-            + "; ".join(f"group {g.get('group')} ({g.get('granted')}, granted by an item or passive, holding "
-                        f"{', '.join(g.get('gems') or [])})" for g in granted)
-            + ". Check in game whether the skill panel shows a free slot")
+def gem_group_excess(warnings: Iterable[str]) -> Optional[int]:
+    """How far over the gem group limit PoB's own warning line says the build is."""
+    for line in warnings:
+        said = _GROUPS.search(line)
+        if said:
+            return int(said.group(3)) - int(said.group(2))
+    return None
+
+
+def granted_group_line(granted: Sequence[Mapping[str, Any]], over: Optional[int]) -> str:
+    """Said next to PoB's "too many gem groups" line: which of them may not count in game.
+    `over` is how many groups too many PoB counts (None when that is not known)."""
+    named = "; ".join(f"group {g.get('group')} ({g.get('granted')}, granted by an item or passive, holding "
+                      f"{', '.join(g.get('gems') or [])})" for g in granted)
+    if over is not None and over > len(granted):
+        return (f"the gem group limit also counts {named}, which the game may not count; the build is over the "
+                "limit without that too")
+    return (f"the gem group limit may be a false alarm: PoB also counts {named}. Check in game whether the skill "
+            "panel shows a free slot")
 
 
 def lines(flags: Optional[Mapping[str, Any]]) -> List[str]:
@@ -64,7 +77,7 @@ def lines(flags: Optional[Mapping[str, Any]]) -> List[str]:
         return []
     out = [str(w) for w in flags.get("warnings") or []]
     if flags.get("granted_groups_counted"):
-        out.append(granted_group_line(flags["granted_groups_counted"]))
+        out.append(granted_group_line(flags["granted_groups_counted"], gem_group_excess(out)))
     return out + [family_line(f) for f in flags.get("same_family") or []]
 
 

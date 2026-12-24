@@ -21,7 +21,7 @@ Ask in plain words. Get answers in Path of Building's own numbers.
 
 ```text
 > import my character and find me 300 more life
-> is Martial Tempo or Fork better against Uber bosses?
+> is Rapid Attacks or Fork better against Uber bosses?
 > optimise my tree for EHP, then plan my leveling order
 ```
 

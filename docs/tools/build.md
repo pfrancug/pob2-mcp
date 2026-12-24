@@ -42,11 +42,11 @@ of pob2-mcp's hidden copies instead of a build of yours.
 {"type": "quest_rewards"}
 {"type": "choose", "nodes": {"22820": "Kabala Clan Relic"}}
 {"type": "config", "name": "enemyLevel", "value": 84}
-{"type": "add_gem", "group": 1, "name": "Martial Tempo", "level": 20, "quality": 0}
+{"type": "add_gem", "group": 1, "name": "Rapid Attacks I", "level": 1, "quality": 0}
 {"type": "replace_gem", "group": 1, "index": 2, "name": "Lightning Arrow", "level": 20}
 {"type": "remove_gem", "group": 1, "index": 3}
 {"type": "set_gem", "group": 1, "index": 3, "enabled": false}
-{"type": "add_group", "label": "Boss", "gems": ["Spark", {"name": "Martial Tempo", "level": 1}]}
+{"type": "add_group", "label": "Boss", "gems": ["Spark", {"name": "Rapid Attacks I", "level": 1}]}
 {"type": "set_group", "group": 2, "label": "Clear", "enabled": false}
 {"type": "remove_group", "group": 2}
 {"type": "add_gem", "group": 1, "name": "Spectre: Bloodrite Priest", "level": 18}

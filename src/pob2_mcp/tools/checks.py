@@ -55,7 +55,7 @@ def build_warnings() -> Dict[str, Any]:
                                  + "; ".join(block["not_read"]))
         granted = answer.pop("granted_groups_counted", None) or []
         if granted and any("too many gem groups" in line for line in answer.get("warnings", [])):
-            attention.append(legality.granted_group_line(granted))
+            attention.append(legality.granted_group_line(granted, legality.gem_group_excess(answer["warnings"])))
         rewards = answer.get("quest_rewards") or []
         missing = [r["name"] for r in rewards if not r.get("allocated")]
         unchosen = [r["name"] for r in rewards if r.get("allocated") and r.get("options") and not r.get("chosen")]
