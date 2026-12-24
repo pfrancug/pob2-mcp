@@ -168,7 +168,8 @@ Targets Path of Building for Path of Exile 2 ("Path of Building 2", 0.27+) and P
 
 * Python: `.venv\Scripts\python.exe` (3.14; the release build uses 3.13;
   `requires-python >=3.10`), package installed editable: `pip install -e ".[dev]"`.
-* Tests: `.venv\Scripts\python -m pytest`.
+* Tests: `.venv\Scripts\python -m pytest`. The tests of `lua/*.lua` use the installed PoB's `lua51.dll`;
+  on GitHub they use `runtime/` from PoB's public repository (`test.yml`, `POB2_MCP_TEST_RUNTIME`).
 * Reference builds: `.venv\Scripts\python tests/live/reference.py` has the running PoB calculate the
   made-up builds in `tests/live/builds/` and compares them with PoB's stored numbers
   (`tests/live/expected.json`). Run it after a PoB update or a bridge change; `--update` stores new

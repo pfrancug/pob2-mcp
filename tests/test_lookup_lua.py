@@ -1,6 +1,8 @@
 """Small pure-Lua helpers of ``lua/lookup.lua``, run in the LuaJIT that ships with PoB.
 
 Skipped where PoB is not installed (the DLL is only loaded, PoB is not started).
+On GitHub, ``POB2_MCP_TEST_RUNTIME`` names PoB's ``runtime`` folder from its public
+repository; a missing DLL there fails the tests instead of skipping them.
 """
 
 from __future__ import annotations
@@ -13,12 +15,15 @@ from pathlib import Path
 import pytest
 
 LOOKUP = Path(__file__).resolve().parents[1] / "lua" / "lookup.lua"
-DLL = Path(os.environ.get("APPDATA", "")) / "Path of Building Community (PoE2)" / "lua51.dll"
+RUNTIME = os.environ.get("POB2_MCP_TEST_RUNTIME")
+DLL = (Path(RUNTIME) if RUNTIME
+       else Path(os.environ.get("APPDATA", "")) / "Path of Building Community (PoE2)") / "lua51.dll"
 
 
 def _run_lua(source: str) -> str:
     """Run a Lua chunk that returns one string."""
     if not DLL.is_file():
+        assert not RUNTIME, f"POB2_MCP_TEST_RUNTIME is set but there is no {DLL}"
         pytest.skip("PoB's lua51.dll is not installed")
     lua = ctypes.CDLL(str(DLL))
     lua.luaL_newstate.restype = ctypes.c_void_p
@@ -169,3 +174,19 @@ def test_the_first_tag_an_item_has_decides_where_a_mod_spawns():
                    'return table.concat(on, ",") .. "|" .. table.concat(never, ",") .. "|" .. '
                    'tostring(spawnsOn(mod, tag("helmet", "armour"))) .. "|" .. tostring(spawnsOn(mod, tag("armour")))')
     assert out == "armour|helmet|false|true"
+
+
+def test_gem_lines_pob_has_no_rule_for_are_listed_apart():
+    source = LOOKUP.read_text(encoding="utf-8")
+    chunk = source[source.index("local function statLines"):source.index("-- The numbers PoB keeps for one level")]
+    out = _run_lua(
+        'local function plain(s) return s end\n'
+        'calcLib = { buildSkillInstanceStats = function() return {} end }\n'
+        'data = { skillStatMap = { shared_stat = {} },\n'
+        '         describeStats = function() return { "own", "shared", "unknown" },\n'
+        '           { own = "own_stat", shared = "shared_stat", unknown = "other_stat" } end }\n'
+        + chunk +
+        'local set = statLines({ statSets = { { label = "Hit", statMap = { own_stat = {} } } } }, 1, 0)[1]\n'
+        'return table.concat(set.lines, ",") .. "|" .. table.concat(set.not_counted, ",")\n'
+    )
+    assert out == "own,shared,unknown|unknown"

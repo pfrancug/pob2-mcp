@@ -108,22 +108,28 @@ end
 
 -- What PoB's gem tooltip says a skill does at a level: its own stats for each stat set,
 -- turned into text by PoB's stat describer. `actorLevel` is the monster level of a
--- minion's skill; gems take theirs from the level.
+-- minion's skill; gems take theirs from the level. `not_counted` holds the lines PoB's gem
+-- tooltip shows as unsupported: it has no rule for their stat (PoB's own test).
 local function statLines(effect, level, quality, actorLevel)
   local sets = {}
   for _, statSet in ipairs(effect.statSets or {}) do
     local ok, lines = pcall(function()
       local stats = calcLib.buildSkillInstanceStats(
         { level = level, quality = quality or 0, actorLevel = actorLevel }, effect, statSet)
-      local out = {}
-      for _, line in ipairs(data.describeStats(stats, statSet.statDescriptionScope)) do
+      local descriptions, lineMap = data.describeStats(stats, statSet.statDescriptionScope)
+      local out, missing = {}, {}
+      for _, line in ipairs(descriptions) do
         out[#out + 1] = plain(line)
+        local stat = (lineMap or {})[line]
+        if not (stat and ((statSet.statMap or {})[stat] or (data.skillStatMap or {})[stat])) then
+          missing[#missing + 1] = plain(line)
+        end
       end
-      return out
+      return { lines = out, not_counted = missing[1] and missing or nil }
     end)
     local level1 = statSet.levels and (statSet.levels[level] or statSet.levels[1]) or {}
     sets[#sets + 1] = {
-      name = statSet.label, lines = ok and lines or nil,
+      name = statSet.label, lines = ok and lines.lines or nil, not_counted = ok and lines.not_counted or nil,
       could_not_describe = not ok and tostring(lines) or nil,
       attack_damage_percent = level1.baseMultiplier and math.floor(level1.baseMultiplier * 100 + 0.5) or nil,
       crit_chance = level1.critChance,

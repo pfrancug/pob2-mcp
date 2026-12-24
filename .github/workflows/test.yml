@@ -15,6 +15,14 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      # Path of Building's LuaJIT and JSON module, for the tests of lua/*.lua
+      - uses: actions/checkout@v5
+        with:
+          repository: PathOfBuildingCommunity/PathOfBuilding-PoE2
+          ref: v0.27.0
+          path: pob
+          sparse-checkout: runtime
+
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
@@ -25,4 +33,6 @@ jobs:
           python -m pip install ".[dev]"
 
       - name: Test
+        env:
+          POB2_MCP_TEST_RUNTIME: ${{ github.workspace }}\pob\runtime
         run: python -m pytest -q
