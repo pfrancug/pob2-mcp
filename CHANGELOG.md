@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-12-25
+
 ### Fixed
 
 - Edits that change passives no longer return a long note that PoB "reports" other passives when only their order differs.
@@ -294,7 +296,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Version guard and automatic re-injection after a Path of Building update.
 - Release workflow building a standalone Windows executable.
 
-[Unreleased]: https://github.com/pfrancug/pob2-mcp/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/pfrancug/pob2-mcp/compare/v0.13.1...HEAD
+[0.13.1]: https://github.com/pfrancug/pob2-mcp/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/pfrancug/pob2-mcp/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/pfrancug/pob2-mcp/compare/v0.11.1...v0.12.0
 [0.11.1]: https://github.com/pfrancug/pob2-mcp/compare/v0.11.0...v0.11.1
