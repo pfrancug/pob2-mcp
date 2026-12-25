@@ -10,6 +10,7 @@ from . import sets
 from . import evaluate
 from . import compare
 from . import rankings
+from . import timeless
 from . import optimise
 from . import solve
 from . import checks
@@ -20,4 +21,4 @@ from . import planner
 from . import versions
 
 __all__ = ["common", "setup", "changes", "build", "character", "sets", "evaluate", "compare", "rankings", "optimise",
-           "solve", "checks", "game_data", "ingame", "party", "planner", "versions"]
+           "solve", "checks", "game_data", "ingame", "party", "planner", "timeless", "versions"]

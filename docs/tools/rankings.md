@@ -2,7 +2,7 @@
 
 [← All tools](../tools.md) · [Setup and build library](setup.md) · [The open build](build.md) · [Compare and check](compare.md) · **Rankings** · [Optimise and plan](optimise.md) · [Game data](game-data.md)
 
-Rank passives, supports, anoints, runes, Spirit skills, items and mods by DPS, life or a weighted goal.
+Rank passives, supports, anoints, runes, Spirit skills, items, mods and timeless jewels by DPS, life or a weighted goal.
 
 ## Rankings (no build is changed)
 
@@ -20,6 +20,7 @@ to rank without opening it.
 | `rank_items(metric="CombinedDPS", slots=None, fields=None, config=None, limit=0, verify=5, goals=None, limits=None, expected_build="", build="")` | What each equipped item is worth. The item in every slot (or in `slots`, e.g. `["Helmet", "Ring 1"]`) is taken off on its own and PoB's numbers are compared with the build as it is now. Each row has the slot, the item, `worth` (how much of `metric` the build loses without it; negative when the build is better off without it), `worth_percent` and `without` (every reported stat that moves). Largest worth first. Try `TotalEHP` or `Life` for defensive items: an item can be worth nothing for damage. No build is changed. `verify` re-checks the biggest N with PoB's full calculation. Jewels on the passive tree are slots too (`Jewel <passive id>`). |
 | `rank_item_mods(slot, metric="CombinedDPS", fields=None, config=None, verify=5, goals=None, limits=None, expected_build="", build="")` | Which mods on one item matter. Each implicit and explicit line of the item in `slot` is left off on its own and PoB's numbers are compared with the build as it is now. Each row has the mod, whether it is implicit or explicit, `worth` and `without`, largest first; a line worth 0 does nothing for `metric`, so expensive mods that do little stand out. No build is changed. `verify` as in `rank_items`. |
 | `rank_allocated(metric="CombinedDPS", types=None, fields=None, config=None, limit=20, verify=5, goals=None, limits=None, expected_build="", build="")` | What each allocated passive is worth, to find wasted points. Every allocated Notable, Keystone and Normal passive (or those in `types`) is removed on its own, together with any passives that would lose their connection to the tree (`also_removed`), and PoB's numbers are compared with the build as it is now. Each row has the passive, its stats, `worth`, `worth_percent` and `without`. Least valuable first, so the weakest points come first. Judge by more than one stat: a passive worth 0 for damage may carry your life or resistances (see `without`, or run it again with another `metric`). No build is changed. `verify` re-checks the least valuable N. Quest reward passives cost no point and are left out. A worth of 0 only means PoB's reported stats do not move: what a passive gives allies, or an effect PoB does not count, does not show. |
+| `rank_timeless(metric="TotalEHP", jewel="", socket=0, max_path_cost=0, outcomes=None, fields=None, config=None, limit=10, goals=None, limits=None, expected_build="", build="")` | Which timeless jewel (Heroic Tragedy, Undying Hate) to look for. See [Timeless jewels](#timeless-jewels). |
 
 `metric` is any PoB stat name (`CombinedDPS`, `TotalEHP`, `Life`, `EnergyShield`, ...).
 `FullDPS` adds up every skill marked "Include in Full DPS" in PoB; it takes longer to
@@ -29,6 +30,36 @@ rows (default 5, never more than `limit`; 0 turns it off) are re-checked with Po
 calculation, as `evaluate_many`'s `verify` does: each has `verified` with the full `gain`
 (or `worth`), so the fast and the full number are always side by side, also when they agree.
 `verification` sums it up.
+
+### Timeless jewels
+
+The number on a timeless jewel decides which notables it gives. Path of Building has no table for
+that, so `rank_timeless` cannot name a number or say how likely a notable is. It answers what PoB can
+calculate: which jewel and name, in which socket, and which notables to look for.
+
+It puts every timeless jewel PoB knows into each allocated jewel socket in turn, in place of the jewel
+there (`replaces`). `jewel` keeps to one jewel or name (`"Undying Hate"`, `"Kurgal"`), `socket` to one
+socket (its passive id, also an unallocated one). `max_path_cost` also tries sockets that many points
+away; those results have `points`, `allocate` and `path_alone` (the path without the jewel). Only one
+of these jewels can be worn, so one you wear elsewhere is taken out (`also_takes_out`).
+
+Each result has:
+
+- `names`: the names that give the same here. A name only matters for a keystone you have in the radius.
+- `keystones`, `small_passives`, `notables`: what the jewel reaches of the passives you have.
+- `with_notables_kept`: PoB's own view. It changes keystones and small passives and leaves the notables
+  as they are; in the game the jewel changes them.
+- `if_notables_give_nothing`: the same without anything from those notables.
+- `best_found`: the best mix found for your notables (`null`: none helps), `verified` with PoB's full
+  calculation. It is a search, not a jewel known to exist. Below 0 the jewel is not worth it here.
+- `possible_notables`: what one of each notable adds, best first. These are the ones to look for.
+
+To measure a jewel you have seen, look in the game at what your notables become and give that as
+`outcomes`, with `jewel`: `{"Your Notable": "New Notable"}`. The answer has it as `as_seen`.
+
+`limit` is the number of results and of notables in each. `not_counted_by_pob` lists notables with
+lines PoB cannot read, so what they add is too low. What a jewel gives allies is not counted. PoB
+cannot save the changed notables in a build.
 
 ### Goals and limits
 

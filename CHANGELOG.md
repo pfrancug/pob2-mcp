@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `rank_timeless`: which timeless jewel to look for, in which socket, and which notables on it are worth having, with PoB's own numbers. It also measures a jewel you have seen in game. PoB has no table for the number on the jewel, so it cannot name one. Needs a PoB restart (bridge 1.43).
+
 ## [0.13.1] - 2026-12-25
 
 ### Fixed

@@ -82,7 +82,10 @@ Targets Path of Building for Path of Exile 2 ("Path of Building 2", 0.27+, check
     (`set_manage`: PoB's set services and tree list; `set_class`; `set_loadout`; `set_variant`:
     sets switched on a hidden copy, because loading XML with other sets active keeps items that
     switching takes off). `lua/character.lua` loads `lua/planner.lua` (`planner_*`: PoB's own
-    `.build` export and Import tab functions), and `lua/skills.lua` (`skill_options`,
+    `.build` export and Import tab functions), `lua/timeless.lua` (`tl_*`: PoB's timeless jewels and
+    what one conquers; `shared.setPassives` behind the `passives` key of a trial or change: PoB 0.28 leaves conquered
+    notables alone, as it has no table for the jewel's number, so `rank_timeless` puts them in place with
+    `ReplaceNode`), and `lua/skills.lua` (`skill_options`,
     `skill_monster`: the choices PoB offers for a skill). PoB counts gems in a global
     table (`GlobalGemAssignments`), so `countGems` runs before each such calculation.
   * `lookup.lua` loads `lua/tabs.lua` (`power_report`: the Compare tab's `ComparePowerBuilder` on a

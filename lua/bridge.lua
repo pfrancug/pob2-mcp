@@ -32,7 +32,7 @@
 local M = {
   host = "127.0.0.1",
   port = 49571,
-  version = "1.42",
+  version = "1.43",
   clients = {},
   enabled = true,
   projectDir = "",
@@ -1245,7 +1245,7 @@ function handlers.wi_open(req)
   local used, ascUsed = bm.spec:CountAllocNodes()
   return { session = id, base = pickFields(sess.base, req.fields), baseline_gap = sess.baselineGap, points_used = used, points = wiPoints(bm),
            flags = flags, ascendancy_points_used = ascUsed, groups = wiGroups(bm), main_group = bm.mainSocketGroup,
-           trial_keys = { "config", "gem_quality" } }  -- what trials take since bridge 1.34
+           trial_keys = { "config", "gem_quality", "passives" } }  -- what trials take since bridge 1.34
 end
 
 -- full_dps: true to also have PoB add up its Full DPS for each trial (slower: it calculates
@@ -1253,7 +1253,8 @@ end
 -- trials: list of { add = {ids}, remove = {ids}, attributes = {[id] = name},
 --                   gems = {{group, slot, id, level, quality}} (see wiSetGem), item = {slot, text},
 --                   remove_item = slot, anoint = {slot, node, index}, config = { [var] = value },
---                   mods = {"custom modifier line", ...} }
+--                   mods = {"custom modifier line", ...},
+--                   passives = { [nodeId] = timeless passive id or "" } (lua/timeless.lua) }
 -- req.dedupe: single-node trials with the same PoB node key are calculated once.
 -- req.offset: how many trials of the same batch earlier requests carried; with
 -- req.dedupe_keep the session remembers node keys across those requests, so
@@ -1275,7 +1276,7 @@ local function wiEvalRun(req, job)
     local dedupeKey
     if req.dedupe and type(trial.add) == "table" and #trial.add == 1 and not trial.remove
        and not trial.item and not trial.anoint and not trial.gems and not trial.groups and not trial.attributes
-       and not trial.mods and not trial.remove_item and not trial.config then
+       and not trial.mods and not trial.remove_item and not trial.config and not trial.passives then
       local node = bm.spec.nodes[tonumber(trial.add[1])]
       if node and not node.alloc then dedupeKey = wiNodeKey(bm, node) .. "|ws" .. wiModeOf(trial.alloc_mode, node.id) end
     end
@@ -1318,6 +1319,8 @@ local function wiEvalRun(req, job)
         touched[0] = true
         wiClearCalculatorCache()
       end
+      -- passives under a timeless jewel: the calculator reads the tree's passives anew each time
+      if trial.passives then undo[#undo + 1] = M.shared.setPassives(bm, trial.passives) end
       -- alloc_mode 1-3: the added passives go into that weapon set, as PoB's AllocNode puts
       -- them (its calculator reads node.allocMode); put back after the calculation
       if trial.alloc_mode and override.addNodes then
@@ -1450,6 +1453,8 @@ local function wiApplyChange(bm, change)
   end
   if type(change.config) == "table" and next(change.config) then wiSetConfig(bm, change.config) end
   if type(change.mods) == "table" and #change.mods > 0 then wiAddMods(bm, change.mods) end
+  -- last of the tree changes: PoB forgets it when it rebuilds the tree, and never saves it
+  if change.passives then M.shared.setPassives(bm, change.passives) end
   if change.main_group then bm.mainSocketGroup = tonumber(change.main_group) end
   if bm.skillsTab and bm.skillsTab.socketGroupList then
     for _, group in ipairs(bm.skillsTab.socketGroupList) do pcall(function() bm.skillsTab:ProcessSocketGroup(group) end) end
@@ -1871,13 +1876,14 @@ end
 -- lua/checks.lua says what PoB flags about a hidden build (shared.flags);
 -- lua/skills.lua lists the choices PoB offers for a skill (skill_options, skill_monster);
 -- lua/versions.lua compares the data files of two PoB versions (ver_diff);
+-- lua/timeless.lua puts passives of a timeless jewel in place (shared.setPassives);
 -- lua/details.lua reads what reserves Spirit, Full DPS's parts and skill notes (shared.details).
 M.shared = { session = wiSession, pick = pickFields, restore = restoreVisible, buildMode = buildMode,
              hidden = hiddenBuild, calculator = wiCalculator, gemLevel = wiGemLevel, fullCalc = wiFullCalc,
              points = wiPoints, groupGems = groupGems, jobs = M.jobHandlers, yieldIfDue = function() M.yieldIfDue() end }
 do
   local errors = {}
-  for _, name in ipairs({ "checks.lua", "lookup.lua", "character.lua", "plan.lua", "skills.lua", "versions.lua" }) do
+  for _, name in ipairs({ "checks.lua", "lookup.lua", "character.lua", "plan.lua", "skills.lua", "versions.lua", "timeless.lua" }) do
     local loaded, add = pcall(dofile, M.luaDir .. name)
     if loaded and type(add) == "function" then
       add(handlers, M.shared)
