@@ -494,7 +494,7 @@ def fingerprint(build: Build) -> Dict[str, Any]:
         "level": build.meta.level,
         "class": build.meta.class_name,
         "ascendancy": build.meta.ascendancy or "None",
-        "nodes": build.tree.nodes(),
+        "nodes": sorted(build.tree.nodes()),  # PoB saves them in its own order
         "items": items,
         "slots": build.items.slots(),
         "jewels": build.items.jewel_sockets(taken_only=True),

@@ -437,3 +437,14 @@ def test_fingerprint_is_stable_across_round_trip(baseline_xml):
     again = live_edit.fingerprint(Build.loads(build.to_xml()))
     assert first == again
     assert set(first) >= {"level", "class", "config_inputs", "items", "slots", "nodes"}
+
+
+def test_the_order_of_passives_is_no_difference(minimal_xml):
+    from pob2_mcp.api import Build
+    from pob2_mcp.live_edit import fingerprint
+
+    one, two = Build.loads(minimal_xml), Build.loads(minimal_xml)
+    for build, nodes in ((one, (901, 902)), (two, (902, 901))):
+        for node in nodes:
+            build.allocate(node)
+    assert one.tree.nodes() != two.tree.nodes() and fingerprint(one) == fingerprint(two)
