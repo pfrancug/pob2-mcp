@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-25
+
 ### Changed
 
 - Breaking: `import_build` and `import_character` no longer open the build. They save it in PoB's build folder (`imports`, or `save_as`) and leave the open build alone; `open=true` opens it as before. A build PoB cannot load is not saved. Needs a PoB restart (bridge 1.42).
