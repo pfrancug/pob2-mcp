@@ -13,6 +13,14 @@ if str(SRC) not in sys.path:
 # the optimisers' tests use stand-ins for PoB: no hidden copies of the real one beside them
 os.environ["POB2_MCP_WORKERS"] = "0"
 
+
+@pytest.fixture(autouse=True)
+def own_bridge_key(monkeypatch, tmp_path):
+    """Never the user's own key file."""
+    from pob2_mcp import live
+    monkeypatch.setattr(live, "KEY_FILE", tmp_path / "home" / "bridge-key")
+
+
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 
 

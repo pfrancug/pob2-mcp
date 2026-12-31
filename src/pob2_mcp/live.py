@@ -4,8 +4,12 @@ The bridge (``lua/bridge.lua``)
 runs inside PoB's Lua state and serves one JSON object per line on
 127.0.0.1:49571::
 
-    -> {"id": 1, "cmd": "read"}
-    <- {"id": 1, "ok": true, "xml": "<PathOfBuilding2 ...>"}
+    -> {"id": 1, "cmd": "ping", "key": "<the text in ~/.pob2-mcp/bridge-key>"}
+    <- {"id": 1, "ok": true, ...}
+    -> {"id": 2, "cmd": "read"}
+    <- {"id": 2, "ok": true, "xml": "<PathOfBuilding2 ...>"}
+
+The bridge closes a connection whose first line does not carry the key.
 
 This module is the Python side of that contract:
 
@@ -38,6 +42,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import socket
 import time
@@ -85,6 +90,36 @@ CONNECT_TIMEOUT = 5.0
 SETTLE_TIMEOUT = 20.0
 #: where ``backup_build_file`` puts copies before PoB writes to disk
 BACKUP_DIR = Path.home() / ".pob2-mcp" / "backups"
+#: the key every connection to the bridge starts with. One file per user, whichever copy of
+#: pob2-mcp (exe or repo) runs; lua/bridge.lua reads the same path
+KEY_FILE = Path.home() / ".pob2-mcp" / "bridge-key"
+_KEY_RE = re.compile(r"[0-9a-f]{64}")
+
+
+def bridge_key() -> str:
+    """The key, made on first use. A damaged file is replaced."""
+    for _ in range(3):
+        try:
+            text = KEY_FILE.read_text(encoding="ascii").strip()
+            if _KEY_RE.fullmatch(text):
+                return text
+            KEY_FILE.unlink()
+        except FileNotFoundError:
+            pass
+        except UnicodeDecodeError:
+            KEY_FILE.unlink(missing_ok=True)
+        KEY_FILE.parent.mkdir(parents=True, exist_ok=True)
+        fresh = KEY_FILE.with_name(f"{KEY_FILE.name}.{os.getpid()}.{secrets.token_hex(4)}")
+        fresh.write_text(secrets.token_hex(32), encoding="ascii")
+        try:
+            os.link(fresh, KEY_FILE)  # fails when another process was faster: then its key counts
+        except FileExistsError:
+            pass
+        except OSError:  # a drive without hard links
+            os.replace(fresh, KEY_FILE)
+        finally:
+            fresh.unlink(missing_ok=True)
+    raise OSError(f"cannot write {KEY_FILE}")
 
 EXIT_OK = 0
 EXIT_BRIDGE = 1
@@ -507,12 +542,23 @@ class Bridge:
             detail=raw,
         )
 
+    def _show_key(self) -> Dict[str, str]:
+        try:
+            return {"key": bridge_key()}
+        except OSError as exc:
+            self._reset()
+            raise LiveError(f"the key for the connection to Path of Building cannot be read or written: {exc}",
+                            endpoint=self.endpoint, hint=f"Check that {KEY_FILE.parent} is a folder you can "
+                                                         "write to.") from exc
+
     def _exchange(self, command: str, params: Dict[str, Any], timeout: float) -> Dict[str, Any]:
         self._ensure_connected()
         assert self._sock is not None
         self._next_id += 1
         request_id = self._next_id
         payload = {"id": request_id, "cmd": command, **params}
+        if not self._handshaked:  # an older bridge ignores it
+            payload.update(self._show_key())
         data = json.dumps(payload, ensure_ascii=False).encode("utf-8") + b"\n"
         try:
             self._sock.settimeout(timeout)

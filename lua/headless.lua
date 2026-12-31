@@ -164,6 +164,7 @@ if not bridge then error("the bridge did not load", 0) end
 if bridge.lookupError then error("the bridge did not load completely: " .. bridge.lookupError, 0) end
 if not handlers then error("the bridge did not load its commands", 0) end
 bridge.sliceMs = math.huge  -- there is no window to keep drawing
+bridge.needKey = false  -- requests come from the program that started this worker, not over a port
 
 -- the worker's own open build ---------------------------------------------------------
 -- PoB's lists of unique and rare items. PoB fills them in its first frames; an item it reads

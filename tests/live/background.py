@@ -563,6 +563,8 @@ TOOLS: Dict[str, Callable[[Context], Dict[str, Any]]] = {
     "rankings.rank_allocated": lambda c: {"limit": 8, "verify": 1},
     "rankings.stat_sensitivity": lambda c: {"verify": 1},
     "rankings.rank_spirit": lambda c: {"limit": 5, "verify": 1},
+    "jewels.rank_jewel_sockets": lambda c: {"jewel": "Rarity: MAGIC\nRuby\nRuby\nImplicits: 0\n"
+                                                     "10% increased Fire Damage", "max_path_cost": 3},
     "compare.compare_changes": lambda c: {"changes": CONFIG_CHANGE},
     "compare.compare_options": lambda c: {"options": {"map": CONFIG_CHANGE,
                                                       "level 90": [{"type": "level", "value": 90}]}},

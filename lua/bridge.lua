@@ -32,7 +32,7 @@
 local M = {
   host = "127.0.0.1",
   port = 49571,
-  version = "1.45",
+  version = "1.46",
   clients = {},
   enabled = true,
   projectDir = "",
@@ -40,7 +40,25 @@ local M = {
   jobs = {},          -- frame-sliced commands in progress (see M:runJobs)
   jobHandlers = {},   -- commands that run as such jobs
   sliceMs = 10,       -- ms of job work per frame before PoB draws its frame
+  needKey = true,     -- a connection must show the key first (headless.lua has no connections)
 }
+
+-- The key: a random text in a file of the user's own folder, written by the Python side
+-- (live.py). Any program or web page can reach the port, but only the user's own programs
+-- can read the file. Read again for each connection; without the file nobody gets in.
+do
+  local home = os.getenv("USERPROFILE") or os.getenv("HOME")
+  M.keyFile = home and (home:gsub("\\", "/") .. "/.pob2-mcp/bridge-key") or nil
+end
+
+local function showsKey(key)
+  if type(key) ~= "string" or #key < 32 or not M.keyFile then return false end
+  local file = io.open(M.keyFile, "r")
+  if not file then return false end
+  local wanted = (file:read("*a") or ""):match("^%s*(%w+)%s*$")
+  file:close()
+  return wanted == key
+end
 
 -- Status and log files go to <repo>/.state/, found from this file's own path
 -- (<repo>/lua/bridge.lua), so the repo can live anywhere. `pob2-mcp inject`
@@ -1933,6 +1951,17 @@ end
 local function handleLine(client, line)
   M.lastActivity = os.clock()
   local okDecode, req = pcall(json.decode, line)
+  if M.needKey and not client.trusted then
+    if not (okDecode and type(req) == "table" and showsKey(req.key)) then
+      trace("connection refused: it did not show the key")
+      -- the first line may be a web page's; nothing after it is read
+      client.closed = true
+      return replyErr(client, okDecode and type(req) == "table" and req.id or nil,
+        "this connection did not show the pob2-mcp key. Update pob2-mcp to the version Path of Building "
+        .. "runs, then restart the app that uses it")
+    end
+    client.trusted = true
+  end
   if not okDecode or type(req) ~= "table" then
     return replyErr(client, nil, "invalid JSON: " .. tostring(okDecode and "not an object" or req))
   end
@@ -2062,6 +2091,9 @@ function M:poll()
       end
       local chunk = data or partial
       if chunk and #chunk > 0 then client.buf = client.buf .. chunk end
+      if self.needKey and not client.trusted and #client.buf > 65536 and not client.buf:find("\n", 1, true) then
+        error("too much sent without the key", 0)
+      end
       -- While PoB is about to open another build, requests wait: they must not land on
       -- the build that is about to go.
       while not switching() do

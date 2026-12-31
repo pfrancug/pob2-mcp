@@ -13,6 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `stat_sensitivity` ranks which stats help a build most, for damage and for survivability.
 - `analyze_build` names the damage type the build survives least (`weakest_damage_type`).
 - `edit_build`, `compare_changes` and `set_config` take custom modifiers: the option `customMods`.
+- `audit_config` says which buffs, charges and enemy debuffs are switched on although nothing in the build causes them, and what the numbers become without them (`sources`). Needs a PoB restart (bridge 1.46).
+- `rank_jewel_sockets` finds the best socket on the passive tree for a jewel. Needs a PoB restart (bridge 1.46).
+
+### Security
+
+- The connection to Path of Building needs a key, kept in a file in your user folder (`.pob2-mcp/bridge-key`). Before, any program or web page on this PC could send it commands. After the update restart PoB and the app that uses pob2-mcp: an older pob2-mcp cannot connect to the new bridge. Needs a PoB restart (bridge 1.46).
 
 ### Fixed
 

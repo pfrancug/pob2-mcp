@@ -77,6 +77,7 @@ function LoadModule() return newBuild() end
 main.modes.BUILD = newBuild()
 
 dofile(BRIDGE)
+Pob2McpBridge.needKey = false  -- the tests of the key switch it on
 function frame()
   Pob2McpFrame()
   while main.newMode do
@@ -300,3 +301,74 @@ def test_the_fallback_runs_the_bridge_only_in_frames_the_patch_did_not():
       local a, b = main.OnFrame()
       return with .. "|" .. ran .. "|" .. a .. b""")
     assert out == "1|2|ab"
+
+
+KEY = "0123456789abcdef" * 4
+
+
+def _with_key(tmp_path, *lines: str) -> str:
+    (tmp_path / "bridge-key").write_text(KEY, encoding="ascii")
+    path = str(tmp_path / "bridge-key").replace("\\", "/")
+    return (f"Pob2McpBridge.needKey, Pob2McpBridge.keyFile = true, {json.dumps(path)}\n"
+            f"return ask({', '.join(repr(line) for line in lines)}) .. ',' .. #Pob2McpBridge.clients")
+
+
+def test_a_connection_that_shows_the_key_is_served(tmp_path):
+    ping, info, clients = _bridge(_with_key(tmp_path, json.dumps({"id": 1, "cmd": "ping", "key": KEY}),
+                                            '{"id":2,"cmd":"info"}'))
+    assert ping["ok"] and info["ok"] and info["id"] == 2 and clients == 1
+
+
+def test_a_connection_without_the_key_is_closed_and_nothing_runs(tmp_path):
+    steal = '{"id":2,"cmd":"eval","code":"return 1"}'
+    for first in ("POST / HTTP/1.1", '{"id":1,"cmd":"ping"}', json.dumps({"id": 1, "cmd": "ping", "key": "0" * 64}),
+                  '{"id":1,"cmd":"ping","key":7}'):
+        refused, clients = _bridge(_with_key(tmp_path, first, steal))
+        assert not refused["ok"] and "did not show the pob2-mcp key" in refused["error"], first
+        assert clients == 0
+
+
+def test_without_a_key_file_nobody_gets_in(tmp_path):
+    script = _with_key(tmp_path, json.dumps({"id": 1, "cmd": "ping", "key": KEY}))
+    (tmp_path / "bridge-key").unlink()
+    refused, clients = _bridge(script)
+    assert not refused["ok"] and clients == 0
+
+
+SOURCES = BRIDGE.with_name("sources.lua")
+
+
+def test_look_sources_tells_a_cause_from_a_line_that_only_needs_it():
+    """Every line is made up."""
+    out = json.loads(_run_lua(r"""
+
+
+local OPTS = { { section = "When In Combat" }, { var = "buffOnslaught", label = "O" }, { var = "usePowerCharges", label = "P" },
+  { var = "conditionKilledRecently", label = "K" }, { section = "For Effective DPS" },
+  { var = "conditionEnemyShocked", label = "S" }, { var = "conditionEnemyMaimed", label = "M" },
+  { var = "conditionEnemyFireExposure", label = "F" }, { var = "conditionEnemyIgnited", label = "I" },
+  { var = "conditionEnemyMoving", label = "V" }, { var = "conditionEnemyChilled", label = "C", defaultState = true },
+  { section = "Enemy Stats" }, { var = "conditionEnemyRareOrUnique", label = "R" } }
+local input = {}
+for _, o in ipairs(OPTS) do if o.var then input[o.var] = true end end
+local function node(line, mods) return { dn = "N", sd = { line }, mods = { { list = mods } } } end
+local bm = { configTab = { input = input }, itemsTab = { orderedSlots = {}, items = {} }, calcsTab = {},
+  skillsTab = { socketGroupList = {} }, spec = { nodes = {}, allocNodes = {
+    node("Gain Onslaught for 4 seconds on Kill"), node("10% increased Damage while you have Onslaught"),
+    node("5% increased Damage per Power Charge"), node("Create a Shockwave"), node("Heal when you kill a Shocked enemy"),
+    node("Attacks have added chance to Maim"), node("Inflicts Elemental Exposure"),
+    node("Used when you become Ignited"), node("Supported Skills have 30% more Magnitude of Ignite") } } }
+local handlers = {}
+dofile(SOURCES)(handlers, { buildMode = function() return bm end },
+  { plain = tostring, statLines = function() return {} end, configOptions = function() return OPTS end })
+local found = handlers.look_sources({})
+local out = {}
+for _, r in ipairs(found.checked) do
+  out[#out + 1] = string.format('"%s": [%d, %d]', r.var, #(r.sources or {}), #(r.used_by or {}))
+end
+for _, r in ipairs(found.not_checked) do out[#out + 1] = string.format('"%s": null', r.var) end
+return "{" .. table.concat(out, ",") .. "}"
+""".replace("SOURCES", json.dumps(str(SOURCES).replace("\\", "/")))))
+    assert out == {"buffOnslaught": [1, 1], "usePowerCharges": [0, 1], "conditionEnemyShocked": [0, 1],
+                   "conditionEnemyMaimed": [1, 0],
+                   "conditionEnemyFireExposure": [1, 0], "conditionEnemyIgnited": [0, 2], "conditionKilledRecently": None, "conditionEnemyMoving": None}

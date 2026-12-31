@@ -41,7 +41,9 @@ Targets Path of Building for Path of Exile 2 ("Path of Building 2", 0.27+, check
   `launch:OnSubFinished` in memory and hides the prompt only when the staged update is
   just `Modules/Main.lua` at the same version.
 * **Bridge** (`lua/bridge.lua`): TCP `127.0.0.1:49571`, one JSON object per line, polled
-  each frame. Result keys `id`/`ok` come back as `result_id`/`result_ok`. Status and log:
+  each frame. The first line of a connection must carry `key`, the text in `~/.pob2-mcp/bridge-key`
+  (`live.bridge_key()` makes it; the bridge only reads it), else it is closed. Workers have no port and
+  need none. Result keys `id`/`ok` come back as `result_id`/`result_ok`. Status and log:
   `.state/bridge-status.txt`, `.state/bridge.log`.
   * Commands: `ping`, `info`, `read`, `write`, `save`, `reload`, `calc` (hidden build
     object), `wi_*` (what-if with PoB's fast calculator), `lib_*` (build folder via
@@ -85,7 +87,8 @@ Targets Path of Building for Path of Exile 2 ("Path of Building 2", 0.27+, check
     `.build` export and Import tab functions), and `lua/skills.lua` (`skill_options`,
     `skill_monster`: the choices PoB offers for a skill). PoB counts gems in a global
     table (`GlobalGemAssignments`), so `countGems` runs before each such calculation.
-  * `lookup.lua` loads `lua/tabs.lua` (`power_report`: the Compare tab's `ComparePowerBuilder` on a
+  * `lookup.lua` loads `lua/sources.lua` (`look_sources` for `audit_config`: which switched-on buffs and debuffs a
+    line of the build causes, by PoB's texts and its reading of them; no table of sources) and `lua/tabs.lua` (`power_report`: the Compare tab's `ComparePowerBuilder` on a
     hidden copy; `look_bosses`: boss skill presets and the enemy values PoB fills in;
     `look_crafting`: essences, liquid emotions, runeforging). `look_breakdown` takes `buff_mode`,
     the Calcs tab's mode, on a hidden copy.
@@ -112,7 +115,8 @@ Targets Path of Building for Path of Exile 2 ("Path of Building 2", 0.27+, check
   on/off, build summary).
 * **Python** (`src/pob2_mcp`):
   * MCP tools: `tools/`, one module per docs page (`setup`, `build`, `compare`,
-    `rankings`, `optimise`, `game_data`); `planner`, `skill_options` and `character` (login, list, import through
+    `rankings`, `optimise`, `game_data`); `jewels` (`rank_jewel_sockets`)
+    belongs to the rankings page; `planner`, `skill_options` and `character` (login, list, import through
     PoB's Import tab) belong to the build page, `party` (`rank_party`) to the
     optimise page; the compare
     group also has `solve` (`solve_for`, `fix_gaps`), `sets` (`manage_set`, `change_class`,

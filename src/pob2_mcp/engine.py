@@ -127,6 +127,9 @@ class Worker(Bridge):
             raise LiveError("a hidden copy of Path of Building stopped", endpoint=self.endpoint)
         return self
 
+    def _show_key(self) -> Dict[str, str]:
+        return {}  # its own pipes: nobody else can write to them
+
     def wait_ready(self, seconds: float) -> None:
         """Until PoB's files are loaded; raises with the worker's reason when they are not."""
         import json

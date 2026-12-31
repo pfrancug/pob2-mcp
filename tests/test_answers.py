@@ -288,3 +288,27 @@ def test_far_over_the_gem_group_limit_is_no_false_alarm():
     line = "You have too many gem groups allocated. Max allowed is 9. You have 16 non-item/non-granted gem groups"
     said = legality.lines({"warnings": [line], "granted_groups_counted": granted})[1]
     assert "false alarm" not in said and "over the limit without that too" in said
+
+
+def test_audit_config_measures_what_has_no_source(monkeypatch):
+    rows = [{"var": "buffOnslaught", "label": "Onslaught?", "value": True, "used_by": [{"from": "x", "line": "y"}]},
+            {"var": "conditionEnemyShocked", "label": "Shocked?", "value": True, "ailment": "Shock"},
+            {"var": "multiplierRage", "label": "Rage:", "value": 10},
+            {"var": "conditionEnemyMaimed", "label": "Maimed?", "value": True, "sources": [{"from": "x", "line": "Maim"}]}]
+    seen = []
+
+    def evaluated(trials, *_a, **_k):
+        seen.extend(t["config"] for t in trials)
+        return {"base": {"CombinedDPS": 100.0}, "rows": [
+            {"ok": True, "change": {"CombinedDPS": {"after": 90.0, "change": -10.0}}} for _ in trials]}
+    monkeypatch.setattr(common, "_request", lambda command, **p: {
+        "checked": rows, "not_checked": [{"var": "conditionMoving", "label": "Moving?", "value": True}]})
+    monkeypatch.setattr(checks, "_ailment_chances", lambda ailments: {"Shock": "group 1: Spark"})
+    monkeypatch.setattr(checks.evaluate_tools, "_evaluate", evaluated)
+    out = checks._config_sources()
+    assert [r["var"] for r in out["no_source"]] == ["buffOnslaught", "multiplierRage"]
+    assert out["no_source"][0]["only_used_by"] and out["no_source"][0]["without"]["CombinedDPS"]["before"] == 100.0
+    assert seen == [{"buffOnslaught": False}, {"multiplierRage": 0}, {"buffOnslaught": False, "multiplierRage": 0}]
+    assert out["without_all"]["CombinedDPS"]["after"] == 90.0
+    assert {r["var"] for r in out["found"]} == {"conditionEnemyShocked", "conditionEnemyMaimed"}
+    assert out["depends_on_play"][0]["var"] == "conditionMoving"

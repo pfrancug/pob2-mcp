@@ -8,7 +8,8 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from .. import legality, live_edit, party
 from ..api import Build
-from ..pob_calc import calculate
+from ..exceptions import PoB2Error
+from ..pob_calc import PoBCalcError, PoBUnavailable, calculate
 from . import build as build_tools, changes as changes_tools, common, evaluate as evaluate_tools
 from . import rankings as rankings_tools, solve as solve_tools
 from .common import mcp
@@ -245,6 +246,13 @@ def audit_config(limit: int = 80, build: str = "") -> Dict[str, Any]:
     the enemy type and level, `is_default` those nobody changed. `custom_modifiers` has the
     typed-in modifiers, with the lines PoB cannot read in `not_read`. The build is not changed.
 
+    `sources` checks the buffs, charges and enemy debuffs that are switched on: `no_source` names
+    those no item, passive, gem or custom modifier of the build mentions as something it causes, each
+    with `without` (what PoB's numbers become with the option off) and `only_used_by` (lines that need
+    it). `without_all`: all of them off. A party member, or a text PoB does not have, can still be the
+    source, so ask the player rather than calling it wrong. `found` has the lines that do name it,
+    `depends_on_play` what no text can prove (killed recently, enemy moving).
+
     build: a path in PoB's build folder to work on instead of the open build (it is not opened on screen).
     """
     def run() -> Dict[str, Any]:
@@ -272,8 +280,59 @@ def audit_config(limit: int = 80, build: str = "") -> Dict[str, Any]:
             answer["not_shown"] = changed["total"] - len(changed["options"])
         if changed.get("custom_modifiers"):
             answer["custom_modifiers"] = changed["custom_modifiers"]
+        try:
+            answer["sources"] = _config_sources()
+        except (PoB2Error, PoBCalcError, PoBUnavailable, ValueError) as exc:
+            answer["sources"] = {"could_not_check": str(exc)}
         return answer
     return common._safe(run, build=build)
+
+
+def _ailment_chances(ailments: List[str]) -> Dict[str, str]:
+    """Which of the build's skills PoB gives a chance to cause each ailment with their hits."""
+    fields = {f"{hand}{a}ChanceOn{kind}": a for a in ailments for hand in ("", "MainHand.", "OffHand.")
+              for kind in ("Hit", "Crit")}
+    out: Dict[str, str] = {}
+    with common.WhatIf(common._open_xml(), fields=list(fields)) as wi:
+        for group in wi.group_outputs():
+            for stat, value in (group.get("out") or {}).items():
+                if stat in fields and isinstance(value, (int, float)) and value > 0:
+                    out.setdefault(fields[stat], f"group {group['group']}: {group['skill']}")
+    return out
+
+
+def _config_sources() -> Dict[str, Any]:
+    """The switched-on buffs and debuffs, by whether something in the build can cause them."""
+    known = common._request("look_sources")
+    rows = known.get("checked") or []
+    wanted = sorted({r["ailment"] for r in rows if r.get("ailment") and not r.get("sources")})
+    hits = _ailment_chances(wanted) if wanted else {}
+    missing, found = [], []
+    for row in rows:
+        entry = {k: row[k] for k in ("var", "label", "value")}
+        if row.get("sources"):
+            found.append({**entry, "named_by": row["sources"]})
+        elif row.get("ailment") in hits:
+            found.append({**entry, "named_by": [{"from": hits[row["ailment"]],
+                                                 "line": f"PoB gives its hits a chance to cause {row['ailment']}"}]})
+        else:
+            if row.get("used_by"):
+                entry["only_used_by"] = row["used_by"]
+            missing.append(entry)
+    out: Dict[str, Any] = {"no_source": missing, "found": found,
+                           "depends_on_play": [{k: r[k] for k in ("var", "label", "value")}
+                                               for r in known.get("not_checked") or []]}
+    if missing:
+        off = {m["var"]: False if m["value"] is True else 0 for m in missing}
+        trials = [{"name": var, "config": {var: value}} for var, value in off.items()]
+        if len(trials) > 1:
+            trials.append({"name": "", "config": off})
+        answer = evaluate_tools._evaluate(trials, None, None, max_trials=evaluate_tools.MAX_RANK_TRIALS)
+        for entry, row in zip(missing + [out], answer["rows"]):
+            key = "without_all" if entry is out else "without"
+            entry[key] = ({k: {"before": answer["base"][k], **v} for k, v in row["change"].items()}
+                          if row.get("ok") else {"error": row.get("error")})
+    return out
 
 
 def _num(value: Any) -> str:

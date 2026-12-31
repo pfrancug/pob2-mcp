@@ -4,7 +4,7 @@
 -- nothing of PoB's code is changed; every number is PoB's own.
 --
 -- Loaded by bridge.lua:  dofile(".../lua/plan.lua")(handlers, shared)
--- Commands: wi_links | wi_level | wi_gem_groups | lvl_check | party_export | wi_party | banner_facts
+-- Commands: wi_links | wi_sockets | wi_level | wi_gem_groups | lvl_check | party_export | wi_party | banner_facts
 ------------------------------------------------------------------------------
 
 return function(handlers, shared)
@@ -81,6 +81,28 @@ function handlers.wi_links(req)
   table.sort(nodes, function(a, b) return a.id < b.id end)
   return { nodes = nodes, level = bm.characterLevel, gems = gemList(bm), items = itemList(bm),
            class = bm.spec.curClassName, ascendancy = bm.spec.curAscendClassName }
+end
+
+-- The passive tree's jewel sockets in the session's build, with the jewel in each (its text as
+-- PoB writes it). `fits`: PoB lets the jewel of `text` into the socket.
+function handlers.wi_sockets(req)
+  local bm = session(req).bm
+  local tab, jewel, out = bm.itemsTab, nil, {}
+  if req.text then
+    jewel = new("Item"):Item(req.text)
+    if not jewel or not jewel.base then error("PoB could not read this item text", 0) end
+  end
+  for id, node in pairs(bm.spec.nodes) do
+    local slot = type(node) == "table" and node.type == "Socket" and tab.slots["Jewel " .. tostring(id)]
+    if slot then
+      local item = tab.items[bm.spec.jewels[id] or 0]
+      out[#out + 1] = { node = id, slot = slot.slotName, allocated = node.alloc and true or false,
+                        item = item and item.name or nil, text = item and item:BuildRaw() or nil,
+                        fits = not jewel or (tab:IsItemValidForSlot(jewel, slot.slotName) and true or false) }
+    end
+  end
+  table.sort(out, function(a, b) return a.node < b.node end)
+  return { sockets = out, jewel = jewel and { name = jewel.name, type = jewel.type } or nil }
 end
 
 -- PoB's gem group limit for the session's build: how many groups PoB counts against it,

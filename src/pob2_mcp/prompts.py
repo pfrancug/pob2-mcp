@@ -77,8 +77,9 @@ Read: get_build, get_stats, get_item, explain_stat (why a number), list_builds, 
 list_sets (trees, item, skill and config sets), list_config, get_notes.
 Judge: analyze_build (all in one), build_warnings, audit_config, evaluate_scenarios
 (mapping to uber boss), compare_builds, diff_builds, compare_sets.
-Try on a hidden copy: compare_options (a few alternatives), evaluate_many (many trials).
-Rank what to add: stat_sensitivity, rank_passives, rank_supports, rank_anoints, rank_runes, rank_spirit.
+Try on a hidden copy: compare_options (a few), evaluate_many (many).
+Rank what to add: stat_sensitivity, rank_passives, rank_supports, rank_anoints, rank_runes, rank_spirit,
+rank_jewel_sockets.
 Rank what is there: rank_allocated (passives), rank_items, rank_item_mods, compare_power.
 Look up: find_gems, find_passives, find_uniques, find_mods, find_bases, find_spectres,
 find_boss_skills, find_crafting, gem_info, skill_options, passive_path, find_routes.

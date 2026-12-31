@@ -448,3 +448,33 @@ def test_the_order_of_passives_is_no_difference(minimal_xml):
         for node in nodes:
             build.allocate(node)
     assert one.tree.nodes() != two.tree.nodes() and fingerprint(one) == fingerprint(two)
+
+
+def test_the_key_is_made_once_and_sent_only_first(baseline_xml, monkeypatch):
+    from pob2_mcp import live
+    sent = []
+    with FakePoB(baseline_xml) as fake:
+        real = fake._handle
+        monkeypatch.setattr(fake, "_handle", lambda request: sent.append(request.get("key")) or real(request))
+        for _ in range(2):
+            with _bridge(fake) as bridge:
+                bridge.info()
+    key = live.KEY_FILE.read_text(encoding="ascii")
+    assert len(key) == 64 and sent == [key, None, key, None]
+
+
+def test_a_damaged_key_file_is_replaced():
+    from pob2_mcp import live
+    live.KEY_FILE.parent.mkdir(parents=True)
+    live.KEY_FILE.write_bytes(b"\xff\xfe broken")
+    key = live.bridge_key()
+    assert len(key) == 64 and live.bridge_key() == key
+    assert [p.name for p in live.KEY_FILE.parent.iterdir()] == ["bridge-key"]
+
+
+def test_a_key_that_cannot_be_written_is_a_plain_error(baseline_xml, monkeypatch, tmp_path):
+    from pob2_mcp import live
+    (tmp_path / "file").write_text("x")
+    monkeypatch.setattr(live, "KEY_FILE", tmp_path / "file" / "bridge-key")
+    with FakePoB(baseline_xml) as fake, pytest.raises(live.LiveError, match="key for the connection"):
+        _bridge(fake).ping()

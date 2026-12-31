@@ -7,7 +7,7 @@
 -- Loaded by bridge.lua, which passes its handler table in:
 --   dofile(".../lua/lookup.lua")(handlers, shared)
 -- Commands: look_gems | look_gem | look_uniques | look_bases | look_mods | look_passives | look_taken | look_unread |
---           look_path | look_route | look_anoints | look_spares | look_crafts | look_spectres | look_spectre | look_config | look_quests | look_runes | look_weapon_set | look_warnings | look_breakdown | set_list | set_switch | code_encode | code_decode | code_site | and tabs.lua
+--           look_path | look_route | look_anoints | look_spares | look_crafts | look_spectres | look_spectre | look_config | look_quests | look_runes | look_weapon_set | look_warnings | look_breakdown | set_list | set_switch | code_encode | code_decode | code_site | and tabs.lua, sources.lua
 ------------------------------------------------------------------------------
 
 return function(handlers, shared)
@@ -2070,5 +2070,7 @@ end
 local here = debug.getinfo(1, "S").source:match("^@(.*[/\\])") or ""
 dofile(here .. "tabs.lua")(handlers, shared,
   { lower = lower, plain = plain, matches = matches, page = page, sortedKeys = sortedKeys })
+-- Which of the Configuration tab's claims something in the build can cause (look_sources).
+dofile(here .. "sources.lua")(handlers, shared, { plain = plain, statLines = statLines, configOptions = configOptions })
 
 end
