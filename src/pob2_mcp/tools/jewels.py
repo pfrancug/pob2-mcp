@@ -1,7 +1,8 @@
 """``rank_jewel_sockets``: where on the passive tree a jewel is worth most.
 
-Each socket is tried in a what-if session of its own, with PoB's full calculation after every
-step, because a jewel with a radius changes the passives around its socket.
+PoB calculates each socket in a document of its own that has the jewels in their new places. Moving
+them one by one in a session would be wrong: PoB refunds the passives a jewel holds without a
+connection to the tree (From Nothing) as soon as it leaves its socket, and they do not come back.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ import time
 from typing import Any, Dict, List, Mapping, Optional
 
 from .. import legality
+from ..api import Build
 from ..objective import Objective
 from ..pob_calc import PoBCalcError
 from . import common
@@ -81,8 +83,8 @@ def rank_jewel_sockets(jewel: str, metric: str = "CombinedDPS", max_path_cost: i
         keys = objective.keys(fields or common.HEADLINE)
         xml = common._open_xml()
 
-        def session() -> Any:
-            wi = common.WhatIf(xml, fields=keys, config=config)
+        def session(document: str = xml) -> Any:
+            wi = common.WhatIf(document, fields=keys, config=config)
             wi.full_dps = objective.full_dps
             return wi
 
@@ -120,20 +122,18 @@ def rank_jewel_sockets(jewel: str, metric: str = "CombinedDPS", max_path_cost: i
                 waiting.append(place["slot"])
                 continue
             try:
-                with session() as wi:
-                    if path:
-                        row.update(points=len(path), allocate=path,
-                                   path_alone=_report(objective, wi.apply({"add": path}), base))
-                    if worn:  # out of the old socket first: some jewels may be worn only once
-                        stats = wi.apply({"remove_item": worn["slot"]})
-                    other = place.get("text")
-                    stats = wi.apply({"item": {"slot": place["slot"], "text": text}})
-                    if other and worn and _fits(wi, worn["node"], other):
-                        row["swaps_with"] = place["item"]
-                        stats = wi.apply({"item": {"slot": worn["slot"], "text": other}})
-                    elif other:
-                        row["replaces"] = place["item"]
-                    row.update(_report(objective, stats, base))
+                other, start, back = place.get("text"), xml, False
+                if path or (other and worn):
+                    with session() as wi:
+                        if path:
+                            row.update(points=len(path), allocate=path,
+                                       path_alone=_report(objective, wi.apply({"add": path}), base))
+                            start = wi.export()
+                        back = bool(other and worn and _fits(wi, worn["node"], other))
+                if other:
+                    row["swaps_with" if back else "replaces"] = place["item"]
+                with session(_moved(start, place["slot"], text, worn["slot"] if worn else "", back)) as wi:
+                    row.update(_report(objective, wi.base, base))
                     problems = checker.problems(wi.flags)
                     if problems:
                         row["pob_warnings"] = problems
@@ -158,6 +158,23 @@ def rank_jewel_sockets(jewel: str, metric: str = "CombinedDPS", max_path_cost: i
             out["not_measured"] = {"slots": waiting, "why": "time ran out; a lower max_path_cost tries fewer sockets"}
         return out
     return common._safe(run, expected_build=expected_build, build=build)
+
+
+def _moved(xml: str, slot: str, text: str, old: str, swap: bool) -> str:
+    """The build with the jewel in `slot`: the one worn in `old`, else a new one from `text`. With
+    `swap` the jewel that was there goes to `old`."""
+    build = Build.loads(xml)
+    items = build.items
+    if not old:
+        items.add_item(text, slot=slot)
+        return build.to_xml()
+    jewel, other = items.get_item(old), items.get_item(slot)
+    items.assign(slot, jewel)
+    if swap:
+        items.assign(old, other)
+    else:
+        items.remove_item(old)  # the jewel itself stays: its new socket uses it
+    return build.to_xml()
 
 
 def _fits(wi: Any, node: int, text: str) -> bool:
