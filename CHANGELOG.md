@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-31
+
 ### Added
 
 - `edit_build`, `compare_changes` and `compare_options` say what a change breaks (`new_problems`): supports that do nothing, skills PoB switches off (such as a weapon that does not fit), unmet requirements, negative Spirit, resistances below their cap. Needs a PoB restart (bridge 1.45).
@@ -320,7 +322,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Version guard and automatic re-injection after a Path of Building update.
 - Release workflow building a standalone Windows executable.
 
-[Unreleased]: https://github.com/pfrancug/pob2-mcp/compare/v0.13.1...HEAD
+[Unreleased]: https://github.com/pfrancug/pob2-mcp/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/pfrancug/pob2-mcp/compare/v0.13.1...v0.14.0
 [0.13.1]: https://github.com/pfrancug/pob2-mcp/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/pfrancug/pob2-mcp/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/pfrancug/pob2-mcp/compare/v0.11.1...v0.12.0
