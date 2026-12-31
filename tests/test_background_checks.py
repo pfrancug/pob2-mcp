@@ -39,7 +39,7 @@ def pob(hidden_pob):
             {"var": var, "type": "list", "label": var, "options": [
                 {"value": v, "label": v} for v in ("None", "Boss", "Pinnacle", "Uber")]}
             for var in params.get("vars") or []]},
-        "calc": {"output": STATS},
+        "calc": {"output": {**STATS, "FireMaximumHitTaken": 900.0, "ChaosMaximumHitTaken": None}},
         "party_export": {"sections": []},
         "look_passives": {"passives": [{"id": 7, "name": "Some Notable", "type": "Notable", "allocated": True}],
                           "total": 1},
@@ -82,6 +82,8 @@ def test_analyze_build_asks_pob_on_screen_only_for_the_copy(pob):
     answer = checks.analyze_build(top=1, config={"enemyIsBoss": "Boss"}, expected_build="Open")
     assert "error" not in answer and "could_not_answer" not in answer
     assert answer["weakest_items"] and answer["wasted_passives"] and set(answer["scenarios"]) == set(checks.SCENARIOS)
+    assert answer["weakest_damage_type"] == {
+        "weakest": ["Fire"], "largest_hit_survived": {"Fire": 900.0, "Chaos": None}}  # null: no limit
     assert pob.on_screen == SNAPSHOT
     assert pob.in_hidden.count("worker_load") == 1
     assert {"look_warnings", "look_passives", "wi_eval", "wi_check", "party_export"} <= set(pob.in_hidden)
@@ -104,9 +106,10 @@ def test_the_parts_stay_on_the_build_of_the_report(pob, monkeypatch, inner, buil
     monkeypatch.setattr(rankings_tools, "rank_items", part({"results": []}))
     monkeypatch.setattr(rankings_tools, "rank_allocated", part({"results": []}))
     monkeypatch.setattr(checks, "evaluate_scenarios", part({"scenarios": {}}))
+    monkeypatch.setattr(checks, "_advice_hits", lambda config: part({"weakest": ["Fire"]})())
     answer = checks.analyze_build(build=build)
     assert "could_not_answer" not in answer
-    assert seen == [("hidden", build or "Open")] * 5
+    assert seen == [("hidden", build or "Open")] * 6
     assert pob.in_hidden.count("worker_load") == 1 and "look_x" not in pob.on_screen
 
 

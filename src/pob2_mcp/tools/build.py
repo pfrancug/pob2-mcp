@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from contextlib import nullcontext
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from .. import background, importer, live_edit, live_gems, undo
 from ..api import Build
@@ -240,7 +240,8 @@ def edit_build(changes: List[Dict[str, Any]], save: bool = False, expected_build
     Groups and indexes are 1-based (see get_build). save=true also writes the file.
     The open build must have a file: save a new one first with save_build_as.
     expected_build: name or path of the build that must be open; refuses if another one is.
-    The answer's `build` names the build that was changed.
+    The answer's `build` names the build that was changed. `new_problems` is what the edit broke
+    (as compare_changes): tell the user, and offer undo_edit.
     build: a path in PoB's build folder to work on instead of the open build (it is not opened on screen).
     Its file is written at once, with a backup and an undo step; refused while it is open in PoB.
     """
@@ -257,12 +258,17 @@ def _edit_saved(changes: List[Dict[str, Any]], build: str, expected_build: str =
     applied: List[Any] = []
 
     def change(session: LiveSession, document: str) -> Any:
-        before = common._calc(session.read_xml())["stats"]
+        before = common._checked(session.read_xml())
         edited = Build.loads(document)
         applied.extend(changes_tools._apply_changes(edited, changes, session.bridge))
-        return edited, {"applied": applied, "notes": []}, lambda: {
-            "stats": common._delta(before, common._calc(session.read_xml())["stats"])}
+        return edited, {"applied": applied, "notes": []}, lambda: _edit_result(before, session)
     return changes_tools.edit_saved(build, applied, change, expected_build, check)
+
+
+def _edit_result(before: Tuple[Dict[str, Any], Dict[str, Any]], session: LiveSession) -> Dict[str, Any]:
+    """PoB's numbers before and after an edit, and what the edit broke."""
+    stats, now = common._checked(session.read_xml())
+    return {"stats": common._delta(before[0], stats), "new_problems": common._new_problems(before[1], now)}
 
 
 def _edit_live(changes: List[Dict[str, Any]], save: bool = False, expected_build: str = "") -> Dict[str, Any]:
@@ -270,7 +276,7 @@ def _edit_live(changes: List[Dict[str, Any]], save: bool = False, expected_build
     common._guard()
     with LiveSession(expect=expected_build) as session:
         original = session.read_xml()
-        before = common._calc(original)["stats"]
+        before = common._checked(original)
         build = Build.loads(original)
         applied = changes_tools._apply_changes(build, changes, session.bridge)
         info = session.info()
@@ -280,7 +286,7 @@ def _edit_live(changes: List[Dict[str, Any]], save: bool = False, expected_build
             _rollback(session, original, info)
             raise
         snapshot = undo.push(original, file=info.file, name=info.name, changes=applied)
-        stats = common._after(lambda: {"stats": common._delta(before, common._calc(session.read_xml())["stats"])})
+        stats = common._after(lambda: _edit_result(before, session))
     return {"build": info.name, "applied": applied, "saved": bool(pushed.saved), "notes": pushed.notes,
             "undo": f"undo_edit restores the build as it was (step {snapshot})", **stats}
 

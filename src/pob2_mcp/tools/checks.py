@@ -323,6 +323,23 @@ def _advice_gaps(out: Dict[str, Any]) -> List[Dict[str, Any]]:
     return gaps
 
 
+#: the damage types PoB gives a largest survivable hit for
+_HIT_TYPES = ("Physical", "Fire", "Cold", "Lightning", "Chaos")
+
+
+def _advice_hits(config: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """PoB's largest survivable hit per damage type, and the type with the smallest one."""
+    xml = common._open_xml()
+    if config:
+        xml = _with_config(xml, evaluate_tools._config_settings(config))
+    output = calculate(xml, groups=False).output
+    hits = {kind: output[f"{kind}MaximumHitTaken"] for kind in _HIT_TYPES if f"{kind}MaximumHitTaken" in output}
+    if not hits:
+        return {"error": "PoB gives no largest survivable hit for this build"}
+    smallest = min(hits.values())
+    return {"weakest": [kind for kind, hit in hits.items() if hit == smallest], "largest_hit_survived": hits}
+
+
 def _advice_goals(metric: str) -> Dict[str, float]:
     """What 'weakest' means in the advisor: damage and survivability weigh the same."""
     return {metric: 1.0, "TotalEHP": 1.0} if metric != "TotalEHP" else {"TotalEHP": 1.0}
@@ -435,6 +452,8 @@ def analyze_build(metric: str = "CombinedDPS", top: int = 3, config: Optional[Di
     * `warnings`: PoB's red-badge lines and what is below its cap or over-reserved.
     * `gaps`: each problem with what closes it (the smallest modifier an item or rune must
       add, and the best unallocated passive path), each with `why`.
+    * `weakest_damage_type`: PoB's largest hit the build survives per damage type
+      (`largest_hit_survived`; null: no limit) and the type with the smallest (`weakest`).
     * `weakest_items`: the `top` equipped items worth least, each re-checked with PoB's full
       calculation, with `why` (what the build loses without it) and `not_counted` (its lines
       PoB cannot read).
@@ -497,6 +516,7 @@ def analyze_build(metric: str = "CombinedDPS", top: int = 3, config: Optional[Di
 
         part("warnings", lambda: build_warnings(config=config), warned)
         part("gaps", lambda: solve_tools.fix_gaps(config=config), lambda r: {"gaps": _advice_gaps(r)})
+        part("weakest_damage_type", lambda: _advice_hits(config), lambda r: {"weakest_damage_type": r})
         part("weakest_items", lambda: _advice_items(top, metric, config), ranked("items", "weakest_items", "weakest"))
         part("wasted_passives", lambda: _advice_passives(top, metric, config),
              ranked("passives", "wasted_passives", "least_valuable"))

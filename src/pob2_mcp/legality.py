@@ -133,4 +133,45 @@ class Checker:
         return [line for line in self._new(flags) if self._allowed(line)] if self.available else []
 
 
-__all__ = ["Checker", "family_line", "granted_group_line", "lines", "share_family"]
+def _added(before: Iterable[Mapping[str, Any]], after: Iterable[Mapping[str, Any]],
+           keys: Sequence[str]) -> List[Mapping[str, Any]]:
+    """The entries of `after` that `before` does not have, compared by `keys` and how often they
+    occur: group numbers move when a group is removed, so they only decide which one to name."""
+    left = [dict(entry) for entry in before]
+
+    def same(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
+        return (all(a.get(k) == b.get(k) for k in keys)
+                and len(a.get("supports") or []) <= len(b.get("supports") or []))
+
+    new = []
+    for entry in sorted(after, key=lambda e: not any(same(e, b) and e.get("group") == b.get("group") for b in left)):
+        match = next((b for b in left if same(entry, b) and entry.get("group") == b.get("group")), None)
+        match = match or next((b for b in left if same(entry, b)), None)
+        if match is None:
+            new.append(entry)
+        else:
+            left.remove(match)
+    return sorted(new, key=lambda e: e.get("group") or 0)
+
+
+def new_problems(before: Optional[Mapping[str, Any]], after: Optional[Mapping[str, Any]],
+                 idle_reasons: Mapping[str, str]) -> List[str]:
+    """What an edit broke, in plain words: PoB's warnings that are new or worse, supports that
+    now do nothing and skills PoB now switches off. `before` and `after` are the ``flags`` of a
+    calculation; `idle_reasons` says in words why PoB counts nothing for a gem."""
+    checker = Checker({k: v for k, v in before.items() if k != "same_family"} if before else before)
+    if not checker.available:
+        return []
+    now = after or {}
+    out = checker.problems({k: v for k, v in now.items() if k != "same_family"})
+    out += [family_line(f) for f in _added(before.get("same_family") or [], now.get("same_family") or [], ("family",))]
+    idle = [[g for g in flags.get("idle_gems") or [] if g.get("reason") in ("cannot_apply", "unsupported")]
+            for flags in (before, now)]
+    out += [f"{g['gem']} in group {g['group']} does nothing: {idle_reasons[g['reason']]}"
+            for g in _added(*idle, ("gem", "reason"))]
+    out += [f"PoB switched {s['skill']} (group {s['group']}) off: {s['reason']}"
+            for s in _added(before.get("skills_off") or [], now.get("skills_off") or [], ("skill", "reason"))]
+    return list(dict.fromkeys(out))  # one gem can have several skills of one name
+
+
+__all__ = ["Checker", "family_line", "granted_group_line", "lines", "new_problems", "share_family"]

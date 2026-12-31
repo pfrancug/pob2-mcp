@@ -5,11 +5,11 @@ from __future__ import annotations
 
 import difflib
 import math
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from mcp.server.mcpserver import MCPServer
 
-from .. import background, banners, control, diagnostics, item_labels, prompts
+from .. import background, banners, control, diagnostics, item_labels, legality, prompts
 from ..exceptions import PoB2Error
 from ..live import Bridge as LiveBridge
 from ..live import BridgeCommandError, LiveError, NoBuildOpenError, expecting
@@ -265,6 +265,23 @@ def _unread_lines(text: str) -> Dict[str, Any]:
     """`not_read_by_pob` for one item text; empty when PoB reads every line."""
     with Bridge() as bridge:
         return item_labels.unread(bridge, [text])[0]
+
+
+def _checked(xml: str, fields: Optional[List[str]] = None) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """PoB's stats for a build, and what _new_problems needs to compare it with another one."""
+    result = calculate(xml, groups=False, flags=True)
+    missing = {kind: result.output.get(f"Missing{kind}Resist") for kind in ("Fire", "Cold", "Lightning", "Chaos")}
+    return _pick(result.output, fields), {"flags": result.flags, "missing": missing, "output": result.output}
+
+
+def _new_problems(before: Dict[str, Any], after: Dict[str, Any]) -> List[str]:
+    """What a change broke, from PoB's answers before and after it (see _checked)."""
+    out = legality.new_problems(before["flags"], after["flags"], IDLE_REASONS)
+    for kind, missing in after["missing"].items():
+        if missing and before["missing"][kind] == 0:
+            out.append(f"{kind} resistance falls below its cap: {after['output'].get(kind + 'Resist'):g}%, "
+                       f"{missing:g}% short")
+    return out
 
 
 def _delta(before: Dict[str, Any], after: Dict[str, Any], fields: Optional[List[str]] = None,

@@ -663,6 +663,33 @@ def test_solve_for_trusts_the_full_calculation_when_they_disagree(monkeypatch):
     assert out["verified"]["matches"] is False and "trust the full numbers" in out["verified"]["note"]
 
 
+def test_stat_sensitivity_ranks_each_metric_on_its_own(monkeypatch):
+    def fast(trial):
+        line = (trial.get("mods") or [""])[0]
+        return {"CombinedDPS": 100 + 20 * ("Damage" in line) + 5 * ("Speed" in line), "TotalDPS": 700,
+                "TotalEHP": 1000 + amount(trial) * ("Life" in line)}
+    seen, amount = _fake_session(monkeypatch, fast)
+    lines = ["5% increased Attack Speed", "10% increased Damage", "+100 to maximum Life", "+10 to Dexterity"]
+    out = rankings_tools.stat_sensitivity(lines=lines, verify=2)
+    assert "error" not in out, out
+    assert [r["line"] for r in out["results"]["CombinedDPS"]] == [lines[1], lines[0]]
+    life = out["results"]["TotalEHP"][0]
+    assert (life["line"], life["gain"], life["gain_percent"]) == (lines[2], 100, 10.0)
+    assert life["verified"] == {"gain": 100, "matches": True}
+    assert out["no_effect"] == [lines[3]] and out["base"] == {"CombinedDPS": 100, "TotalEHP": 1000}
+    assert "one use" in out["metric_notes"]["CombinedDPS"]
+    assert rankings_tools.stat_sensitivity(verify=0)["tried"] == len(rankings_tools.SENSITIVITY_LINES)
+    assert "no stat Lyfe" in rankings_tools.stat_sensitivity(metrics=["Lyfe"])["error"]
+
+
+def test_new_problems_name_a_resistance_that_falls_below_its_cap():
+    def checked(missing, value):
+        return {"flags": {"warnings": []}, "missing": {"Fire": missing}, "output": {"FireResist": value}}
+    said = common._new_problems(checked(0, 75), checked(12, 63))
+    assert said == ["Fire resistance falls below its cap: 63%, 12% short"]
+    assert common._new_problems(checked(5, 70), checked(12, 63)) == []
+
+
 def test_fix_gaps_reports_modifier_amounts_and_passives(monkeypatch):
     def fast(trial):
         res = 60 + amount(trial) + (10 if 7 in trial.get("add", []) else 0)
@@ -883,6 +910,7 @@ def test_analyze_build_condenses_pobs_answers_and_survives_a_failed_part(monkeyp
     monkeypatch.setattr(rankings_tools, "rank_items", fake_items)
     monkeypatch.setattr(rankings_tools, "rank_allocated", lambda **kw: {"error": "PoB is busy"})
     monkeypatch.setattr(checks_tools, "_split_party", lambda rows, top, config, change: (rows[:top], []))
+    monkeypatch.setattr(checks_tools, "_advice_hits", lambda config: {"weakest": ["Chaos"]})
     monkeypatch.setattr(checks_tools, "evaluate_scenarios", lambda scenarios=None, fields=None: {"scenarios": {
         "mapping": {"stats": {"CombinedDPS": 10, "TotalEHP": 20, "Life": 1}}}})
     out = checks_tools.analyze_build(top=1)
@@ -896,6 +924,7 @@ def test_analyze_build_condenses_pobs_answers_and_survives_a_failed_part(monkeyp
     assert calls[1][0] == ["B", "A"] and calls[0][1] == {"CombinedDPS": 1.0, "TotalEHP": 1.0}
     assert out["scenarios"] == {"mapping": {"CombinedDPS": 10, "TotalEHP": 20}}
     assert out["could_not_answer"] == {"wasted_passives": "PoB is busy"}
+    assert out["weakest_damage_type"] == {"weakest": ["Chaos"]}
     assert "error" in checks_tools.analyze_build(top=0)
 
 
@@ -918,9 +947,10 @@ def test_analyze_build_uses_config_in_every_part_and_ranks_a_support_by_ehp(monk
                         lambda rows, top, config, change: ([], [dict(rows[0], gives=["Aura: X"], change=change(rows[0]))]))
     monkeypatch.setattr(checks_tools, "evaluate_scenarios",
                         lambda scenarios=None, fields=None: seen.update(scenarios=scenarios) or {"scenarios": {}})
+    monkeypatch.setattr(checks_tools, "_advice_hits", lambda config: seen.update(hits=config) or {"weakest": ["Fire"]})
     planted = {"bannerPlanted": True}
     out = checks_tools.analyze_build(config=planted)
-    assert all(seen[k] == planted for k in ("warnings", "gaps", "items", "passives"))
+    assert all(seen[k] == planted for k in ("warnings", "gaps", "items", "passives", "hits"))
     assert seen["scenarios"]["uber"] == {"bannerPlanted": True, "enemyIsBoss": "Uber"}
     assert out["weakest_items"] == [] and "could_not_answer" not in out and "TotalEHP alone" in out["note"]
     assert out["helps_party"]["items"][0]["change"] == {"type": "remove_item", "slot": "Ring 1"}

@@ -8,7 +8,7 @@ from pathlib import Path
 
 from test_lookup_lua import _run_lua
 
-from pob2_mcp.legality import Checker, lines
+from pob2_mcp.legality import Checker, lines, new_problems
 
 CHECKS = Path(__file__).resolve().parents[1] / "lua" / "checks.lua"
 GROUPS = "You have too many gem groups allocated. Max allowed is 9. You have {} non-item/non-granted gem groups allocated."
@@ -49,6 +49,36 @@ def test_supports_of_one_family():
     assert lines({"warnings": ["x"], "same_family": [entry]})[0] == "x"
 
 
+WHY = {"cannot_apply": "it does not apply", "unsupported": "PoB does not know this gem"}
+
+
+def test_what_an_edit_broke():
+    weapon = "Main Hand weapon is not usable with this skill"
+    off = {"group": 1, "skill": "Lightning Arrow", "reason": weapon}
+    now = {"warnings": ["Your unreserved Spirit is negative"], "skills_off": [off, off],
+           "idle_gems": [{"group": 2, "gem": "Rage", "reason": "cannot_apply"},
+                         {"group": 2, "gem": "Rapid I", "reason": "superseded"}],
+           "same_family": [{"group": 2, "family": "Rapid", "supports": ["Rapid I", "Rapid II"]}]}
+    said = new_problems({"warnings": []}, now, WHY)
+    assert len(said) == 4 and said[0] == "Your unreserved Spirit is negative" and "Rapid I and Rapid II" in said[1]
+    assert said[2] == "Rage in group 2 does nothing: it does not apply"
+    assert said[3] == f"PoB switched Lightning Arrow (group 1) off: {weapon}"
+    assert new_problems(now, now, WHY) == [] and new_problems(now, {"warnings": []}, WHY) == []
+    assert new_problems(None, now, WHY) == []
+    assert "could not check" in new_problems({"warnings": []}, {"error": "x"}, WHY)[0]
+
+
+def test_old_problems_that_only_moved_to_another_group_are_not_new():
+    def flags(group, supports=("Rapid I", "Rapid II")):
+        return {"idle_gems": [{"group": group, "gem": "Rage", "reason": "cannot_apply"}],
+                "same_family": [{"group": group, "family": "Rapid", "supports": list(supports)}]}
+    assert new_problems(flags(3), flags(2), WHY) == []
+    assert new_problems(flags(3, ("Rapid I", "Rapid II", "Rapid III")), flags(3), WHY) == []
+    both = {key: flags(1)[key] + flags(3)[key] for key in flags(1)}
+    said = new_problems(flags(3), both, WHY)  # the one in group 3 was there before
+    assert len(said) == 2 and all("group 1" in line for line in said)
+
+
 def test_an_older_bridge_checks_nothing_and_says_so():
     checker = Checker(None)
     assert not checker.available and checker.problems(None) == []
@@ -76,3 +106,18 @@ def test_lua_flags_a_hidden_build():
       return '["' .. f.warnings[1] .. '", ' .. s.group .. ', "' .. s.label .. '", "' .. table.concat(s.supports, "+") .. '"]'
     """))
     assert out == ["You have too many passive points allocated", 1, "Bow", "Rapid I+Rapid II"]
+
+
+def test_lua_names_the_skills_pob_switched_off():
+    path = json.dumps(str(CHECKS).replace("\\", "/"))
+    out = json.loads(_run_lua("local shared = {}\ndofile(" + path + """)({}, shared)
+      local function skill(name, reason)
+        return { disableReason = reason, activeEffect = { grantedEffect = { name = name } } }
+      end
+      local off = shared.skillsOff({ skillsTab = { socketGroupList = {
+        { displaySkillList = { skill("Spark"), skill("Bow Shot", "^1No usable weapon equipped") } },
+        { enabled = false, displaySkillList = { skill("Slam", "No usable weapon equipped") } },
+        {} } } })
+      return '[' .. #off .. ', ' .. off[1].group .. ', "' .. off[1].skill .. '", "' .. off[1].reason .. '"]'
+    """))
+    assert out == [1, 1, "Bow Shot", "No usable weapon equipped"]

@@ -945,3 +945,99 @@ def rank_spirit(metric: str = "CombinedDPS", query: str = "", fields: Optional[L
             out["not_counted_by_pob"] = uncounted
         return out
     return common._safe(run, expected_build=expected_build, build=build)
+
+
+#: what stat_sensitivity tries: round amounts to compare stats by, not what an item can roll
+SENSITIVITY_LINES = [
+    "10% increased Damage", "10% increased Attack Damage", "10% increased Spell Damage",
+    "10% increased Projectile Damage", "10% increased Melee Damage", "10% increased Area Damage",
+    "10% increased Physical Damage", "10% increased Elemental Damage", "10% increased Fire Damage",
+    "10% increased Cold Damage", "10% increased Lightning Damage", "10% increased Chaos Damage",
+    "10% increased Damage over Time", "Minions deal 10% increased Damage",
+    "Gain 10% of Damage as Extra Fire Damage", "Gain 10% of Damage as Extra Cold Damage",
+    "Gain 10% of Damage as Extra Lightning Damage", "Gain 10% of Damage as Extra Chaos Damage",
+    "10% increased Attack Speed", "10% increased Cast Speed", "10% increased Critical Hit Chance",
+    "10% increased Critical Damage Bonus", "+100 to Accuracy Rating", "+1 to Level of all Skills",
+    "Damage Penetrates 10% Fire Resistance", "Damage Penetrates 10% Cold Resistance",
+    "Damage Penetrates 10% Lightning Resistance",
+    "+100 to maximum Life", "10% increased maximum Life", "+100 to maximum Energy Shield",
+    "10% increased maximum Energy Shield", "+100 to maximum Mana", "10% increased maximum Mana",
+    "+100 to Armour", "10% increased Armour", "+100 to Evasion Rating", "10% increased Evasion Rating",
+    "+10% to Block chance", "+10% to Fire Resistance", "+10% to Cold Resistance", "+10% to Lightning Resistance",
+    "+10% to Chaos Resistance", "+1% to all maximum Elemental Resistances", "+1% to Maximum Chaos Resistance",
+    "+10 to Strength", "+10 to Dexterity", "+10 to Intelligence",
+]
+
+
+@mcp.tool()
+def stat_sensitivity(metrics: Optional[List[str]] = None, lines: Optional[List[str]] = None,
+                     config: Optional[Dict[str, Any]] = None, limit: int = 10, verify: int = 5,
+                     expected_build: str = "", build: str = "") -> Dict[str, Any]:
+    """Which stats help this build most: a fixed list of modifiers (damage, speed, crit, life,
+    defences, resistances, attributes), each added on its own like a Custom Modifier, ranked by
+    what PoB's numbers gain. Nothing is changed or saved.
+
+    metrics: the PoB stats to rank by, one list each (default CombinedDPS and TotalEHP).
+    lines: modifier lines to try instead of the list, e.g. ["+50 to Spirit"].
+    Each row is for the amount in its line. The amounts are round numbers, not what an item can
+    roll, so say the amount with the gain. `no_effect` names lines that move none of the metrics
+    (a resistance at its cap, damage of another type); `not_read_by_pob` those PoB cannot read.
+    config / verify: as evaluate_many. For how much of a stat is needed use solve_for.
+
+    expected_build: name or path of the build that must be open; refuses if another one is.
+    build: a path in PoB's build folder to work on instead of the open build (it is not opened on screen).
+    """
+    def run() -> Dict[str, Any]:
+        wanted = list(dict.fromkeys(metrics or ["CombinedDPS", "TotalEHP"]))
+        tried = list(dict.fromkeys(line.strip() for line in lines or SENSITIVITY_LINES))
+
+        # PoB's TotalDPS tells whether CombinedDPS is damage per use (_metric_note)
+        keys = wanted + ["TotalDPS"] if "CombinedDPS" in wanted and "TotalDPS" not in wanted else wanted
+
+        def moved(stats: Dict[str, Any], base: Dict[str, Any], metric: str) -> Optional[float]:
+            now, was = stats.get(metric), base.get(metric)
+            if not all(isinstance(v, (int, float)) and math.isfinite(v) for v in (now, was)):
+                return None
+            return now - was
+
+        def score(_i: int, stats: Dict[str, Any], base: Dict[str, Any]) -> Optional[float]:
+            found = [abs(change / base[m]) if base[m] else abs(change)
+                     for m in wanted if (change := moved(stats, base, m))]
+            return max(found, default=None)
+
+        answer = evaluate_tools._evaluate([{"name": line, "mods": [line]} for line in tried], keys, config,
+                                          verify=verify, score=score, full_dps="FullDPS" in wanted)
+        base = answer["base"]
+        unknown = [m for m in wanted if m not in base]
+        if unknown:
+            raise ValueError(f"PoB has no stat {', '.join(unknown)} for this build; try CombinedDPS, TotalEHP, Life "
+                             "or EnergyShield")
+        good = [row for row in answer["rows"] if row.get("ok")]
+        ranked: Dict[str, Any] = {}
+        for metric in wanted:
+            rows = []
+            for row in good:
+                gain = moved(row["stats"], base, metric)
+                if not gain:
+                    continue
+                entry = {"line": row["name"], "gain": gain, "gain_percent": _percent(gain, base[metric])}
+                verified = row.get("verified")
+                if verified:
+                    entry["verified"] = {"gain": verified["change"].get(metric, {}).get("change", 0),
+                                         "matches": verified["matches"]} if verified.get("ok") else verified
+                rows.append(entry)
+            rows.sort(key=lambda r: r["gain"], reverse=True)
+            ranked[metric] = rows[:limit] if limit > 0 else rows
+        out: Dict[str, Any] = {"source": "Path of Building", "base": {m: base[m] for m in wanted},
+                               "tried": len(tried), "results": ranked,
+                               "no_effect": [r["name"] for r in good if not any(m in r["change"] for m in wanted)]}
+        notes = {m: note for m in wanted if (note := _metric_note(m, Objective.parse(m, None, None), base))}
+        if notes:
+            out["metric_notes"] = notes
+        failed = {r["name"]: r.get("error") for r in answer["rows"] if not r.get("ok")}
+        if failed:
+            out["not_read_by_pob"] = failed
+        if "verification" in answer:
+            out["verification"] = answer["verification"]
+        return out
+    return common._safe(run, expected_build=expected_build, build=build)

@@ -82,3 +82,14 @@ def test_custom_sections_of_one_name_all_stay(saved):
                     encoding="utf-8")
     _edit({"type": "level", "value": 80})
     assert path.read_text(encoding="utf-8").count("<Mine") == 2
+
+
+def test_an_edit_says_what_it_broke(saved):
+    saved("bow")
+    fine = _edit({"type": "config", "name": "enemyIsBoss", "value": "None"})
+    assert fine["new_problems"] == []
+    idle = _edit({"type": "add_gem", "group": 1, "name": "Feeding Frenzy I"})
+    assert any("Feeding Frenzy I in group 1 does nothing" in line for line in idle["new_problems"])
+    bare = _edit({"type": "remove_item", "slot": "Weapon 1"})
+    assert any("Lightning Arrow" in line and "weapon" in line for line in bare["new_problems"])
+    assert not any("Feeding Frenzy" in line for line in bare["new_problems"])  # broken before this edit

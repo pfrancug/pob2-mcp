@@ -138,6 +138,23 @@ function shared.idleSupports(bm)
   return out
 end
 
+-- Skills in switched-on groups that PoB switched off, with its reason, such as "Main Hand
+-- weapon is not usable with this skill" (CalcActiveSkill.lua, disableReason).
+function shared.skillsOff(bm)
+  local out = {}
+  for index, group in ipairs(bm.skillsTab and bm.skillsTab.socketGroupList or {}) do
+    if group.enabled ~= false then
+      for _, skill in ipairs(group.displaySkillList or {}) do
+        local effect = skill.activeEffect and skill.activeEffect.grantedEffect
+        if skill.disableReason and effect then
+          out[#out + 1] = { group = index, skill = effect.name, reason = plain(skill.disableReason) }
+        end
+      end
+    end
+  end
+  return out
+end
+
 -- Groups whose skill comes from an item or a passive and that PoB still counts against its
 -- gem group limit, because they hold another skill gem of the player's (SkillsTab.lua
 -- UpdateGlobalGemCountAssignments), such as banners in Enduring Legacy.

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `edit_build`, `compare_changes` and `compare_options` say what a change breaks (`new_problems`): supports that do nothing, skills PoB switches off (such as a weapon that does not fit), unmet requirements, negative Spirit, resistances below their cap. Needs a PoB restart (bridge 1.44).
+- `stat_sensitivity` ranks which stats help a build most, for damage and for survivability.
+- `analyze_build` names the damage type the build survives least (`weakest_damage_type`).
+
 ## [0.13.1] - 2026-12-25
 
 ### Fixed

@@ -175,6 +175,9 @@ Targets Path of Building for Path of Exile 2 ("Path of Building 2", 0.27+, check
     `background.run`, and Python writes the file once afterwards (backup, comparison with the bytes read, replace,
     undo step). It keeps the file's own text and takes only the sections PoB changed.
     `tests/live/background.py` (`--tools all`) compares the answers of both; run it after a change to either.
+  * `new_problems` (`edit_build`, `compare_changes`, `compare_options`): `common._checked` has PoB calculate with
+    `flags`, `legality.new_problems` compares before and after by content, as group numbers move. `calc`'s flags also
+    have `idle_gems` and `skills_off` (PoB's `disableReason`).
   * `diagnostics.py`: text notes, never numbers. `EFFECTS` is the table of what PoB does not
     count, each row with its source, checked with PoB `CHECKED_WITH`: re-check it after a PoB
     update. `notes(xml, result)` gives a tool's `not_modelled` and `damage_notes` (`get_stats`

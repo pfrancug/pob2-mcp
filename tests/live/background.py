@@ -561,6 +561,7 @@ TOOLS: Dict[str, Callable[[Context], Dict[str, Any]]] = {
     "rankings.rank_items": lambda c: {"verify": 1},
     "rankings.rank_item_mods": lambda c: {"slot": c.slot, "verify": 1},
     "rankings.rank_allocated": lambda c: {"limit": 8, "verify": 1},
+    "rankings.stat_sensitivity": lambda c: {"verify": 1},
     "rankings.rank_spirit": lambda c: {"limit": 5, "verify": 1},
     "compare.compare_changes": lambda c: {"changes": CONFIG_CHANGE},
     "compare.compare_options": lambda c: {"options": {"map": CONFIG_CHANGE,

@@ -24,6 +24,7 @@ TOOLS = {
     "rank_item_mods": {"slot": "Helmet"},
     "rank_allocated": {},
     "rank_spirit": {},
+    "stat_sensitivity": {"metrics": ["CombinedDPS"]},
 }
 
 

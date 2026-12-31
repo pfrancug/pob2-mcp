@@ -32,7 +32,7 @@
 local M = {
   host = "127.0.0.1",
   port = 49571,
-  version = "1.42",
+  version = "1.44",
   clients = {},
   enabled = true,
   projectDir = "",
@@ -697,6 +697,8 @@ function handlers.calc(req)
     countGems(bm)
     bm.calcsTab:BuildOutput()
     result.flags = M.shared.flags(bm)
+    result.flags.idle_gems = M.shared.idleSupports(bm)
+    result.flags.skills_off = M.shared.skillsOff(bm)
   end
   if bm.spec and bm.spec.CountAllocNodes then
     local used, ascUsed = bm.spec:CountAllocNodes()

@@ -19,6 +19,8 @@ def compare_changes(changes: List[Dict[str, Any]], fields: Optional[List[str]] =
 
     The build is not changed; PoB calculates a hidden copy. `not_modelled` lists what the
     change brings in or takes out (`removed`) that PoB does not count, so the difference leaves it out.
+    `new_problems` is what the change breaks (a support that does nothing, a skill the weapon
+    cannot use, unmet requirements, negative Spirit, a resistance below its cap): tell the user.
 
     expected_build: name or path of the build that must be open; refuses if another one is.
     build: a path in PoB's build folder to work on instead of the open build (it is not opened on screen).
@@ -28,9 +30,10 @@ def compare_changes(changes: List[Dict[str, Any]], fields: Optional[List[str]] =
             xml = bridge.read()
             build = Build.loads(xml)
             applied = changes_tools._apply_changes(build, changes, bridge)
-        before = common._calc(xml, fields)["stats"]
-        after = common._calc(build.to_xml(), fields)["stats"]
-        out = {"source": "Path of Building", "applied": applied, "stats": common._delta(before, after, fields)}
+        before, was = common._checked(xml, fields)
+        after, now = common._checked(build.to_xml(), fields)
+        out = {"source": "Path of Building", "applied": applied, "stats": common._delta(before, after, fields),
+               "new_problems": common._new_problems(was, now)}
         uncounted = diagnostics.change_notes(xml, build)
         if uncounted:
             out["not_modelled"] = uncounted
@@ -46,7 +49,8 @@ def compare_options(options: Dict[str, List[Dict[str, Any]]], fields: Optional[L
 
     PoB calculates each on a hidden copy of the build; nothing is changed. Returns
     the current numbers and each option's numbers and difference, best first when
-    sort_by names a stat (e.g. "CombinedDPS", "Life").
+    sort_by names a stat (e.g. "CombinedDPS", "Life"). `new_problems` is what an option breaks,
+    as in compare_changes; it does not move the option down the list.
 
     expected_build: name or path of the build that must be open; refuses if another one is.
     build: a path in PoB's build folder to work on instead of the open build (it is not opened on screen).
@@ -58,11 +62,12 @@ def compare_options(options: Dict[str, List[Dict[str, Any]]], fields: Optional[L
             for name, changes in options.items():
                 build = Build.loads(xml)
                 variants[name] = (changes_tools._apply_changes(build, changes, bridge), build.to_xml())
-        current = common._calc(xml, fields)["stats"]
+        current, was = common._checked(xml, fields)
         results = []
         for name, (applied, variant_xml) in variants.items():
-            stats = common._calc(variant_xml, fields)["stats"]
-            results.append({"option": name, "applied": applied, "stats": common._delta(current, stats, fields, keep=sort_by)})
+            stats, now = common._checked(variant_xml, fields)
+            results.append({"option": name, "applied": applied, "stats": common._delta(current, stats, fields, keep=sort_by),
+                            "new_problems": common._new_problems(was, now)})
             uncounted = diagnostics.change_notes(xml, variant_xml)
             if uncounted:
                 results[-1]["not_modelled"] = uncounted
