@@ -283,3 +283,20 @@ local out = {}
 for _, g in ipairs(gems) do out[#out + 1] = g.name .. ":" .. tostring(g.effective_level) .. ":" .. tostring(g.inactive_reason) end
 return table.concat(out, " ")""")
     assert out == "Spark:23:nil Good:nil:nil Idle:nil:cannot_apply"
+
+
+def test_the_fallback_runs_the_bridge_only_in_frames_the_patch_did_not():
+    source = BRIDGE.read_text(encoding="utf-8")
+    frame = source[source.index("_G.Pob2McpFrame = function()"):source.index("  if not M.stopped then\n    local okPoll")]
+    chunk = source[source.index("if not _G.__POB2_BRIDGE_WRAPPED"):source.index("if ConPrintf then\n  ConPrintf(\"pob2-mcp bridge")]
+    out = _run_lua("""
+      local ran, patched, trace = 0, true, function() end
+      """ + frame + """ ran = ran + 1 end
+      local main = { OnFrame = function() if patched then _G.Pob2McpFrame() end return "a", "b" end }
+      """ + chunk + """
+      main.OnFrame()
+      local with = ran
+      patched = false
+      local a, b = main.OnFrame()
+      return with .. "|" .. ran .. "|" .. a .. b""")
+    assert out == "1|2|ab"

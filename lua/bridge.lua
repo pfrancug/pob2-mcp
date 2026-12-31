@@ -32,7 +32,7 @@
 local M = {
   host = "127.0.0.1",
   port = 49571,
-  version = "1.44",
+  version = "1.45",
   clients = {},
   enabled = true,
   projectDir = "",
@@ -2101,6 +2101,7 @@ end
 -- modules, which a post-hoc wrapper does not: after a reload the wrapper was gone
 -- while the socket kept listening, so the bridge went deaf.
 _G.Pob2McpFrame = function()
+  _G.__POB2_FRAME_CALLS = (_G.__POB2_FRAME_CALLS or 0) + 1
   if not M.stopped then
     local okPoll, pollErr = pcall(M.poll, M)
     if not okPoll then
@@ -2223,16 +2224,19 @@ if not _G.__POB2_KEEPAWAKE and coroutine and coroutine.create then
   trace("keep-awake coroutine registered")
 end
 
--- Fallback for a bridge started without the frame patch: wrap once.
+-- Fallback for a bridge started without the frame patch: wrap once. When the patch inside
+-- OnFrame already ran the bridge in this frame, the wrapper does nothing: twice per frame
+-- would double the time long jobs and the pacing above take from PoB.
 if not _G.__POB2_BRIDGE_WRAPPED and type(main.OnFrame) == "function" then
   _G.__POB2_BRIDGE_WRAPPED = true
   local originalOnFrame = main.OnFrame
   main.OnFrame = function(...)
+    local calls = _G.__POB2_FRAME_CALLS
     local results = { originalOnFrame(...) }
-    pcall(_G.Pob2McpFrame)
+    if _G.__POB2_FRAME_CALLS == calls then pcall(_G.Pob2McpFrame) end
     return unpack(results)
   end
-  trace("OnFrame wrapped (fallback; frame patch not present)")
+  trace("OnFrame wrapped (runs the bridge only in frames where the frame patch did not)")
 end
 
 if ConPrintf then

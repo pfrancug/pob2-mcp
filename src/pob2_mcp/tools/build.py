@@ -217,6 +217,9 @@ def edit_build(changes: List[Dict[str, Any]], save: bool = False, expected_build
       {"type": "attributes", "nodes": {"12345": "Dexterity"}}: the attribute an
           Attribute passive gives (Strength, Dexterity or Intelligence)
       {"type": "config", "name": "enemyLevel", "value": 84}
+      {"type": "config", "name": "customMods", "value": "+50 to maximum Life"}: custom modifiers, one
+          per line, in a block of their own that the next such change replaces (null removes it);
+          the blocks the player typed stay
       {"type": "add_gem", "group": 1, "name": "Rapid Attacks I", "level": 1, "quality": 0}
       {"type": "replace_gem", "group": 1, "index": 2, "name": "...", "level": 20}
       {"type": "remove_gem", "group": 1, "index": 3}
@@ -581,10 +584,10 @@ def set_config(settings: Dict[str, Any], save: bool = False, expected_build: str
     def changes() -> List[Dict[str, Any]]:
         known = common._request("look_config", vars=list(settings), limit=200)
         options = {option["var"]: option for option in known.get("options", [])}
-        unknown = [var for var in settings if var not in options]
+        unknown = [var for var in settings if var not in options and var not in live_edit.CUSTOM_MODS]
         if unknown:
             raise ValueError(f"PoB has no config option {', '.join(unknown)}; use list_config to find the var")
-        return [{"type": "config", "name": var, "value": _config_value(options[var], value)}
+        return [{"type": "config", "name": var, "value": _config_value(options[var], value) if var in options else value}
                 for var, value in settings.items()]
     prepared = common._safe(lambda: {"changes": changes()}, build=_saved(build))
     if "error" in prepared:

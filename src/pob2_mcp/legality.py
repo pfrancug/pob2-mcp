@@ -11,6 +11,8 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
+from .pairing import pair
+
 #: lines that say something worth knowing but do not make a build impossible
 _INFO = (re.compile(r"passives available$"), re.compile(r"exceeds? in game limit$", re.I))
 #: lines `requirements=False` lets through (optimize_*'s keep_requirements)
@@ -134,18 +136,21 @@ class Checker:
 
 
 def _added(before: Iterable[Mapping[str, Any]], after: Iterable[Mapping[str, Any]],
-           keys: Sequence[str]) -> List[Mapping[str, Any]]:
+           keys: Sequence[str], was: Mapping[int, int]) -> List[Mapping[str, Any]]:
     """The entries of `after` that `before` does not have, compared by `keys` and how often they
-    occur: group numbers move when a group is removed, so they only decide which one to name."""
+    occur. The group only decides which one to name; `was` gives the number it had before."""
     left = [dict(entry) for entry in before]
 
     def same(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
         return (all(a.get(k) == b.get(k) for k in keys)
                 and len(a.get("supports") or []) <= len(b.get("supports") or []))
 
+    def there(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
+        return same(a, b) and (was.get(a.get("group")) if was else a.get("group")) == b.get("group")
+
     new = []
-    for entry in sorted(after, key=lambda e: not any(same(e, b) and e.get("group") == b.get("group") for b in left)):
-        match = next((b for b in left if same(entry, b) and entry.get("group") == b.get("group")), None)
+    for entry in sorted(after, key=lambda e: not any(there(e, b) for b in left)):
+        match = next((b for b in left if there(entry, b)), None)
         match = match or next((b for b in left if same(entry, b)), None)
         if match is None:
             new.append(entry)
@@ -154,23 +159,41 @@ def _added(before: Iterable[Mapping[str, Any]], after: Iterable[Mapping[str, Any
     return sorted(new, key=lambda e: e.get("group") or 0)
 
 
+def _old_numbers(before: Mapping[str, Any], after: Mapping[str, Any]) -> Dict[int, int]:
+    """The number each skill group had before a change, by its number after it: PoB drops the groups
+    of an item that is gone, and those behind them move up. Empty when the bridge does not list them."""
+    old, new = before.get("groups") or [], after.get("groups") or []
+    pairs = pair(old, new, loosely=lambda name: "|".join(str(name).split("|")[:4]))  # with its first gem
+    return {j + 1: i + 1 for i, j in pairs if i is not None and j is not None}
+
+
 def new_problems(before: Optional[Mapping[str, Any]], after: Optional[Mapping[str, Any]],
-                 idle_reasons: Mapping[str, str]) -> List[str]:
+                 idle_reasons: Mapping[str, str], tried: bool = False) -> List[str]:
     """What an edit broke, in plain words: PoB's warnings that are new or worse, supports that
     now do nothing and skills PoB now switches off. `before` and `after` are the ``flags`` of a
-    calculation; `idle_reasons` says in words why PoB counts nothing for a gem."""
+    calculation; `idle_reasons` says in words why PoB counts nothing for a gem. Groups have the
+    numbers they have after the edit; when the change was only `tried`, those of the build as it is."""
     checker = Checker({k: v for k, v in before.items() if k != "same_family"} if before else before)
     if not checker.available:
         return []
     now = after or {}
+    was = _old_numbers(before, now)
+
+    def shown(entries: Iterable[Mapping[str, Any]]) -> List[Dict[str, Any]]:
+        if not (tried and was):
+            return [dict(e) for e in entries]
+        return [{**e, "group": was.get(e["group"], f"{e['group']} (new)")} for e in entries]
+
     out = checker.problems({k: v for k, v in now.items() if k != "same_family"})
-    out += [family_line(f) for f in _added(before.get("same_family") or [], now.get("same_family") or [], ("family",))]
+    out += [family_line(f) for f in shown(_added(before.get("same_family") or [], now.get("same_family") or [],
+                                                 ("family",), was))]
     idle = [[g for g in flags.get("idle_gems") or [] if g.get("reason") in ("cannot_apply", "unsupported")]
             for flags in (before, now)]
     out += [f"{g['gem']} in group {g['group']} does nothing: {idle_reasons[g['reason']]}"
-            for g in _added(*idle, ("gem", "reason"))]
+            for g in shown(_added(*idle, ("gem", "reason"), was))]
     out += [f"PoB switched {s['skill']} (group {s['group']}) off: {s['reason']}"
-            for s in _added(before.get("skills_off") or [], now.get("skills_off") or [], ("skill", "reason"))]
+            for s in shown(_added(before.get("skills_off") or [], now.get("skills_off") or [],
+                                  ("skill", "reason"), was))]
     return list(dict.fromkeys(out))  # one gem can have several skills of one name
 
 

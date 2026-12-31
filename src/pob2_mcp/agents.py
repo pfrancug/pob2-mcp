@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -98,6 +99,11 @@ class LinkServer:
 # ---------------------------------------------------------------------------
 
 
+def _quoted(text: Any) -> str:
+    """Text as a PowerShell string: a quote in it (PowerShell also takes the curly ones) is doubled."""
+    return "'" + re.sub("(['\u2018\u2019\u201a\u201b])", r"\1\1", str(text)) + "'"
+
+
 def create_desktop_shortcut() -> Dict[str, Any]:
     """A "pob2-mcp" shortcut on the desktop that opens the pob2-mcp window (no console)."""
     command = self_command("app")
@@ -105,9 +111,9 @@ def create_desktop_shortcut() -> Dict[str, Any]:
     script = (
         "$s = (New-Object -ComObject WScript.Shell).CreateShortcut("
         "[Environment]::GetFolderPath('Desktop') + '\\pob2-mcp.lnk');"
-        f"$s.TargetPath = '{target}';"
-        f"$s.Arguments = '{arguments}';"
-        f"$s.WorkingDirectory = '{ROOT}';"
+        f"$s.TargetPath = {_quoted(target)};"
+        f"$s.Arguments = {_quoted(arguments)};"
+        f"$s.WorkingDirectory = {_quoted(ROOT)};"
         "$s.Description = 'pob2-mcp: Path of Building for AI agents';"
         "$s.Save()"
     )

@@ -6,7 +6,9 @@ from pathlib import Path
 import pytest
 
 from pob2_mcp import background, control, engine, live, undo
+from pob2_mcp.api import Build
 from pob2_mcp.tools import build as build_tools
+from pob2_mcp.tools import compare as compare_tools
 
 BUILDS = Path(__file__).resolve().parent / "live" / "builds"
 Worker = engine.Worker
@@ -90,6 +92,39 @@ def test_an_edit_says_what_it_broke(saved):
     assert fine["new_problems"] == []
     idle = _edit({"type": "add_gem", "group": 1, "name": "Feeding Frenzy I"})
     assert any("Feeding Frenzy I in group 1 does nothing" in line for line in idle["new_problems"])
-    bare = _edit({"type": "remove_item", "slot": "Weapon 1"})
+    change = {"type": "remove_item", "slot": "Weapon 1"}
+    tried = compare_tools.compare_changes([change], build="S")["new_problems"]
+    arrow = next(i for i, gems in enumerate(_groups()[0], 1) if "Lightning Arrow" in gems)
+    assert any(f"Lightning Arrow (group {arrow})" in line for line in tried)  # the bow's own group goes, others move up
+    bare = _edit(change)
+    arrow = next(i for i, gems in enumerate(_groups()[0], 1) if "Lightning Arrow" in gems)
+    assert any(f"Lightning Arrow (group {arrow})" in line for line in bare["new_problems"])
     assert any("Lightning Arrow" in line and "weapon" in line for line in bare["new_problems"])
     assert not any("Feeding Frenzy" in line for line in bare["new_problems"])  # broken before this edit
+
+
+def test_custom_modifiers_count_and_unknown_options_are_refused(saved):
+    saved("bow")
+    mods = {"type": "config", "name": "customMods", "value": "+100 to maximum Life"}
+    assert compare_tools.compare_changes([mods], build="S")["stats"]["Life"]["change"] > 0
+    assert _edit(mods)["stats"]["Life"]["change"] > 0
+    assert _edit({**mods, "value": None})["stats"]["Life"]["change"] < 0
+    for tool in (compare_tools.compare_changes, build_tools.edit_build):
+        assert "no config option nonsense" in tool([{"type": "config", "name": "nonsense", "value": 1}], build="S")["error"]
+    assert 'needs "name"' in build_tools.edit_build([{"type": "add_gem", "group": 1}], build="S")["error"]
+
+
+def test_another_item_set_keeps_its_item(saved):
+    path = saved("bow")
+    build = Build.loads(path.read_text(encoding="utf-8"))
+    text = path.read_text(encoding="utf-8")
+    start = text.index("<ItemSet")
+    end = text.index("</ItemSet>") + len("</ItemSet>")
+    path.write_text(text[:end] + text[start:end].replace('id="1"', 'id="2"', 1) + text[end:], encoding="utf-8")
+    old = build.items.get_item("Helmet").name
+    _edit({"type": "item", "slot": "Helmet", "text": "Rarity: RARE\nNew Crown\nIron Helm\nImplicits: 0\n+50 to maximum Life"})
+    _edit({"type": "remove_item", "slot": "Boots"})
+    now = Build.loads(path.read_text(encoding="utf-8")).items
+    assert now.get_item("Helmet").name == "New Crown" and now.get_item("Boots") is None
+    other = now.slots("2")
+    assert now.get_item_by_id(other["Helmet"]).name == old and now.get_item_by_id(other["Boots"]) is not None

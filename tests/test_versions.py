@@ -278,6 +278,17 @@ def test_number_changes_ignore_noise_and_keep_no_limit():
                   "Max": {"old": float("inf"), "new": 5.0}}}
 
 
+def test_a_skill_is_compared_with_itself_when_groups_come_and_go():
+    def skills(*rows):
+        return {"stats": {}, "skills": [{"group": i, "skill": n, "stats": {"TotalDPS": d}} for i, (n, d) in enumerate(rows, 1)]}
+    old = skills(("Bolt", 10.0), ("Arc", 20.0), ("Spark", 30.0))
+    new = skills(("Mace Strike", 5.0), ("Bolt", 10.0), ("Arc", 25.0), ("Spark", 30.0))
+    said = pob_versions.number_changes(old, new)
+    assert said["skills_added"] == [{"group": 1, "skill": "Mace Strike"}] and len(said["skills"]) == 1
+    assert said["skills"][0]["skill"] == "Arc" and said["skills"][0]["group"] == 2
+    assert pob_versions.number_changes(new, old)["skills_gone"] == [{"group": 1, "skill": "Mace Strike"}]
+
+
 def test_a_stat_that_was_zero_and_is_now_left_out_is_no_change():
     old = {"stats": {"ManaCost": 0.0, "Life": 5.0}, "skills": []}
     new = {"stats": {"Life": 5.0, "LifeCost": 0.0}, "skills": []}

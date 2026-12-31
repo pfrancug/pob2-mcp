@@ -95,6 +95,8 @@ Targets Path of Building for Path of Exile 2 ("Path of Building 2", 0.27+, check
   set by `edit_build`'s `choose` change. Charm slots are 1 to 6.
 * **PoB 0.28 specifics.** The item type Shield became Buckler, Targe, Crest Shield and Tower Shield, and
   Quarterstaff left Staff. Look kinds up by the tags of the base (`isKind` in `lookup.lua`), not by `type`.
+* **One item, many users.** PoB stores an item once; item sets and trees point at it by id. Before changing
+  or removing an `<Item>`, ask `items.uses(id)` (as `live_edit.set_item` and `remove_item` do).
 * **Tree jewels** are saved per passive tree (`<Spec><Sockets>`), not in the item set. `api.py` offers them
   as slots `Jewel <passive id>`; use `items.worn()` for everything worn.
 * **Weapon-set passives.** A spec lists them in `<WeaponSet1..3 nodes>` (they are also in
@@ -182,6 +184,8 @@ Targets Path of Building for Path of Exile 2 ("Path of Building 2", 0.27+, check
     count, each row with its source, checked with PoB `CHECKED_WITH`: re-check it after a PoB
     update. `notes(xml, result)` gives a tool's `not_modelled` and `damage_notes` (`get_stats`
     has them through `common._calc(skills=True)`); `party=True` adds the party-only rows.
+  * `pairing.py` (`pair`): which skill group is which when a change or a PoB version adds or drops some (`legality.py`
+    from `flags.groups`, `pob_versions.py`). Never match groups by number.
   * `banners.py`: the one place where PoB's number is not the last word. `in_game_copy` writes a hidden copy whose
     banners are as strong as in game (custom modifiers and `bannerPlanted`), PoB calculates it, and `get_stats`,
     `evaluate_scenarios`, `analyze_build` and `rank_party` show both. PoB 0.28 applies

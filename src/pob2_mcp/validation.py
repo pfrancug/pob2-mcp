@@ -182,12 +182,15 @@ def _validate_items(document: Any, report: ValidationReport) -> None:
         report.add("warning", "W010", "build has no <Items> section", "/Items")
         return
 
-    for item_set in items_section.findall("ItemSet"):
+    # PoB keeps the items beside the item sets; older files of this library have them inside
+    item_sets = items_section.findall("ItemSet")
+    item_ids = [item.get("id", "") for holder in (items_section, *item_sets) for item in holder.findall("Item")]
+    for duplicate in sorted({item_id for item_id in item_ids if item_ids.count(item_id) > 1}):
+        report.add("error", "E_DUPLICATE_ITEM", f"duplicate item id {duplicate!r}", "/Items")
+    _validate_item_texts(items_section, "/Items", report)
+
+    for item_set in item_sets:
         set_path = f"/Items/ItemSet[@id='{item_set.get('id', '')}']"
-        item_ids = [item.get("id", "") for item in item_set.findall("Item")]
-        duplicates = {item_id for item_id in item_ids if item_ids.count(item_id) > 1}
-        for duplicate in duplicates:
-            report.add("error", "E_DUPLICATE_ITEM", f"duplicate item id {duplicate!r}", set_path)
 
         slot_names = set()
         for slot in item_set.findall("Slot"):
@@ -209,20 +212,24 @@ def _validate_items(document: Any, report: ValidationReport) -> None:
             if slot_name not in STANDARD_RUNE_SLOTS and slot_name:
                 report.add("warning", "W012", f"unknown rune slot {slot_name!r}", f"{set_path}/RuneSlot")
 
-        for item in item_set.findall("Item"):
-            text = "".join(item.itertext()).strip()
-            if not text:
-                report.add("warning", "W013", "empty <Item> element", f"{set_path}/Item")
-                continue
-            first_line = text.splitlines()[0].strip()
-            if not first_line.lower().startswith("rarity:"):
-                report.add("error", "E_ITEM_TEXT", "item text does not start with 'Rarity:'",
-                           f"{set_path}/Item[@id='{item.get('id', '')}']")
-                continue
-            rarity = first_line.split(":", 1)[1].strip().upper()
-            if rarity not in _KNOWN_RARITIES:
-                report.add("warning", "W014", f"unknown item rarity {rarity!r}",
-                           f"{set_path}/Item[@id='{item.get('id', '')}']")
+        _validate_item_texts(item_set, set_path, report)
+
+
+def _validate_item_texts(holder: etree._Element, path: str, report: ValidationReport) -> None:
+    for item in holder.findall("Item"):
+        text = "".join(item.itertext()).strip()
+        if not text:
+            report.add("warning", "W013", "empty <Item> element", f"{path}/Item")
+            continue
+        first_line = text.splitlines()[0].strip()
+        if not first_line.lower().startswith("rarity:"):
+            report.add("error", "E_ITEM_TEXT", "item text does not start with 'Rarity:'",
+                       f"{path}/Item[@id='{item.get('id', '')}']")
+            continue
+        rarity = first_line.split(":", 1)[1].strip().upper()
+        if rarity not in _KNOWN_RARITIES:
+            report.add("warning", "W014", f"unknown item rarity {rarity!r}",
+                       f"{path}/Item[@id='{item.get('id', '')}']")
 
 
 def _validate_skills(document: Any, report: ValidationReport) -> None:

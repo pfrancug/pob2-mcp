@@ -89,6 +89,18 @@ def test_items_validation():
     assert "W014" in found
 
 
+def test_items_beside_the_item_sets_as_pob_saves_them():
+    item = '<Item id="1">\n\t\tRarity: RARE\nName\nBase\n</Item>'
+    sets = '<ItemSet id="{0}"><Slot itemId="1" name="Helmet"/><Slot itemId="{1}" name="Boots"/></ItemSet>'
+
+    def found(second, items=item):
+        return codes(validate_build(pob2_mcp.Build.loads(make(
+            BUILD + f'<Items activeItemSet="1">{items}{sets.format(1, 0)}{sets.format(2, second)}</Items>'))))
+    assert not {c for c in found(0) if c.startswith("E_")}
+    assert "E_DANGLING_SLOT" in found(9)
+    assert "E_DUPLICATE_ITEM" in found(0, item * 2) and "E_ITEM_TEXT" in found(0, item + '<Item id="2">x</Item>')
+
+
 def test_missing_items_section():
     build = pob2_mcp.Build.loads(make(BUILD))
     assert "W010" in codes(validate_build(build))

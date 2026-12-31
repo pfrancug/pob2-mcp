@@ -33,7 +33,7 @@ def compare_changes(changes: List[Dict[str, Any]], fields: Optional[List[str]] =
         before, was = common._checked(xml, fields)
         after, now = common._checked(build.to_xml(), fields)
         out = {"source": "Path of Building", "applied": applied, "stats": common._delta(before, after, fields),
-               "new_problems": common._new_problems(was, now)}
+               "new_problems": common._new_problems(was, now, tried=True)}
         uncounted = diagnostics.change_notes(xml, build)
         if uncounted:
             out["not_modelled"] = uncounted
@@ -67,7 +67,7 @@ def compare_options(options: Dict[str, List[Dict[str, Any]]], fields: Optional[L
         for name, (applied, variant_xml) in variants.items():
             stats, now = common._checked(variant_xml, fields)
             results.append({"option": name, "applied": applied, "stats": common._delta(current, stats, fields, keep=sort_by),
-                            "new_problems": common._new_problems(was, now)})
+                            "new_problems": common._new_problems(was, now, tried=True)})
             uncounted = diagnostics.change_notes(xml, variant_xml)
             if uncounted:
                 results[-1]["not_modelled"] = uncounted

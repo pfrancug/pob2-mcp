@@ -325,12 +325,39 @@ def add_custom_mods(build: Build, lines: Sequence[str]) -> None:
     old = _find_input(config_set, "customMods")
     texts = [("Default", old.get("string"))] if old is not None and (old.get("string") or "").strip() and not any(
         "".join(b.itertext()).strip() for b in config_set.findall("CustomModifierBlock")) else []
-    for title, text in [*texts, ("pob2-mcp", "\n".join(lines))]:
+    for title, text in [*texts, (_OWN_BLOCK, "\n".join(lines))]:
         block = append_child(config_set, etree.Element("CustomModifierBlock"))
         block.set("enabled", "true")
         block.set("title", title)
         set_text_block(block, text)
     _touch(build)
+
+
+#: names a config change can use for the custom modifiers: PoB's old one, and list_config's
+CUSTOM_MODS = ("customMods", "customModifiers", "custom_modifiers")
+_OWN_BLOCK = "pob2-mcp"
+
+
+def set_custom_mods(build: Build, value: Any) -> Dict[str, Any]:
+    """Set our own block of custom modifiers (one modifier per line, or a list of them); None or
+    an empty text removes it. The blocks the player typed stay as they are."""
+    lines = value if isinstance(value, (list, tuple)) else str(value or "").splitlines()
+    lines = [str(line).strip() for line in lines if str(line).strip()]
+    config_set = active_config_set(build)
+    old: List[str] = []
+    for block in config_set.findall("CustomModifierBlock"):
+        if block.get("title") == _OWN_BLOCK:
+            old += [line.strip() for line in "".join(block.itertext()).splitlines() if line.strip()]
+            config_set.remove(block)
+    if lines:
+        add_custom_mods(build, lines)
+    _touch(build)
+    summary: Dict[str, Any] = {"field": "config.customMods", "old": old or None, "new": lines or None}
+    kept = [block.get("title") or "Default" for block in config_set.findall("CustomModifierBlock")
+            if block.get("title") != _OWN_BLOCK and "".join(block.itertext()).strip()]
+    if kept:
+        summary["other_blocks_kept"] = kept
+    return summary
 
 
 def set_config(build: Build, name: str, value: Any) -> Dict[str, Any]:
@@ -344,6 +371,8 @@ def set_config(build: Build, name: str, value: Any) -> Dict[str, Any]:
     """
     if not name:
         raise EditError("config name must not be empty")
+    if name in CUSTOM_MODS:
+        return set_custom_mods(build, value)
     config_set = active_config_set(build)
     element = _find_input(config_set, name)
     if value is None:  # back to PoB's own value
@@ -413,16 +442,34 @@ def set_item(build: Build, slot: str, item_text: str, lookup: Optional[Lookup] =
     item_text, notes = complete(item_text, item_originals(build, slot), lookup)
     existing = build.items.get_item(slot)
     old = _item_label(existing)
-    if existing is not None:
+    shared = existing is not None and build.items.uses(existing.id) > 1
+    if existing is not None and not shared:
         existing.raw_text = item_text  # keeps the item id and slot assignment
         handle = existing
     else:
         handle = build.items.add_item(item_text, slot=slot)
+        if shared:
+            _hand_over_granted(build, slot, existing.id, handle.id)
     _touch(build)
     summary = {"field": f"item.{slot}", "old": old, "new": _item_label(handle), "slot": slot}
     if notes:
         summary["item_text"] = notes
+    if shared:
+        summary["note"] = _STAYS
     return summary
+
+
+#: said when an item left a slot but not the build
+_STAYS = "the old item stays in the build: another slot, item set or passive tree uses it"
+
+
+def _hand_over_granted(build: Build, slot: str, old_id: str, new_id: str) -> None:
+    """Let the skill groups the old item granted in *slot* belong to the new one. PoB finds them by
+    the item's id and name, and drops a group it cannot find, with the supports the player put in."""
+    for group in build.skills.groups():
+        source = group.element.get("source") or ""
+        if group.element.get("slot") == slot and source.startswith(f"Item:{old_id}:"):
+            group.element.set("source", f"Item:{new_id}:" + source.split(":", 2)[2])
 
 
 def flask_states(build: Build) -> Dict[str, bool]:
@@ -463,7 +510,7 @@ def equip_item(build: Build, slot: str, item_id: Any) -> Dict[str, Any]:
 
 
 def remove_item(build: Build, slot: str) -> Dict[str, Any]:
-    """Empty *slot* and drop the item element behind it."""
+    """Empty *slot* and drop its item from the build, unless something else there uses it."""
     _require_slot(build, slot)
     existing = build.items.get_item(slot)
     if existing is None:
@@ -471,7 +518,10 @@ def remove_item(build: Build, slot: str) -> Dict[str, Any]:
     old = _item_label(existing)
     build.items.remove_item(slot)
     _touch(build)
-    return {"field": f"item.{slot}", "old": old, "new": "empty", "slot": slot}
+    summary = {"field": f"item.{slot}", "old": old, "new": "empty", "slot": slot}
+    if build.items.get_item_by_id(existing.id) is not None:
+        summary["note"] = _STAYS
+    return summary
 
 
 # ---------------------------------------------------------------------------

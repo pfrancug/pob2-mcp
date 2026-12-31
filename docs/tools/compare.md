@@ -70,6 +70,9 @@ flags nothing new:
   you cannot pay, too many points, gem groups or jewels
 * a resistance that falls below its cap
 
+`compare_changes` and `compare_options` change nothing, so they use the group numbers `get_build`
+shows now, and mark a group the change adds as `(new)`. `edit_build` uses the numbers after the edit.
+
 It says what PoB sees, not that a combination works in game. `edit_build` makes the change either
 way; `undo_edit` takes it back.
 

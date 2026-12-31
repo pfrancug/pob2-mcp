@@ -27,6 +27,7 @@ from typing import Any, Dict, Iterator, List, Optional
 
 from . import control
 from .api import Build
+from .pairing import pair
 
 #: the data files the comparison reads
 DATA_GLOBS = ("Data/*.lua", "Data/Skills/*.lua", "Data/Bases/*.lua", "Data/Uniques/*.lua",
@@ -482,7 +483,13 @@ def number_changes(old: Dict[str, Any], new: Dict[str, Any]) -> Dict[str, Any]:
     if stats:
         out["stats"] = stats
     skills = []
-    for a, b in zip(old["skills"], new["skills"]):
+    before, after = old["skills"], new["skills"]
+    for i, j in pair([a.get("skill") for a in before], [b.get("skill") for b in after]):
+        if i is None or j is None:  # PoB has this skill group in one version only
+            key, entry = ("skills_gone", before[i]) if j is None else ("skills_added", after[j])
+            out.setdefault(key, []).append({"group": entry["group"], "skill": entry.get("skill")})
+            continue
+        a, b = before[i], after[j]
         row = _moved(a["stats"], b["stats"])
         if row:
             skills.append({"group": a["group"], "skill": b.get("skill") or a.get("skill"), "stats": row})

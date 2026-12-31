@@ -25,98 +25,124 @@ SavedChange = Callable[[LiveSession, str], Tuple[Optional[Build], Dict[str, Any]
 def _apply_changes(build: Build, changes: List[Dict[str, Any]], bridge: Optional[common.Bridge] = None) -> List[Any]:
     """Apply change dicts to a parsed build (in memory). See edit_build for the shapes."""
     done: List[Any] = []
-    for change in changes:
-        kind = change.get("type")
-        if kind == "item":
-            lookup = item_labels.pob_lookup(bridge) if bridge is not None else None
-            result = live_edit.set_item(build, change["slot"], common._item_text(change["text"]), lookup)
-            if bridge is not None:
-                text = common._item_text(build.items.get_item(change["slot"]).raw_text)
-                result.update(item_labels.unread(bridge, [text])[0])
-            done.append(result)
-        elif kind == "equip":
-            done.append(live_edit.equip_item(build, change["slot"], change["item_id"]))
-        elif kind == "remove_item":
-            done.append(live_edit.remove_item(build, change["slot"]))
-        elif kind == "level":
-            done.append(live_edit.set_level(build, int(change["value"])))
-        elif kind == "config":
-            done.append(live_edit.set_config(build, change["name"], change["value"]))
-        elif kind == "deallocate":
-            nodes = [int(n) for n in change["nodes"]]
-            done.append({kind: [n for n in nodes if build.deallocate(n)]})
-        elif kind == "allocate":
-            nodes = [int(n) for n in change["nodes"]]
-            weapon_set = _weapon_set_number(change.get("weapon_set"))
-            if weapon_set:
-                if bridge is None:
-                    raise ValueError("weapon-set passives need Path of Building running")
-                done.append(_allocate_weapon_set(build, nodes, weapon_set, bridge))
-            else:
-                if bridge is not None:
-                    _refuse_weapon_set_only(nodes, _special_passives(bridge))
-                done.append({kind: [n for n in nodes if build.allocate(n)]})
-        elif kind == "weapon_set":
+    for number, change in enumerate(changes, start=1):
+        if not isinstance(change, dict):
+            raise ValueError(f'change {number} must look like {{"type": "level", "value": 90}}, not {change!r}')
+        try:
+            done.append(_apply_change(build, change, bridge))
+        except KeyError as exc:
+            if exc.args and exc.args[0] in _FIELDS and exc.args[0] not in change:
+                raise ValueError(f'change {number} ({change.get("type")}) needs "{exc.args[0]}"') from exc
+            raise
+    return done
+
+
+#: the fields a change cannot do without, depending on its type
+_FIELDS = ("slot", "text", "item_id", "value", "name", "nodes", "group", "index")
+
+
+def _apply_change(build: Build, change: Dict[str, Any], bridge: Optional[common.Bridge]) -> Any:
+    kind = change.get("type")
+    if kind == "item":
+        lookup = item_labels.pob_lookup(bridge) if bridge is not None else None
+        result = live_edit.set_item(build, change["slot"], common._item_text(change["text"]), lookup)
+        if bridge is not None:
+            text = common._item_text(build.items.get_item(change["slot"]).raw_text)
+            result.update(item_labels.unread(bridge, [text])[0])
+        return result
+    elif kind == "equip":
+        return live_edit.equip_item(build, change["slot"], change["item_id"])
+    elif kind == "remove_item":
+        return live_edit.remove_item(build, change["slot"])
+    elif kind == "level":
+        return live_edit.set_level(build, int(change["value"]))
+    elif kind == "config":
+        _known_option(bridge, change)
+        return live_edit.set_config(build, change["name"], change["value"])
+    elif kind == "deallocate":
+        nodes = [int(n) for n in change["nodes"]]
+        return {kind: [n for n in nodes if build.deallocate(n)]}
+    elif kind == "allocate":
+        nodes = [int(n) for n in change["nodes"]]
+        weapon_set = _weapon_set_number(change.get("weapon_set"))
+        if weapon_set:
             if bridge is None:
                 raise ValueError("weapon-set passives need Path of Building running")
-            target = change.get("weapon_set")
-            if target is None:
-                raise ValueError('weapon_set needs "weapon_set": 1, 2 or 3 (0 moves passives back to the main tree)')
-            done.append(_move_weapon_set(build, [int(n) for n in change["nodes"]], int(target), bridge))
-        elif kind == "choose":
-            if bridge is None:
-                raise ValueError("choosing a passive's option needs Path of Building running")
-            done.append({"choose": _choose_options(build, change.get("nodes"), _special_passives(bridge))})
-        elif kind == "quest_rewards":
-            if bridge is None:
-                raise ValueError("quest reward passives need Path of Building running")
-            done.append(_take_quest_rewards(build, _special_passives(bridge)))
-        elif kind == "attributes":
-            choices = change.get("nodes")
-            if not isinstance(choices, dict) or not choices:
-                raise ValueError('attributes needs nodes: {"node id": "Strength"|"Dexterity"|"Intelligence"}')
-            chosen = {}
-            for node, attr in choices.items():
-                name = _ATTRIBUTES.get(str(attr).strip().lower())
-                if not name:
-                    raise ValueError(f"attribute for node {node} must be Strength, Dexterity or Intelligence")
-                build.tree.set_attribute_choice(int(node), name)
-                chosen[str(int(node))] = name
-            done.append({"attributes": chosen})
-        elif kind in ("add_gem", "replace_gem"):
-            if bridge is None:
-                raise ValueError("gem changes need Path of Building running")
-            gem, change = skill_options.gem_record(bridge, change)
-            options = {"level": change.get("level"), "quality": change.get("quality")}
-            if kind == "add_gem":
-                result = live_gems.add_gem(build, int(change["group"]), gem, position=change.get("position"),
-                                           enabled=_flag(change, "enabled"), **options)
-                index = result["added"]
-            else:
-                index = int(change["index"])
-                result = live_gems.replace_gem(build, int(change["group"]), index, gem, **options)
-            result.update(skill_options.choose(build, int(change["group"]), index, change, bridge))
-            done.append(result)
-        elif kind == "remove_gem":
-            done.append(live_gems.remove_gem(build, int(change["group"]), int(change["index"])))
-        elif kind == "set_gem":
-            done.append(_set_gem(build, change, bridge))
-        elif kind == "add_group":
-            done.append(_add_group(build, change, bridge))
-        elif kind == "remove_group":
-            done.append(live_gems.remove_group(build, int(change["group"])))
-        elif kind == "set_group":
-            done.append(_set_group(build, change, bridge))
-        elif kind == "flask":
-            active = _flag(change, "active")
-            if active is None:
-                raise ValueError('flask needs "active": true or false')
-            done.append(live_edit.set_flask(build, change["slot"], active))
-        elif kind == "main_group":
-            done.append(live_gems.set_main_group(build, int(change["group"])))
+            return _allocate_weapon_set(build, nodes, weapon_set, bridge)
         else:
-            raise ValueError(f"unknown change type {kind!r}")
-    return done
+            if bridge is not None:
+                _refuse_weapon_set_only(nodes, _special_passives(bridge))
+            return {kind: [n for n in nodes if build.allocate(n)]}
+    elif kind == "weapon_set":
+        if bridge is None:
+            raise ValueError("weapon-set passives need Path of Building running")
+        target = change.get("weapon_set")
+        if target is None:
+            raise ValueError('weapon_set needs "weapon_set": 1, 2 or 3 (0 moves passives back to the main tree)')
+        return _move_weapon_set(build, [int(n) for n in change["nodes"]], int(target), bridge)
+    elif kind == "choose":
+        if bridge is None:
+            raise ValueError("choosing a passive's option needs Path of Building running")
+        return {"choose": _choose_options(build, change.get("nodes"), _special_passives(bridge))}
+    elif kind == "quest_rewards":
+        if bridge is None:
+            raise ValueError("quest reward passives need Path of Building running")
+        return _take_quest_rewards(build, _special_passives(bridge))
+    elif kind == "attributes":
+        choices = change.get("nodes")
+        if not isinstance(choices, dict) or not choices:
+            raise ValueError('attributes needs nodes: {"node id": "Strength"|"Dexterity"|"Intelligence"}')
+        chosen = {}
+        for node, attr in choices.items():
+            name = _ATTRIBUTES.get(str(attr).strip().lower())
+            if not name:
+                raise ValueError(f"attribute for node {node} must be Strength, Dexterity or Intelligence")
+            build.tree.set_attribute_choice(int(node), name)
+            chosen[str(int(node))] = name
+        return {"attributes": chosen}
+    elif kind in ("add_gem", "replace_gem"):
+        if bridge is None:
+            raise ValueError("gem changes need Path of Building running")
+        gem, change = skill_options.gem_record(bridge, change)
+        options = {"level": change.get("level"), "quality": change.get("quality")}
+        if kind == "add_gem":
+            result = live_gems.add_gem(build, int(change["group"]), gem, position=change.get("position"),
+                                       enabled=_flag(change, "enabled"), **options)
+            index = result["added"]
+        else:
+            index = int(change["index"])
+            result = live_gems.replace_gem(build, int(change["group"]), index, gem, **options)
+        result.update(skill_options.choose(build, int(change["group"]), index, change, bridge))
+        return result
+    elif kind == "remove_gem":
+        return live_gems.remove_gem(build, int(change["group"]), int(change["index"]))
+    elif kind == "set_gem":
+        return _set_gem(build, change, bridge)
+    elif kind == "add_group":
+        return _add_group(build, change, bridge)
+    elif kind == "remove_group":
+        return live_gems.remove_group(build, int(change["group"]))
+    elif kind == "set_group":
+        return _set_group(build, change, bridge)
+    elif kind == "flask":
+        active = _flag(change, "active")
+        if active is None:
+            raise ValueError('flask needs "active": true or false')
+        return live_edit.set_flask(build, change["slot"], active)
+    elif kind == "main_group":
+        return live_gems.set_main_group(build, int(change["group"]))
+    else:
+        raise ValueError(f"unknown change type {kind!r}")
+
+
+def _known_option(bridge: Optional[common.Bridge], change: Dict[str, Any]) -> None:
+    """PoB takes any config name and ignores those it does not know: refuse them instead. Taking a
+    stray one out (null) is fine."""
+    name = change["name"]
+    if bridge is None or change["value"] is None or name in live_edit.CUSTOM_MODS:
+        return
+    if not bridge.request("look_config", vars=[name], limit=200).get("options"):
+        raise ValueError(f"PoB has no config option {name}; use list_config to find it")
 
 
 def _flag(change: Dict[str, Any], key: str) -> Optional[bool]:
@@ -160,6 +186,8 @@ def _add_group(build: Build, change: Dict[str, Any], bridge: Optional[common.Bri
     done["gems"] = []
     for entry in gems:
         entry = {"name": entry} if isinstance(entry, str) else entry
+        if not isinstance(entry, dict) or not entry.get("name"):
+            raise ValueError('each gem of add_group is a name, or {"name": "...", "level": 18}')
         record, entry = skill_options.gem_record(bridge, entry)
         gem = live_gems.add_gem(build, done["added"], record, level=entry.get("level"),
                                 quality=entry.get("quality"), enabled=_flag(entry, "enabled"))

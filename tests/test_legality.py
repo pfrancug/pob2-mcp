@@ -121,3 +121,17 @@ def test_lua_names_the_skills_pob_switched_off():
       return '[' .. #off .. ', ' .. off[1].group .. ', "' .. off[1].skill .. '", "' .. off[1].reason .. '"]'
     """))
     assert out == [1, 1, "Bow Shot", "No usable weapon equipped"]
+
+
+def test_a_tried_change_names_groups_by_the_numbers_they_have_now():
+    names = ["|Default Attack|Weapon 1|Bow Shot", "|||Lightning Arrow|Rage", "|||Rod", "|||Rod"]
+    off = {"reason": "no weapon"}
+    after = {"groups": ["|||Lightning Arrow|Rage|Heft", *names[2:], "|||Spark"],  # the first gone, one changed, one new
+             "skills_off": [{"group": 1, "skill": "Lightning Arrow", **off}, {"group": 4, "skill": "Spark", **off}]}
+    before = {"warnings": [], "groups": names}
+    assert ["(group 1)" in new_problems(before, after, WHY)[0], "(group 2)" in new_problems(before, after, WHY, tried=True)[0],
+            "(group 4 (new))" in new_problems(before, after, WHY, tried=True)[1]] == [True] * 3
+    # of two alike, the one that was idle before keeps being the old one, wherever it is now
+    idle = {"gem": "Rage", "reason": "cannot_apply"}
+    before["idle_gems"], after["idle_gems"] = [{"group": 4, **idle}], [{"group": 2, **idle}, {"group": 3, **idle}]
+    assert "Rage in group 3 does" in new_problems(before, after, WHY, tried=True)[0]

@@ -26,7 +26,7 @@ from .validation import validate_file
 def summary(build: Build) -> str:
     """Human readable one-screen summary of a build."""
     model = build.model()
-    item_count = sum(len(item_set.items) for item_set in model.items.item_sets)
+    item_count = len(build.items.items())  # the model repeats the shared items in every set
     group_count = sum(len(skill_set.skills) for skill_set in model.skills.skill_sets)
     spec = model.tree.get_active_spec()
     node_count = len(spec.get_allocated_nodes()) if spec else 0

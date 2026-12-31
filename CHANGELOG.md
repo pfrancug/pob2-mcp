@@ -9,9 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `edit_build`, `compare_changes` and `compare_options` say what a change breaks (`new_problems`): supports that do nothing, skills PoB switches off (such as a weapon that does not fit), unmet requirements, negative Spirit, resistances below their cap. Needs a PoB restart (bridge 1.44).
+- `edit_build`, `compare_changes` and `compare_options` say what a change breaks (`new_problems`): supports that do nothing, skills PoB switches off (such as a weapon that does not fit), unmet requirements, negative Spirit, resistances below their cap. Needs a PoB restart (bridge 1.45).
 - `stat_sensitivity` ranks which stats help a build most, for damage and for survivability.
 - `analyze_build` names the damage type the build survives least (`weakest_damage_type`).
+- `edit_build`, `compare_changes` and `set_config` take custom modifiers: the option `customMods`.
+
+### Fixed
+
+- Removing or changing an item no longer removes or changes it in other item sets, and a jewel stays in other passive trees that use it.
+- An edit PoB did not keep no longer says that PoB is not reachable, and a config option PoB does not know is refused instead of ignored.
+- `compare_changes` and `compare_options` name skill groups in `new_problems` by the numbers `get_build` shows.
+- A change without a field it needs says which one is missing.
+- The bridge no longer runs twice in every frame, which made PoB slower during long searches and in the background. Needs a PoB restart (bridge 1.45).
+- `compare_pob_versions` compares each skill with itself when a PoB version adds or drops skill groups, and lists those (`skills_added`, `skills_gone`).
+- `pob2-mcp validate` no longer calls builds saved by PoB invalid, and `pob2-mcp parse` counts each item once.
+- The desktop shortcut works when a folder name contains an apostrophe.
 
 ## [0.13.1] - 2026-12-25
 

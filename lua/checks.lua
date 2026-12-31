@@ -179,6 +179,18 @@ function shared.countedGranted(bm)
   return out
 end
 
+-- One line per socket group that says which one it is: a change can make PoB drop groups, and
+-- then the numbers of the others move.
+function shared.groupNames(bm)
+  local out = {}
+  for index, group in ipairs(bm.skillsTab and bm.skillsTab.socketGroupList or {}) do
+    local names = { plain(group.label), tostring(group.source or ""), tostring(group.slot or "") }
+    for _, gem in ipairs(group.gemList or {}) do names[#names + 1] = tostring(gem.nameSpec or gem.skillId or "") end
+    out[index] = table.concat(names, "|")
+  end
+  return out
+end
+
 -- What PoB flags about hidden build `bm`, whose full calculation must just have run with
 -- PoB's gem counts brought up to date for it (shared.countGems).
 function shared.flags(bm)
@@ -195,7 +207,7 @@ function shared.flags(bm)
   for _, line in ipairs(lines) do
     if line:find("too many gem groups", 1, true) then granted = shared.countedGranted(bm) end
   end
-  return { warnings = lines, same_family = shared.sameFamily(bm),
+  return { warnings = lines, same_family = shared.sameFamily(bm), groups = shared.groupNames(bm),
            granted_groups_counted = granted and #granted > 0 and granted or nil }
 end
 

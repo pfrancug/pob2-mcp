@@ -573,6 +573,13 @@ class ItemsHandle(_Handle):
         slot.set("name", slot_name)
         self._touch()
 
+    def uses(self, item_id: str) -> int:
+        """How many slots hold the item, in all item sets, plus the jewel sockets of all passive
+        trees: PoB keeps an item once, and every set or tree that has it points at it."""
+        places = [slot for item_set in self.item_sets for slot in item_set.findall("Slot")]
+        places += self._build.tree.element.iterfind("Spec/Sockets/Socket")
+        return sum(place.get("itemId") == str(item_id) for place in places)
+
     def clear_slot(self, slot_name: str, *,
                    item_set: Optional[Union[str, etree._Element]] = None) -> bool:
         node = self.jewel_node(slot_name)
@@ -588,6 +595,8 @@ class ItemsHandle(_Handle):
 
     def remove_item(self, slot_name: str, *,
                     item_set: Optional[Union[str, etree._Element]] = None) -> bool:
+        """Empty the slot. The item leaves the build too, unless another slot, item set or
+        passive tree has it."""
         element = self._resolve_set(item_set)
         node = self.jewel_node(slot_name)
         item_id = self.jewel_sockets().get(f"Jewel {node}") if node is not None else None
@@ -601,8 +610,9 @@ class ItemsHandle(_Handle):
             return False
         for item in self._all_item_elements():
             if item.get("id") == item_id:
-                parent = item.getparent()
-                (parent if parent is not None else self.element).remove(item)
+                if not self.uses(item_id):
+                    parent = item.getparent()
+                    (parent if parent is not None else self.element).remove(item)
                 self._touch()
                 return True
         return False

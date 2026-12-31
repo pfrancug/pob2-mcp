@@ -48,6 +48,7 @@ Leave `expected_build` out then.
 {"type": "quest_rewards"}
 {"type": "choose", "nodes": {"22820": "Kabala Clan Relic"}}
 {"type": "config", "name": "enemyLevel", "value": 84}
+{"type": "config", "name": "customMods", "value": "+50 to maximum Life\n10% increased Attack Speed"}
 {"type": "add_gem", "group": 1, "name": "Rapid Attacks I", "level": 1, "quality": 0}
 {"type": "replace_gem", "group": 1, "index": 2, "name": "Lightning Arrow", "level": 20}
 {"type": "remove_gem", "group": 1, "index": 3}
@@ -65,6 +66,10 @@ Leave `expected_build` out then.
 
 Groups and gem indexes are 1-based, as `get_build` lists them. Gem names are resolved
 by PoB's own gem data.
+`customMods` holds custom modifiers, one per line, in a block of its own named `pob2-mcp`: the next
+such change replaces that block, `null` removes it, and the blocks you typed yourself stay.
+`item` and `remove_item` change only the slot you name: when another slot, item set or passive tree
+uses the old item too, it stays there, and the answer says so in `note`.
 `set_gem` switches a gem on or off or changes its `level` or `quality`. `add_group` puts a
 new skill group at the end of the list, empty or with `gems` (names, or objects with `name`,
 `level`, `quality` and `enabled`); `"main": true` makes it the main group, `"enabled": false`

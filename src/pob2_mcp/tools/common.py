@@ -12,7 +12,7 @@ from mcp.server.mcpserver import MCPServer
 from .. import background, banners, control, diagnostics, item_labels, legality, prompts
 from ..exceptions import PoB2Error
 from ..live import Bridge as LiveBridge
-from ..live import BridgeCommandError, LiveError, NoBuildOpenError, expecting
+from ..live import BridgeCommandError, LiveError, LiveVerifyError, NoBuildOpenError, expecting
 from ..pob_calc import PoBCalcError, PoBUnavailable, calculate
 from ..pob_whatif import WhatIf  # noqa: F401 - the tool modules use common.WhatIf
 
@@ -274,9 +274,10 @@ def _checked(xml: str, fields: Optional[List[str]] = None) -> Tuple[Dict[str, An
     return _pick(result.output, fields), {"flags": result.flags, "missing": missing, "output": result.output}
 
 
-def _new_problems(before: Dict[str, Any], after: Dict[str, Any]) -> List[str]:
-    """What a change broke, from PoB's answers before and after it (see _checked)."""
-    out = legality.new_problems(before["flags"], after["flags"], IDLE_REASONS)
+def _new_problems(before: Dict[str, Any], after: Dict[str, Any], tried: bool = False) -> List[str]:
+    """What a change broke, from PoB's answers before and after it (see _checked). `tried`: the
+    build itself was not changed, so its skill groups keep the numbers they have now."""
+    out = legality.new_problems(before["flags"], after["flags"], IDLE_REASONS, tried)
     for kind, missing in after["missing"].items():
         if missing and before["missing"][kind] == 0:
             out.append(f"{kind} resistance falls below its cap: {after['output'].get(kind + 'Resist'):g}%, "
@@ -316,6 +317,8 @@ def _safe(fn, *args: Any, expected_build: str = "", build: Optional[str] = None,
     except BridgeCommandError as exc:
         return {"error": f"Path of Building refused: {exc}"}
     except NoBuildOpenError as exc:
+        return {"error": str(exc)}
+    except LiveVerifyError as exc:  # PoB answered, but did not keep what was changed
         return {"error": str(exc)}
     except (PoBUnavailable, LiveError) as exc:
         return {"error": f"Path of Building is not reachable: {exc}",
